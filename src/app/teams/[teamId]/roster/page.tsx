@@ -1,0 +1,275 @@
+import { io } from "next/cache";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Download, Mail, MessageSquare, Phone, Plus } from "lucide-react";
+import { getDb } from "@/db";
+import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { playoffTracker } from "@/lib/lineup-service";
+import { teamStats } from "@/lib/stats";
+import { rosterFlags, rosterRow } from "@/lib/roster";
+import { getFormat, formatNtrp } from "@/lib/usta";
+import { eventName } from "@/lib/events";
+import { handLabel, sideLabel } from "@/lib/play-style";
+import { shortWhen } from "@/lib/time";
+import { ActionForm, SubmitButton } from "@/components/forms";
+import { Badge, EmptyState, PageHeader, Tabs } from "@/components/kit";
+import { addPlayerAction, addRosterAction, saveNotesAction, updateMemberAction } from "@/app/actions";
+import { RosterTable } from "./roster-table";
+import { captainOrRedirect } from "@/lib/auth";
+
+export default async function RosterPage({ params, searchParams }: PageProps<"/teams/[teamId]/roster">) {
+  await io();
+  const { teamId } = await params;
+  // Each page checks access itself: with Partial Prerendering the layout and
+  // the page render in parallel, so the layout's check alone doesn't stop the
+  // page's data from streaming.
+  await captainOrRedirect(teamId);
+  const sp = await searchParams;
+  const now = new Date();
+  const db = await getDb();
+  const [t, members, events] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId)]);
+  if (!t) notFound();
+  const fmt = getFormat(t.formatKey);
+  const [stats, tracker] = await Promise.all([teamStats(db, teamId, fmt), playoffTracker(db, t, now)]);
+  const today = now.toISOString().slice(0, 10);
+  const nextMatch = events.find((e) => e.kind === "match" && e.startsAt > now && e.status === "scheduled");
+  const nextData = await getEventData(nextMatch ? [nextMatch.id] : []);
+
+  const enriched = members.map(({ person: p, membership: ms }) => {
+    const flags = rosterFlags(t, p, ms, { today, seasonEnd: tracker.seasonEnd, played: tracker.played.get(p.id) ?? 0, required: tracker.required, upcoming: tracker.upcoming });
+    return { p, ms, flags, row: rosterRow(p, ms, stats.players.get(p.id), flags) };
+  });
+  const active = enriched.filter((e) => e.ms.active);
+  const levels = [...new Set(members.map((m) => (m.person.ntrp != null ? m.person.ntrp.toFixed(1) : null)).filter((x): x is string => !!x))].sort();
+  const selected = enriched.find((e) => e.p.id === sp.player) ?? active[0] ?? enriched[0];
+  const ptab = sp.tab === "history" || sp.tab === "contact" ? sp.tab : "overview";
+  const ntrps = active.map((e) => e.p.ntrp).filter((x): x is number => x != null);
+  const utrs = active.map((e) => e.p.utr).filter((x): x is number => x != null);
+  const yesNext = nextMatch ? nextData.answers.filter((a) => a.response === "yes" && active.some((e) => e.p.id === a.personId)).length : 0;
+  const showAdd = sp.add === "1" || !members.length;
+
+  return (
+    <div className="space-y-10">
+      <PageHeader
+        title="Roster & Stats"
+        description="Player ratings, season performance, history and private notes for each player."
+        actions={
+          <>
+            <Link href={`/teams/${teamId}/roster?add=1#add-players`} className="btn-primary">
+              <Plus aria-hidden className="h-4 w-4" /> Add player to roster
+            </Link>
+            <a href={`/teams/${teamId}/roster/export`} className="btn" download>
+              <Download aria-hidden className="h-4 w-4" /> Export stats (CSV)
+            </a>
+          </>
+        }
+      />
+
+      <p className="-mt-6 text-muted">
+        {[
+          `${active.length} player${active.length === 1 ? "" : "s"}${enriched.length > active.length ? ` (${enriched.length - active.length} inactive)` : ""}`,
+          stats.record.w + stats.record.l ? `season ${stats.record.w}–${stats.record.l}` : null,
+          ntrps.length ? `average NTRP ${(ntrps.reduce((a, b) => a + b, 0) / ntrps.length).toFixed(2)}` : null,
+          utrs.length ? `average UTR ${(utrs.reduce((a, b) => a + b, 0) / utrs.length).toFixed(2)}` : null,
+          nextMatch ? `${yesNext} available ${shortWhen(nextMatch.startsAt, t.timezone)} ${eventName(nextMatch)}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+
+      {showAdd && (
+        <section id="add-players" className="group-box scroll-mt-24 grid gap-6 py-5 lg:grid-cols-2" aria-label="Add players">
+          <ActionForm action={addPlayerAction} className="space-y-3" resetOnSuccess>
+            <h2 className="h2">Add one player</h2>
+            <input type="hidden" name="teamId" value={teamId} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div><label className="label" htmlFor="np-name">Name</label><input id="np-name" name="name" required className="input" /></div>
+              <div><label className="label" htmlFor="np-ntrp">NTRP</label><input id="np-ntrp" name="ntrp" placeholder="3.0C" className="input" /></div>
+              <div><label className="label" htmlFor="np-phone">Mobile</label><input id="np-phone" name="phone" type="tel" className="input" /></div>
+              <div><label className="label" htmlFor="np-email">Email</label><input id="np-email" name="email" type="email" className="input" /></div>
+            </div>
+            <SubmitButton>Add player</SubmitButton>
+          </ActionForm>
+          <ActionForm action={addRosterAction} className="space-y-3" resetOnSuccess>
+            <h2 className="h2">Paste a roster</h2>
+            <input type="hidden" name="teamId" value={teamId} />
+            <p className="muted">One player per line: name, mobile, email and NTRP in any order. Copy straight from TeamReach or a spreadsheet.</p>
+            <textarea name="roster" rows={5} className="input font-mono text-xs" aria-label="Roster to paste" placeholder={"Dan Reyes, 860-555-0101, dan@example.com, 3.0C\nKevin Liu, 860-555-0104, 2.5C"} required />
+            <SubmitButton>Add players</SubmitButton>
+          </ActionForm>
+        </section>
+      )}
+
+      {members.length ? (
+        <div className="grid gap-10 2xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <section aria-labelledby="roster-h">
+            <h2 id="roster-h" className="sr-only">Team roster</h2>
+            <RosterTable rows={enriched.map((e) => e.row)} selectedId={selected?.p.id} teamId={teamId} levels={levels} />
+          </section>
+
+          {selected && (
+            <aside className="space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
+              <div className="flex items-start gap-3">
+                <div className="min-w-0 flex-1">
+                  <h2 id="profile-h" className="text-2xl font-semibold tracking-tight">{selected.p.name}</h2>
+                  <div className="text-sm text-muted">
+                    NTRP {formatNtrp(selected.p.ntrp, selected.p.ratingType)}
+                    {selected.p.utr != null ? ` · UTR ${selected.p.utr.toFixed(2)}` : ""}
+                  </div>
+                  <div className="text-sm text-muted capitalize">
+                    {selected.ms.role} · prefers {selected.ms.prefers}
+                  </div>
+                  <div className="text-sm text-muted">
+                    {handLabel(selected.p.hand)} · {sideLabel(selected.p.courtSide)}
+                  </div>
+                </div>
+                <Badge tone={selected.row.statusTone}>{selected.row.status}</Badge>
+              </div>
+
+              <Tabs
+                label="Profile sections"
+                items={[
+                  { href: `/teams/${teamId}/roster?player=${selected.p.id}`, label: "Overview & stats", active: ptab === "overview" },
+                  { href: `/teams/${teamId}/roster?player=${selected.p.id}&tab=history`, label: "Match history", active: ptab === "history" },
+                  { href: `/teams/${teamId}/roster?player=${selected.p.id}&tab=contact`, label: "Contact & details", active: ptab === "contact" },
+                ]}
+              />
+
+              {ptab === "overview" && (
+                <div className="space-y-3 text-sm">
+                  <div>
+                    <div className="font-semibold">Ratings &amp; season</div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5">
+                      <li>NTRP: {formatNtrp(selected.p.ntrp, selected.p.ratingType)}</li>
+                      <li>UTR: {selected.p.utr != null ? selected.p.utr.toFixed(2) : "not entered"}</li>
+                      <li>
+                        This season: {selected.row.total} ({selected.row.singles} singles, {selected.row.doubles} doubles
+                        {selected.row.winPct != null ? ` · ${Math.round(selected.row.winPct * 100)}% wins` : ""})
+                      </li>
+                      <li>
+                        Matches played: {tracker.played.get(selected.p.id) ?? 0} of {tracker.required} needed for playoffs
+                      </li>
+                    </ul>
+                  </div>
+                  {selected.flags.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {selected.flags.map((f) => <Badge key={f.text} tone={f.tone}>{f.text}</Badge>)}
+                    </div>
+                  )}
+                </div>
+              )}
+              {ptab === "history" &&
+                ((stats.players.get(selected.p.id)?.history.length ?? 0) ? (
+                  <ul className="divide-y divide-line text-sm">
+                    {stats.players.get(selected.p.id)!.history.map((h, i) => (
+                      <li key={i} className="flex items-center justify-between gap-2 py-1.5">
+                        <span>
+                          {shortWhen(h.match.startsAt, t.timezone)} {eventName(h.match)} · {h.line}
+                          {h.partnerId ? ` with ${members.find((m) => m.person.id === h.partnerId)?.person.name ?? "?"}` : ""}
+                        </span>
+                        <span className={h.outcome === "won" ? "" : "text-no"}>
+                          {h.outcome === "won" ? "W" : "L"} {h.score ?? ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">No results with {selected.p.name.split(" ")[0]} yet this season.</p>
+                ))}
+              {ptab === "contact" && (
+                <div className="space-y-2 text-sm">
+                  <div className="flex flex-wrap gap-2">
+                    {selected.p.phone && (
+                      <>
+                        <a className="btn" href={`tel:${selected.p.phone}`}><Phone aria-hidden className="h-4 w-4" /> {selected.p.phone}</a>
+                        <a className="btn" href={`sms:${selected.p.phone}`}><MessageSquare aria-hidden className="h-4 w-4" /> Text</a>
+                      </>
+                    )}
+                    {selected.p.email && <a className="btn" href={`mailto:${selected.p.email}`}><Mail aria-hidden className="h-4 w-4" /> {selected.p.email}</a>}
+                  </div>
+                  <p className="text-muted">
+                    Team messages go by {selected.p.channel === "sms" ? "text" : "email"}
+                    {selected.p.smsOptOut ? " (opted out of texts)" : ""}. USTA membership expires {selected.ms.ustaExpires ?? "(not entered)"}.
+                  </p>
+                </div>
+              )}
+
+              <ActionForm key={selected.p.id} action={saveNotesAction} className="group-box space-y-2 py-4" keepValues>
+                <input type="hidden" name="teamId" value={teamId} />
+                <input type="hidden" name="personId" value={selected.p.id} />
+                <label htmlFor="notes" className="flex items-center gap-1.5 text-sm font-semibold">
+                  Captain&apos;s notes <span className="font-normal text-muted">(private, never shown to players)</span>
+                </label>
+                <textarea id="notes" name="notes" rows={4} defaultValue={selected.ms.notes ?? ""} className="input" placeholder="Strengths, preferred side, partners who work well, injuries…" />
+                <SubmitButton className="btn">Save notes</SubmitButton>
+              </ActionForm>
+
+              <details className="border-t border-line pt-4">
+                <summary className="cursor-pointer text-sm font-semibold">Edit profile info</summary>
+                <form key={selected.p.id} action={updateMemberAction} className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <input type="hidden" name="teamId" value={teamId} />
+                  <input type="hidden" name="personId" value={selected.p.id} />
+                  <Field id="f-name" label="Name"><input id="f-name" name="name" defaultValue={selected.p.name} className="input" /></Field>
+                  <Field id="f-phone" label="Mobile"><input id="f-phone" name="phone" defaultValue={selected.p.phone ?? ""} className="input" /></Field>
+                  <Field id="f-email" label="Email"><input id="f-email" name="email" defaultValue={selected.p.email ?? ""} className="input" /></Field>
+                  <Field id="f-ntrp" label="NTRP">
+                    <div className="flex gap-2">
+                      <input id="f-ntrp" name="ntrp" defaultValue={selected.p.ntrp ?? ""} className="input" inputMode="decimal" />
+                      <select name="ratingType" defaultValue={selected.p.ratingType ?? ""} className="input" aria-label="NTRP rating type">
+                        <option value="">–</option><option value="C">C</option><option value="S">S</option><option value="A">A</option><option value="M">M</option>
+                      </select>
+                    </div>
+                  </Field>
+                  <Field id="f-utr" label="UTR"><input id="f-utr" name="utr" defaultValue={selected.p.utr ?? ""} className="input" inputMode="decimal" placeholder="e.g. 6.85" /></Field>
+                  <Field id="f-status" label="Status note"><input id="f-status" name="statusNote" defaultValue={selected.ms.statusNote ?? ""} className="input" placeholder="Injured (wrist)" /></Field>
+                  <Field id="f-prefers" label="Prefers">
+                    <select id="f-prefers" name="prefers" defaultValue={selected.ms.prefers} className="input">
+                      <option value="either">Either</option><option value="singles">Singles</option><option value="doubles">Doubles</option>
+                    </select>
+                  </Field>
+                  <Field id="f-hand" label="Hand">
+                    <select id="f-hand" name="hand" defaultValue={selected.p.hand ?? ""} className="input">
+                      <option value="">Not set</option><option value="right">Right</option><option value="left">Left</option>
+                    </select>
+                  </Field>
+                  <Field id="f-side" label="Doubles side">
+                    <select id="f-side" name="courtSide" defaultValue={selected.p.courtSide ?? ""} className="input">
+                      <option value="">Not set</option><option value="deuce">Deuce</option><option value="ad">Ad</option><option value="both">Either side</option>
+                    </select>
+                  </Field>
+                  <Field id="f-channel" label="Contact by">
+                    <select id="f-channel" name="channel" defaultValue={selected.p.channel} className="input">
+                      <option value="sms">Text</option><option value="email">Email</option>
+                    </select>
+                  </Field>
+                  <Field id="f-role" label="Role">
+                    <select id="f-role" name="role" defaultValue={selected.ms.role} className="input">
+                      <option value="player">Player</option><option value="co-captain">Co-captain</option><option value="captain">Captain</option>
+                    </select>
+                  </Field>
+                  <Field id="f-usta" label="USTA membership expires"><input id="f-usta" type="date" name="ustaExpires" defaultValue={selected.ms.ustaExpires ?? ""} className="input" /></Field>
+                  <div className="flex flex-col justify-end gap-1 text-sm sm:col-span-2">
+                    <label className="flex items-center gap-2"><input type="checkbox" name="onTennisLink" defaultChecked={selected.ms.onTennisLink} /> On the league roster</label>
+                    <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={selected.ms.active} /> Active on team</label>
+                  </div>
+                  <div className="sm:col-span-2"><button className="btn-primary">Save profile</button></div>
+                </form>
+              </details>
+            </aside>
+          )}
+        </div>
+      ) : (
+        <EmptyState title="No players yet">Add players above to build your roster.</EmptyState>
+      )}
+    </div>
+  );
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label className="label" htmlFor={id}>{label}</label>
+      {children}
+    </div>
+  );
+}

@@ -1,0 +1,688 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { revalidatePath } from "next/cache";
+import { and, eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import {
+  BROADCAST_KINDS,
+  DEFAULT_TEAM_SETTINGS,
+  EVENT_KINDS,
+  RESPONSES,
+  lineResult,
+  lineup,
+  lineupDraft,
+  match,
+  membership,
+  person,
+  responseToken,
+  team,
+  type BroadcastKind,
+  type EventKind,
+  type Response,
+} from "@/db/schema";
+import {
+  confirmSupabaseLogin,
+  consumeLoginToken,
+  logout,
+  requestLogin,
+  requireCaptain,
+  requireOutboxAdmin,
+  requireUser,
+  startDemoSession,
+} from "@/lib/auth";
+import { createDemoTeam, demoCodeMatches, demoPlayerLink, demoTeamCap, demoTeamCount } from "@/lib/demo";
+import {
+  handleInboundSms,
+  recordResponse,
+  remindNow,
+  resolveToken,
+  runScheduled,
+  sendAsks,
+  setSlotConfirmation,
+} from "@/lib/availability";
+import { PUBLISHED_LINEUP_LOCKED, publishLineup, saveLineup, loadMatchContext } from "@/lib/lineup-service";
+import { suggestLineup, type Slots } from "@/lib/lineup";
+import {
+  answerBroadcast,
+  deleteBroadcast,
+  markBroadcastOpened,
+  pingNonResponders,
+  saveBroadcast,
+  sendBroadcast,
+  validateBroadcast,
+} from "@/lib/broadcast";
+import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
+import { fromLocalInput, ymd } from "@/lib/time";
+import { eventOnTeam, personOnTeam } from "@/lib/guards";
+import { saveLineResults } from "@/lib/results";
+import { findPersonByContact } from "@/lib/people";
+import { setPlayStyle } from "@/lib/play-style";
+
+export type FormState = { error?: string; message?: string; devLink?: string } | undefined;
+
+const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+
+// --- Auth -------------------------------------------------------------------
+
+export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
+  const r = await requestLogin(str(fd, "email"), str(fd, "name"));
+  if (!r.ok) return { error: r.error };
+  return { message: "If that address can sign in, a link is on its way. Check your email.", devLink: r.devLink };
+}
+
+export async function confirmSupabaseLoginAction(fd: FormData) {
+  const ok = await confirmSupabaseLogin(str(fd, "token_hash"));
+  redirect(ok ? "/" : "/?expired=1");
+}
+
+export async function confirmLoginAction(fd: FormData) {
+  const ok = await consumeLoginToken(str(fd, "token"));
+  redirect(ok ? "/" : "/?expired=1");
+}
+
+export async function logoutAction() {
+  await logout();
+  redirect("/");
+}
+
+// --- Teams --------------------------------------------------------------------
+
+export async function createTeamAction(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const name = str(fd, "name");
+  const level = Number(str(fd, "level"));
+  const gender = str(fd, "gender") === "women" ? "women" : "men";
+  if (!name) return { error: "Give the team a name." };
+  if (!(level >= 2.5 && level <= 5)) return { error: "Pick an NTRP level." };
+  const db = await getDb();
+  const [t] = await db
+    .insert(team)
+    .values({
+      name,
+      gender,
+      level,
+      section: str(fd, "section") || null,
+      district: str(fd, "district") || null,
+      league: str(fd, "league") || null,
+      flight: str(fd, "flight") || null,
+      homeVenue: str(fd, "homeVenue") || null,
+      timezone: str(fd, "timezone") || "America/New_York",
+      // A demo captain's teams are sandboxes too, so they're wiped with the demo.
+      demo: user.demo,
+      settings: {
+        ...DEFAULT_TEAM_SETTINGS,
+        playoffMinMatches: Number(str(fd, "playoffMinMatches")) || DEFAULT_TEAM_SETTINGS.playoffMinMatches,
+        matchFee: Number(str(fd, "matchFee")) || undefined,
+      },
+    })
+    .returning();
+  await db.insert(membership).values({ teamId: t.id, personId: user.id, role: "captain" });
+  redirect(`/teams/${t.id}/roster`);
+}
+
+export async function updateTeamSettingsAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  const num = (k: string, d: number) => {
+    const v = Number(str(fd, k));
+    return Number.isFinite(v) && str(fd, k) !== "" ? v : d;
+  };
+  const s = { ...DEFAULT_TEAM_SETTINGS, ...t.settings };
+  await db
+    .update(team)
+    .set({
+      homeVenue: str(fd, "homeVenue") || null,
+      settings: {
+        askDaysAhead: num("askDaysAhead", s.askDaysAhead),
+        firstReminderAfterHours: num("firstReminderAfterHours", s.firstReminderAfterHours),
+        finalReminderHoursBefore: num("finalReminderHoursBefore", s.finalReminderHoursBefore),
+        captainAlertHoursBefore: num("captainAlertHoursBefore", s.captainAlertHoursBefore),
+        playoffMinMatches: num("playoffMinMatches", s.playoffMinMatches),
+        matchFee: num("matchFee", s.matchFee ?? 0) || undefined,
+      },
+    })
+    .where(eq(team.id, teamId));
+  revalidatePath(`/teams/${teamId}`);
+  return { message: "Saved." };
+}
+
+// --- Roster -------------------------------------------------------------------
+
+export async function addRosterAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const { rows, skipped } = parseRoster(str(fd, "roster"));
+  if (!rows.length) return { error: "No players found. Put one player per line." };
+  const db = await getDb();
+  const [t] = await db.select({ demo: team.demo }).from(team).where(eq(team.id, teamId));
+  let added = 0;
+  let updated = 0;
+  for (const r of rows) {
+    const existing = await findPersonByContact(db, r, t.demo);
+    let pid: string;
+    if (existing) {
+      pid = existing.id;
+      await db
+        .update(person)
+        .set({
+          name: existing.name.includes("@") ? r.name : existing.name,
+          phone: existing.phone ?? r.phone,
+          email: existing.email ?? r.email,
+          ntrp: r.ntrp ?? existing.ntrp,
+          ratingType: r.ratingType ?? existing.ratingType,
+        })
+        .where(eq(person.id, pid));
+      updated++;
+    } else {
+      const [p] = await db
+        .insert(person)
+        .values({ ...r, channel: r.phone ? "sms" : "email", demo: t.demo })
+        .returning();
+      pid = p.id;
+      added++;
+    }
+    await db
+      .insert(membership)
+      .values({ teamId, personId: pid })
+      .onConflictDoUpdate({ target: [membership.teamId, membership.personId], set: { active: true } });
+  }
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return {
+    message: `Added ${added} player${added === 1 ? "" : "s"}${updated ? `, updated ${updated}` : ""}.${
+      skipped.length ? ` Skipped ${skipped.length} line${skipped.length === 1 ? "" : "s"}.` : ""
+    }`,
+  };
+}
+
+export async function addPlayerAction(_: FormState, fd: FormData): Promise<FormState> {
+  const row = [str(fd, "name"), str(fd, "phone"), str(fd, "email"), str(fd, "ntrp")].filter(Boolean).join(", ");
+  if (!str(fd, "name")) return { error: "Enter the player's name." };
+  const next = new FormData();
+  next.set("teamId", str(fd, "teamId"));
+  next.set("roster", row);
+  return addRosterAction(undefined, next);
+}
+
+export async function saveNotesAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const ms = await personOnTeam(db, teamId, str(fd, "personId"));
+  await db.update(membership).set({ notes: str(fd, "notes") || null }).where(eq(membership.id, ms.id));
+  revalidatePath(`/teams/${teamId}/roster`);
+  return { message: "Notes saved." };
+}
+
+export async function updateMemberAction(fd: FormData) {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const { personId } = await personOnTeam(db, teamId, str(fd, "personId"));
+  const ntrp = Number(str(fd, "ntrp"));
+  const utr = Number(str(fd, "utr"));
+  const phoneRaw = str(fd, "phone");
+  await db
+    .update(person)
+    .set({
+      name: str(fd, "name") || undefined,
+      phone: phoneRaw ? normalizePhone(phoneRaw) : null,
+      email: str(fd, "email").toLowerCase() || null,
+      ntrp: Number.isFinite(ntrp) && ntrp > 0 ? ntrp : null,
+      ratingType: str(fd, "ratingType") || null,
+      utr: str(fd, "utr") && Number.isFinite(utr) && utr > 0 && utr <= 16.5 ? utr : null,
+      channel: str(fd, "channel") === "email" ? "email" : "sms",
+    })
+    .where(eq(person.id, personId));
+  const style = await setPlayStyle(db, teamId, personId, { hand: str(fd, "hand"), courtSide: str(fd, "courtSide") });
+  if (!style.ok) throw new Error(style.error);
+  const role = str(fd, "role");
+  const prefers = str(fd, "prefers");
+  await db
+    .update(membership)
+    .set({
+      role: role === "captain" || role === "co-captain" ? role : "player",
+      prefers: prefers === "singles" || prefers === "doubles" ? prefers : "either",
+      ustaExpires: str(fd, "ustaExpires") || null,
+      onTennisLink: fd.get("onTennisLink") === "on",
+      active: fd.get("active") === "on",
+      statusNote: str(fd, "statusNote") || null,
+    })
+    .where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
+  revalidatePath(`/teams/${teamId}`, "layout");
+}
+
+// --- Schedule -----------------------------------------------------------------
+
+export async function addScheduleAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  const { rows, errors } = parseSchedule(str(fd, "schedule"), {
+    timezone: t.timezone,
+    reference: new Date(),
+    homeVenue: t.homeVenue,
+  });
+  if (!rows.length) return { error: errors.join(" ") || "No matches found." };
+  await db.insert(match).values(rows.map((r) => ({ teamId, ...r })));
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return {
+    message: `Added ${rows.length} match${rows.length === 1 ? "" : "es"}.`,
+    error: errors.length ? `Couldn't read: ${errors.join(" ")}` : undefined,
+  };
+}
+
+export async function updateMatchAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
+  if (!startsAt) return { error: "Pick a date and time." };
+  const status = str(fd, "status");
+  const fields = eventFields(fd, t.timezone);
+  if ("error" in fields) return { error: fields.error };
+  await db
+    .update(match)
+    .set({
+      ...fields,
+      startsAt,
+      status: status === "cancelled" || status === "played" ? status : "scheduled",
+    })
+    .where(and(eq(match.id, str(fd, "matchId")), eq(match.teamId, teamId)));
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return { message: "Saved." };
+}
+
+/** Shared fields of the add/edit event forms. */
+function eventFields(fd: FormData, tz: string) {
+  const kindRaw = str(fd, "kind");
+  const kind: EventKind = (EVENT_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as EventKind) : "match";
+  const opponent = str(fd, "opponent");
+  if (kind === "match" && !opponent) return { error: "Enter the opponent." };
+  const price = str(fd, "price").replace(/[$,]/g, "");
+  const priceNum = Number(price);
+  const capacity = Number(str(fd, "capacity"));
+  const endsRaw = str(fd, "endsAt");
+  return {
+    kind,
+    title: kind === "match" ? null : str(fd, "title") || null,
+    opponent: kind === "match" ? opponent : "",
+    homeAway: (str(fd, "homeAway") === "away" ? "away" : "home") as "home" | "away",
+    venue: str(fd, "venue") || null,
+    notes: str(fd, "notes") || null,
+    priceCents: price !== "" && Number.isFinite(priceNum) && priceNum >= 0 ? Math.round(priceNum * 100) : null,
+    priceNote: str(fd, "priceNote") || null,
+    capacity: Number.isInteger(capacity) && capacity > 0 ? capacity : null,
+    leader: str(fd, "leader") || null,
+    endsAt: endsRaw ? fromLocalInput(endsRaw, tz) : null,
+  };
+}
+
+export async function createEventAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
+  if (!startsAt) return { error: "Pick a date and time." };
+  const fields = eventFields(fd, t.timezone);
+  if ("error" in fields) return { error: fields.error };
+  if (fields.endsAt && fields.endsAt <= startsAt) return { error: "The end time must be after the start." };
+  await db.insert(match).values({ teamId, startsAt, ...fields });
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return { message: `Added ${fields.kind === "match" ? `the match vs ${fields.opponent}` : `the ${fields.kind}`}.` };
+}
+
+export async function deleteMatchAction(fd: FormData) {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  await db.delete(match).where(and(eq(match.id, str(fd, "matchId")), eq(match.teamId, teamId)));
+  revalidatePath(`/teams/${teamId}`, "layout");
+  redirect(`/teams/${teamId}/schedule`);
+}
+
+// --- Availability -------------------------------------------------------------
+
+export async function askNowAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const scope = str(fd, "scope");
+  let matchIds: string[] | undefined;
+  if (scope === "season") {
+    matchIds = (
+      await db.select({ id: match.id }).from(match).where(and(eq(match.teamId, teamId), eq(match.status, "scheduled")))
+    ).map((m) => m.id);
+  } else if (scope) {
+    matchIds = [scope];
+  }
+  const r = await sendAsks(db, teamId, { matchIds });
+  revalidatePath(`/teams/${teamId}`, "layout");
+  if (!r.messages) return { message: "Everyone has already been asked or has answered." };
+  return { message: `Sent ${r.messages} message${r.messages === 1 ? "" : "s"} covering ${r.asked} answer${r.asked === 1 ? "" : "s"} needed.` };
+}
+
+/** Captain records an answer on a player's behalf (e.g. told in person). */
+export async function captainSetAnswerAction(fd: FormData) {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const response = str(fd, "response") as Response;
+  if (!RESPONSES.includes(response)) return;
+  const db = await getDb();
+  const m = await eventOnTeam(db, teamId, str(fd, "matchId"));
+  const ms = await personOnTeam(db, teamId, str(fd, "personId"));
+  await recordResponse(db, { matchId: m.id, personId: ms.personId, response, source: "captain" });
+  revalidatePath(`/teams/${teamId}`, "layout");
+}
+
+/** Captain nudges one event's non-responders (or one player) right now. */
+export async function remindAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const personId = str(fd, "personId");
+  const r = await remindNow(db, teamId, str(fd, "matchId"), {
+    personIds: personId ? [personId] : undefined,
+    includeMaybe: str(fd, "includeMaybe") === "1",
+  });
+  revalidatePath(`/teams/${teamId}`, "layout");
+  if (!r.messages) return { message: "Nobody needed a reminder." };
+  return { message: `Sent ${r.messages} reminder${r.messages === 1 ? "" : "s"}.` };
+}
+
+/** Captain records an answer from a form with a response select (no-JS friendly). */
+export async function captainSetAnswerFormAction(_: FormState, fd: FormData): Promise<FormState> {
+  await captainSetAnswerAction(fd);
+  return { message: "Saved." };
+}
+
+/** One-tap / web answer from a player, authorized by their link token. */
+export async function playerAnswerAction(fd: FormData) {
+  const token = str(fd, "token");
+  const db = await getDb();
+  const tok = await resolveToken(db, token);
+  if (!tok) throw new Error("This link has expired. Ask your captain for a new one.");
+  const matchId = str(fd, "matchId");
+  const response = str(fd, "response") as Response;
+  if (!RESPONSES.includes(response)) throw new Error("Bad answer");
+  const [m] = await db.select().from(match).where(eq(match.id, matchId));
+  if (!m || m.teamId !== tok.teamId) throw new Error("That match isn't on this team.");
+  if (tok.kind === "lineup") {
+    if (tok.matchId !== matchId) throw new Error("Wrong match");
+    await setSlotConfirmation(db, matchId, tok.personId, response === "yes" ? "confirmed" : "declined", "web");
+  } else if (tok.kind === "availability") {
+    await recordResponse(db, { matchId, personId: tok.personId, response, source: "web", note: str(fd, "note") || null });
+  } else {
+    // Broadcast links only grant reading and answering that broadcast (ADR 0006).
+    throw new Error("This link can't record availability.");
+  }
+  await db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id));
+  revalidatePath(`/r/${token}`);
+}
+
+// --- Lineups --------------------------------------------------------------------
+
+function slotsFrom(fd: FormData): Slots {
+  const slots: Slots = {};
+  for (const [k, v] of fd.entries()) {
+    if (k.startsWith("slot:") && typeof v === "string" && v) slots[k.slice(5)] = v;
+  }
+  return slots;
+}
+
+export async function saveLineupAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const matchId = str(fd, "matchId");
+  const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
+  if (!m || m.kind !== "match") return { error: "Lineups are only for matches." };
+  const intent = str(fd, "intent");
+  const slots = slotsFrom(fd);
+  const path = `/teams/${teamId}/lineup/${matchId}`;
+  const touchesRealLineup = intent === "publish" || intent === "suggest" || (intent === "save" && !str(fd, "draftId"));
+  if (touchesRealLineup && (await db.select({ id: lineResult.id }).from(lineResult).where(eq(lineResult.matchId, matchId)).limit(1)).length) {
+    return { error: "Results are already entered for this match, so its lineup is locked." };
+  }
+  // A published lineup only changes by publishing (players have been told).
+  if (intent === "suggest" || (intent === "save" && !str(fd, "draftId"))) {
+    const [l] = await db.select({ publishedAt: lineup.publishedAt }).from(lineup).where(eq(lineup.matchId, matchId));
+    if (l?.publishedAt) return { error: PUBLISHED_LINEUP_LOCKED };
+  }
+  if (intent === "suggest") {
+    // Fallback when the builder runs without JavaScript.
+    const ctx = (await loadMatchContext(db, matchId))!;
+    await saveLineup(
+      db,
+      matchId,
+      suggestLineup({ format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates }),
+    );
+    revalidatePath(path);
+    return { message: "Suggested a lineup from available players." };
+  }
+  if (intent === "publish") {
+    const r = await publishLineup(db, matchId, slots);
+    revalidatePath(`/teams/${teamId}`, "layout");
+    if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
+    return { message: `Published version ${r.version}. Notified ${r.notified} player${r.notified === 1 ? "" : "s"}.` };
+  }
+  const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
+  if (intent === "save-as") {
+    const name = str(fd, "draftName") || "Untitled draft";
+    await db.insert(lineupDraft).values({ matchId, name, slots: clean });
+    revalidatePath(path);
+    return { message: `Saved “${name}”. Nobody has been notified.` };
+  }
+  const draftId = str(fd, "draftId");
+  if (draftId) {
+    await db
+      .update(lineupDraft)
+      .set({ slots: clean, updatedAt: new Date() })
+      .where(and(eq(lineupDraft.id, draftId), eq(lineupDraft.matchId, matchId)));
+    revalidatePath(path);
+    return { message: "Draft saved. Nobody has been notified." };
+  }
+  await saveLineup(db, matchId, slots);
+  revalidatePath(path);
+  return { message: "Lineup saved. Nobody has been notified." };
+}
+
+export async function deleteDraftAction(fd: FormData) {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const matchId = str(fd, "matchId");
+  const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
+  if (!m) return;
+  await db.delete(lineupDraft).where(and(eq(lineupDraft.id, str(fd, "draftId")), eq(lineupDraft.matchId, matchId)));
+  revalidatePath(`/teams/${teamId}/lineup/${matchId}`);
+  redirect(`/teams/${teamId}/lineup/${matchId}`);
+}
+
+/** Per-line results of a played match. */
+export async function saveResultsAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const matchId = str(fd, "matchId");
+  const lines = fd.getAll("line").map(String);
+  const r = await saveLineResults(
+    db,
+    teamId,
+    matchId,
+    lines.map((line) => {
+      const o = str(fd, `outcome:${line}`);
+      return {
+        line,
+        outcome: o === "won" || o === "lost" ? o : null,
+        score: str(fd, `score:${line}`) || null,
+        byDefault: fd.get(`default:${line}`) === "on",
+      };
+    }),
+  );
+  if (!r.ok) return { error: r.error };
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return { message: r.saved ? `Saved results for ${r.saved} line${r.saved === 1 ? "" : "s"}.` : "Cleared results." };
+}
+
+// --- Communications -------------------------------------------------------------
+
+function broadcastInput(fd: FormData, tz: string, userId: string) {
+  const kindRaw = str(fd, "kind");
+  const kind: BroadcastKind = (BROADCAST_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as BroadcastKind) : "announcement";
+  const channels = fd.getAll("channels").map(String).filter((c): c is "sms" | "email" => c === "sms" || c === "email");
+  return {
+    kind,
+    title: str(fd, "title"),
+    body: str(fd, "body"),
+    channels,
+    options: str(fd, "options")
+      .split("\n")
+      .map((o) => o.trim())
+      .filter(Boolean)
+      .slice(0, 8),
+    matchId: str(fd, "matchId") || null,
+    includeSchedule: fd.get("includeSchedule") === "on",
+    scheduledFor: str(fd, "scheduledFor") ? fromLocalInput(str(fd, "scheduledFor"), tz) : null,
+    createdBy: userId,
+  };
+}
+
+export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  const user = await requireCaptain(teamId);
+  const db = await getDb();
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  const input = broadcastInput(fd, t.timezone, user.id);
+  const intent = str(fd, "intent");
+  const error = validateBroadcast(input);
+  if (error && intent !== "draft") return { error };
+  if (!input.title) return { error: "Give it a title." };
+  if (intent === "schedule" && (!input.scheduledFor || input.scheduledFor <= new Date())) {
+    return { error: "Pick a time in the future to schedule it." };
+  }
+  const r = await saveBroadcast(db, teamId, input, {
+    id: str(fd, "broadcastId") || undefined,
+    intent: intent === "send" ? "send" : intent === "schedule" ? "schedule" : "draft",
+  });
+  revalidatePath(`/teams/${teamId}`, "layout");
+  redirect(
+    `/teams/${teamId}/communications?done=${intent === "send" ? `sent-${r.sent}` : intent === "schedule" ? "scheduled" : "draft"}`,
+  );
+}
+
+export async function sendBroadcastNowAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const r = await sendBroadcast(db, teamId, str(fd, "broadcastId"));
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return { message: `Sent to ${r.sent} player${r.sent === 1 ? "" : "s"}.` };
+}
+
+export async function pingAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const personId = str(fd, "personId");
+  const r = await pingNonResponders(db, teamId, str(fd, "broadcastId"), { personIds: personId ? [personId] : undefined });
+  revalidatePath(`/teams/${teamId}/communications`);
+  return { message: r.pinged ? `Sent ${r.pinged} reminder${r.pinged === 1 ? "" : "s"}.` : "Everyone has already responded." };
+}
+
+export async function deleteBroadcastAction(fd: FormData) {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  await deleteBroadcast(db, teamId, str(fd, "broadcastId"));
+  revalidatePath(`/teams/${teamId}/communications`);
+}
+
+export async function updateChannelsAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  const channels = fd.getAll("channels").map(String).filter((c): c is "sms" | "email" => c === "sms" || c === "email");
+  if (!channels.length) return { error: "Keep at least one channel on." };
+  await db
+    .update(team)
+    .set({ settings: { ...DEFAULT_TEAM_SETTINGS, ...t.settings, broadcastChannels: channels } })
+    .where(eq(team.id, teamId));
+  revalidatePath(`/teams/${teamId}/communications`);
+  return { message: "Default channels saved." };
+}
+
+/** Player opened their broadcast link. Posted from the browser so link scanners don't count. */
+export async function broadcastOpenedAction(fd: FormData) {
+  const db = await getDb();
+  await markBroadcastOpened(db, str(fd, "token"));
+}
+
+export async function broadcastAnswerAction(fd: FormData) {
+  const token = str(fd, "token");
+  const db = await getDb();
+  await answerBroadcast(db, token, str(fd, "answer"));
+  revalidatePath(`/r/${token}`);
+}
+
+// --- Demo ---------------------------------------------------------------------
+
+/**
+ * Start a fresh demo: a made-up captain with their own sandbox team. Needs the
+ * shared demo code, and stops at the demo team cap. A POST (not the GET of the
+ * link) so link previews and scanners don't create teams.
+ */
+export async function startDemoAction(_: FormState, fd: FormData): Promise<FormState> {
+  if (!demoCodeMatches(str(fd, "code"))) return { error: "This demo link isn't active." };
+  const db = await getDb();
+  if ((await demoTeamCount(db)) >= demoTeamCap()) return { error: "The demo is full right now. Ask Mark to clear it." };
+  const { team: t, captain } = await createDemoTeam(db);
+  await startDemoSession(captain.id);
+  redirect(`/teams/${t.id}`);
+}
+
+/** From a demo team: open the player's one-tap page as one of its made-up players. */
+export async function demoPlayerViewAction(fd: FormData) {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const token = await demoPlayerLink(db, teamId);
+  redirect(`/r/${token}`);
+}
+
+// --- Dev tools --------------------------------------------------------------------
+
+export async function simulateSmsAction(_: FormState, fd: FormData): Promise<FormState> {
+  await requireOutboxAdmin();
+  const from = normalizePhone(str(fd, "from"));
+  if (!from) return { error: "Enter a phone number." };
+  const db = await getDb();
+  const reply = await handleInboundSms(db, from, str(fd, "body"));
+  revalidatePath("/dev/outbox");
+  return { message: reply ? `Line Call Club replied: "${reply}"` : "No reply (unknown number, opt-out, or nothing to answer)." };
+}
+
+export async function runSchedulerAction(): Promise<FormState> {
+  await requireOutboxAdmin();
+  const db = await getDb();
+  const r = await runScheduled(db);
+  revalidatePath("/", "layout");
+  return {
+    message: `Scheduler ran: ${r.askMessages} ask message(s), ${r.reminders} reminder(s), ${r.captainAlerts} captain alert(s).`,
+  };
+}
+
+/** Outbox tool: load the Northern Connecticut sample team with you as captain. */
+export async function loadSampleTeamAction(): Promise<FormState> {
+  const user = await requireOutboxAdmin();
+  const db = await getDb();
+  const { seedNct } = await import("@/db/seed-data");
+  const { team: t } = await seedNct(db, { captainId: user.id });
+  redirect(`/teams/${t.id}`);
+}

@@ -1,0 +1,144 @@
+import { io } from "next/cache";
+import Link from "next/link";
+import { Suspense } from "react";
+import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { getDb } from "@/db";
+import { match, membership, team } from "@/db/schema";
+import { getCurrentUser } from "@/lib/auth";
+import { ActionForm, SubmitButton } from "@/components/forms";
+import { loginAction } from "@/app/actions";
+import { shortWhen } from "@/lib/time";
+import { Bone } from "@/components/skeleton";
+
+export default function Home({ searchParams }: PageProps<"/">) {
+  return (
+    <Suspense fallback={<HomeSkeleton />}>
+      <HomeContent searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+function HomeSkeleton() {
+  return (
+    <div className="space-y-6" role="status" aria-label="Loading">
+      <Bone className="h-8 w-48" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[0, 1].map((i) => (
+          <div key={i} className="card space-y-2">
+            <Bone className="h-5 w-40" />
+            <Bone className="h-4 w-28" />
+            <Bone className="mt-3 h-4 w-56" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams">) {
+  await io();
+  const user = await getCurrentUser();
+  const sp = await searchParams;
+  if (!user) return <SignIn expired={sp.expired === "1"} />;
+
+  const db = await getDb();
+  const teams = await db
+    .select({ team, role: membership.role })
+    .from(membership)
+    .innerJoin(team, eq(team.id, membership.teamId))
+    .where(and(eq(membership.personId, user.id), eq(membership.active, true)))
+    .orderBy(asc(team.name));
+  const ids = teams.map((t) => t.team.id);
+  const upcoming = ids.length
+    ? await db
+        .select()
+        .from(match)
+        .where(and(inArray(match.teamId, ids), gt(match.startsAt, new Date()), eq(match.status, "scheduled")))
+        .orderBy(asc(match.startsAt))
+    : [];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <h1 className="h1">Your teams</h1>
+        <Link href="/teams/new" className="btn-primary">
+          New team
+        </Link>
+      </div>
+      {teams.length === 0 && (
+        <div className="card">
+          <p>You&apos;re not on any teams yet. Create one to get started.</p>
+        </div>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {teams.map(({ team: t, role }) => {
+          const next = upcoming.find((m) => m.teamId === t.id);
+          return (
+            <Link key={t.id} href={`/teams/${t.id}`} className="card block hover:border-accent">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-semibold">{t.name}</div>
+                  <div className="muted">
+                    {[t.league, t.flight].filter(Boolean).join(" · ") ||
+                      `${t.level.toFixed(1)} ${t.gender === "men" ? "Men" : "Women"}`}
+                  </div>
+                </div>
+                {role !== "player" && (
+                  <span className="rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">{role}</span>
+                )}
+              </div>
+              <div className="mt-3 text-sm">
+                {next ? (
+                  <>
+                    Next: {shortWhen(next.startsAt, t.timezone)} vs {next.opponent}
+                  </>
+                ) : (
+                  <span className="text-muted">No upcoming matches</span>
+                )}
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SignIn({ expired }: { expired: boolean }) {
+  return (
+    <div className="mx-auto grid max-w-3xl gap-8 py-6 sm:grid-cols-2">
+      <div className="space-y-3">
+        <h1 className="text-3xl font-bold tracking-tight">Who can play Saturday?</h1>
+        <p className="text-muted">
+          Line Call Club asks your team for you. Players answer with one tap or a Y/N text, with no app and no password.
+          Reminders go only to the people who haven&apos;t answered, and you build the lineup from a live grid.
+        </p>
+        <ul className="space-y-1 text-sm">
+          <li>✓ USTA lines: S1, S2, D1, D2, D3</li>
+          <li>✓ NTRP eligibility and default-order checks</li>
+          <li>✓ Ready-to-copy score sheet lineup</li>
+        </ul>
+      </div>
+      <div className="card">
+        <h2 className="h2 mb-1">Captains, sign in</h2>
+        <p className="muted mb-4">We&apos;ll email you a link. Players don&apos;t need to sign in.</p>
+        {expired && <p className="mb-3 text-sm text-no">That link has expired or was already used. Request a new one.</p>}
+        <ActionForm action={loginAction} className="space-y-3">
+          <div>
+            <label className="label" htmlFor="email">
+              Email
+            </label>
+            <input id="email" name="email" type="email" required className="input" autoComplete="email" />
+          </div>
+          <div>
+            <label className="label" htmlFor="name">
+              Your name <span className="font-normal text-muted">(first time only)</span>
+            </label>
+            <input id="name" name="name" className="input" autoComplete="name" />
+          </div>
+          <SubmitButton>Email me a link</SubmitButton>
+        </ActionForm>
+      </div>
+    </div>
+  );
+}

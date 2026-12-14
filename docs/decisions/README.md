@@ -1,0 +1,14 @@
+# Architecture decision records
+
+One file per consequential decision, numbered, never deleted (superseded ones are marked). Format: Context, Options, Decision, Consequences. Statuses: **Accepted** (decided), **Proposed** (recommendation awaiting Mark's decision), **Superseded**.
+
+| # | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-modular-monolith-baseline.md) | API-first modular monolith as the baseline | Accepted |
+| [0002](0002-database-auth-storage-platform.md) | Database, auth and storage platform: move to Supabase | Accepted |
+| [0003](0003-background-jobs.md) | Durable background jobs on Postgres | Accepted |
+| [0004](0004-api-hono-openapi-in-nextjs.md) | Public API: Hono + OpenAPI inside Next.js | Accepted |
+| [0005](0005-configurable-competition-formats.md) | Configurable competition formats | Accepted |
+| [0006](0006-player-access-links.md) | Players without accounts: link and SMS access | Accepted |
+| [0007](0007-python-service-timing.md) | Defer the Python intelligence service | Accepted |
+| [0008](0008-monorepo-and-pnpm.md) | Monorepo with pnpm, timing of the move | Accepted |

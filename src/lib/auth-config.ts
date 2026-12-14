@@ -1,0 +1,53 @@
+/**
+ * Which sign-in system this deployment uses, and who may sign in.
+ *
+ * Supabase Auth is used when the project URL and publishable key are set
+ * (production, via the Supabase Vercel integration). Without them (local dev,
+ * tests, previews on the Neon preview branch) the legacy email-link sign-in is
+ * used. Only local development and tests may show links inline.
+ *
+ * AUTH_PROVIDER=legacy forces the legacy flow, as a rollback switch that needs
+ * no code change.
+ */
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+export type SupabaseAuthConfig = {
+  url: string;
+  publishableKey: string;
+  /** Server-only. Needed to create auth users while public sign-ups are off. */
+  secretKey: string | null;
+};
+
+export function supabaseAuthConfig(env: Env = process.env): SupabaseAuthConfig | null {
+  if (env.AUTH_PROVIDER === "legacy") return null;
+  const url = env.NEXT_PUBLIC_SUPABASE_URL;
+  const publishableKey = env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !publishableKey) return null;
+  return { url, publishableKey, secretKey: env.SUPABASE_SECRET_KEY ?? env.SUPABASE_SERVICE_ROLE_KEY ?? null };
+}
+
+export function normalizeEmail(raw: string): string | null {
+  const email = raw.trim().toLowerCase();
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
+}
+
+/**
+ * Captain sign-in is invite-only until launch: in production only addresses in
+ * TRUSTED_LOGIN_EMAILS may sign in. Anyone may outside production (where no
+ * real email is sent).
+ */
+export function signInAllowed(email: string | null | undefined, env: Env = process.env): boolean {
+  if (!email) return false;
+  if (env.NODE_ENV !== "production") return true;
+  const trusted = (env.TRUSTED_LOGIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+  return trusted.includes(email.trim().toLowerCase());
+}
+
+/** A public sign-in form must never return a credential to the requester. */
+export function showLocalLoginLink(env: Env = process.env): boolean {
+  return env.NODE_ENV === "development" || env.NODE_ENV === "test";
+}

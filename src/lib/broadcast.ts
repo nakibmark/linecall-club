@@ -1,0 +1,347 @@
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import type { DB } from "@/db";
+import {
+  availability,
+  broadcast,
+  broadcastRecipient,
+  match,
+  membership,
+  person,
+  responseToken,
+  team,
+  type Broadcast,
+  type BroadcastKind,
+  type Person,
+  type Team,
+} from "@/db/schema";
+import { composeAsk, issueToken, resolveToken, responseUrl } from "./availability";
+import { notifyOnChannels } from "./messaging/notify";
+import { eventLine } from "./events";
+import { shortWhen } from "./time";
+
+const DAY = 86400_000;
+
+export const BROADCAST_LABEL: Record<BroadcastKind, string> = {
+  announcement: "Announcement",
+  newsletter: "Newsletter",
+  survey: "Survey",
+  rsvp: "RSVP push",
+};
+
+export type BroadcastInput = {
+  kind: BroadcastKind;
+  title: string;
+  body: string;
+  channels: ("sms" | "email")[];
+  options?: string[];
+  matchId?: string | null;
+  includeSchedule?: boolean;
+  scheduledFor?: Date | null;
+  createdBy?: string;
+};
+
+export function validateBroadcast(input: BroadcastInput): string | null {
+  if (!input.title.trim()) return "Give it a title.";
+  if (!input.channels.length) return "Pick at least one channel.";
+  if (input.kind === "survey" && (input.options?.length ?? 0) < 2) return "A survey needs at least two choices.";
+  if (input.kind === "rsvp" && !input.matchId) return "Pick the event to collect RSVPs for.";
+  if (input.kind !== "rsvp" && input.kind !== "survey" && !input.body.trim()) return "Write the message.";
+  return null;
+}
+
+/** Save a draft, schedule it, or send it immediately. All IDs are checked against the team. */
+export async function saveBroadcast(
+  db: DB,
+  teamId: string,
+  input: BroadcastInput,
+  opts: { id?: string; intent: "draft" | "schedule" | "send"; now?: Date },
+) {
+  const now = opts.now ?? new Date();
+  if (input.kind === "rsvp" && input.matchId) {
+    const [ev] = await db.select({ id: match.id }).from(match).where(and(eq(match.id, input.matchId), eq(match.teamId, teamId)));
+    if (!ev) throw new Error("That event isn't on this team.");
+  }
+  const values = {
+    teamId,
+    kind: input.kind,
+    title: input.title.trim(),
+    body: input.body.trim(),
+    channels: input.channels,
+    options: input.kind === "survey" ? input.options ?? [] : null,
+    matchId: input.kind === "rsvp" ? input.matchId ?? null : null,
+    includeSchedule: !!input.includeSchedule,
+    status: opts.intent === "schedule" ? ("scheduled" as const) : ("draft" as const),
+    scheduledFor: opts.intent === "schedule" ? input.scheduledFor ?? null : null,
+    updatedAt: now,
+  };
+  let row: Broadcast;
+  if (opts.id) {
+    const [updated] = await db
+      .update(broadcast)
+      .set(values)
+      .where(and(eq(broadcast.id, opts.id), eq(broadcast.teamId, teamId), inArray(broadcast.status, ["draft", "scheduled"])))
+      .returning();
+    if (!updated) throw new Error("That broadcast can't be edited (it was sent, or isn't on this team).");
+    row = updated;
+  } else {
+    [row] = await db.insert(broadcast).values({ ...values, createdBy: input.createdBy }).returning();
+  }
+  if (opts.intent === "send") return sendBroadcast(db, teamId, row.id, now);
+  return { broadcast: row, sent: 0 };
+}
+
+async function upcomingDigest(db: DB, t: Team, now: Date) {
+  const rows = await db
+    .select()
+    .from(match)
+    .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, now), lte(match.startsAt, new Date(now.getTime() + 21 * DAY))))
+    .orderBy(asc(match.startsAt));
+  if (!rows.length) return "";
+  return (
+    "\n\nComing up:\n" +
+    rows.map((m) => `- ${shortWhen(m.startsAt, t.timezone)} ${eventLine(m)}${m.venue ? ` @ ${m.venue}` : ""}`).join("\n")
+  );
+}
+
+function compose(b: Broadcast, t: Team, p: Person, url: string, digest: string) {
+  const first = p.name.split(" ")[0];
+  const action =
+    b.kind === "survey" ? "Answer here" : b.kind === "announcement" ? "Read and confirm" : "Read it here";
+  const smsBody = b.kind === "survey" ? `${b.title}` : `${b.title}: ${b.body}`.slice(0, 220);
+  return {
+    sms: `Line Call Club (${t.name}): ${smsBody}${smsBody.length >= 220 ? "…" : ""} ${action}: ${url}`,
+    subject: `${t.name}: ${b.title}`,
+    email:
+      `Hi ${first},\n\n${b.body}${b.kind === "newsletter" ? digest : ""}\n\n` +
+      (b.kind === "survey" ? `${b.title}\n${(b.options ?? []).map((o) => `- ${o}`).join("\n")}\n\n` : "") +
+      `${action}: ${url}\n`,
+  };
+}
+
+/**
+ * Send to every active team member who hasn't received it yet.
+ * Safe to retry: each recipient row is claimed (unique per broadcast and
+ * person) before the message goes out, so nobody gets it twice.
+ */
+export async function sendBroadcast(db: DB, teamId: string, broadcastId: string, now = new Date()) {
+  const [b] = await db
+    .update(broadcast)
+    .set({ status: "sending", updatedAt: now })
+    .where(and(eq(broadcast.id, broadcastId), eq(broadcast.teamId, teamId), inArray(broadcast.status, ["draft", "scheduled", "sending"])))
+    .returning();
+  if (!b) throw new Error("That broadcast was already sent, or isn't on this team.");
+  const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
+  const members = await db
+    .select({ person })
+    .from(membership)
+    .innerJoin(person, eq(person.id, membership.personId))
+    .where(and(eq(membership.teamId, t.id), eq(membership.active, true)))
+    .orderBy(asc(person.name));
+  const digest = b.kind === "newsletter" && b.includeSchedule ? await upcomingDigest(db, t, now) : "";
+  const [ev] = b.matchId ? await db.select().from(match).where(and(eq(match.id, b.matchId), eq(match.teamId, t.id))) : [];
+  let sent = 0;
+  for (const { person: p } of members) {
+    const [claim] = await db
+      .insert(broadcastRecipient)
+      .values({ broadcastId: b.id, personId: p.id, channels: [], sentAt: now })
+      .onConflictDoNothing()
+      .returning({ id: broadcastRecipient.id });
+    if (!claim) continue; // already sent to this person
+    const channels = await deliverTo(db, b, t, p, ev ?? null, digest, now, false);
+    await db.update(broadcastRecipient).set({ channels }).where(eq(broadcastRecipient.id, claim.id));
+    if (channels.length) sent++;
+  }
+  const [row] = await db
+    .update(broadcast)
+    .set({ status: "sent", sentAt: b.sentAt ?? now, updatedAt: now })
+    .where(eq(broadcast.id, b.id))
+    .returning();
+  return { broadcast: row, sent };
+}
+
+async function deliverTo(
+  db: DB,
+  b: Broadcast,
+  t: Team,
+  p: Person,
+  ev: typeof match.$inferSelect | null,
+  digest: string,
+  now: Date,
+  reminder: boolean,
+) {
+  if (b.kind === "rsvp") {
+    if (!ev) return [];
+    const token = await issueToken(db, {
+      kind: "availability",
+      personId: p.id,
+      teamId: t.id,
+      broadcastId: b.id,
+      expiresAt: new Date(ev.startsAt.getTime() + 2 * DAY),
+    });
+    const msg = composeAsk({ team: t, person: p, matches: [ev], url: responseUrl(token), reminder });
+    return notifyOnChannels(
+      db,
+      p,
+      { kind: "broadcast", teamId: t.id, at: now, ...msg, context: { type: "availability", matchIds: [ev.id] } },
+      b.channels,
+    );
+  }
+  const token = await issueToken(db, {
+    kind: "broadcast",
+    personId: p.id,
+    teamId: t.id,
+    broadcastId: b.id,
+    expiresAt: new Date(now.getTime() + 30 * DAY),
+  });
+  const msg = compose(b, t, p, responseUrl(token), digest);
+  if (reminder) {
+    msg.sms = `Reminder: ${msg.sms}`;
+    msg.subject = `Reminder: ${msg.subject}`;
+  }
+  return notifyOnChannels(db, p, { kind: "broadcast", teamId: t.id, at: now, ...msg }, b.channels);
+}
+
+/**
+ * Nudge recipients who haven't responded (surveys, RSVPs) or opened
+ * (announcements, newsletters). Pass personIds to ping specific people.
+ */
+export async function pingNonResponders(
+  db: DB,
+  teamId: string,
+  broadcastId: string,
+  opts: { personIds?: string[]; now?: Date } = {},
+) {
+  const now = opts.now ?? new Date();
+  const stats = await broadcastDetail(db, broadcastId);
+  if (!stats || stats.broadcast.teamId !== teamId) throw new Error("Broadcast not found");
+  const { broadcast: b, recipients } = stats;
+  if (b.status !== "sent") throw new Error("Send it before nudging anyone.");
+  const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
+  const [ev] = b.matchId ? await db.select().from(match).where(eq(match.id, b.matchId)) : [];
+  const targets = recipients.filter((r) =>
+    opts.personIds ? opts.personIds.includes(r.person.id) : r.state === "pending" || r.state === "unopened",
+  );
+  let pinged = 0;
+  for (const r of targets) {
+    const channels = await deliverTo(db, b, t, r.person, ev ?? null, "", now, true);
+    if (!channels.length) continue;
+    await db
+      .update(broadcastRecipient)
+      .set({ pings: sql`${broadcastRecipient.pings} + 1` })
+      .where(eq(broadcastRecipient.id, r.id));
+    pinged++;
+  }
+  return { pinged };
+}
+
+/** Scheduled broadcasts whose time has come. Called by the scheduler. */
+export async function sendDueBroadcasts(db: DB, now = new Date()) {
+  // Claim each due broadcast first so overlapping scheduler runs don't both send it.
+  const due = await db
+    .update(broadcast)
+    .set({ status: "sending", updatedAt: now })
+    .where(and(eq(broadcast.status, "scheduled"), lte(broadcast.scheduledFor, now)))
+    .returning({ id: broadcast.id, teamId: broadcast.teamId });
+  let sent = 0;
+  for (const b of due) {
+    await sendBroadcast(db, b.teamId, b.id, now);
+    sent++;
+  }
+  return { sent };
+}
+
+/** The player opened their broadcast link (recorded from the browser, not on GET). */
+export async function markBroadcastOpened(db: DB, token: string, now = new Date()) {
+  const tok = await resolveToken(db, token, now);
+  if (!tok?.broadcastId) return false;
+  await db
+    .update(broadcastRecipient)
+    .set({ openedAt: now })
+    .where(
+      and(
+        eq(broadcastRecipient.broadcastId, tok.broadcastId),
+        eq(broadcastRecipient.personId, tok.personId),
+        isNull(broadcastRecipient.openedAt),
+      ),
+    );
+  await db.update(responseToken).set({ lastUsedAt: now }).where(eq(responseToken.id, tok.id));
+  return true;
+}
+
+/** Survey choice, or "ack" for an announcement/newsletter. */
+export async function answerBroadcast(db: DB, token: string, answer: string, now = new Date()) {
+  const tok = await resolveToken(db, token, now);
+  if (!tok || tok.kind !== "broadcast" || !tok.broadcastId) throw new Error("This link has expired.");
+  const [b] = await db.select().from(broadcast).where(eq(broadcast.id, tok.broadcastId));
+  if (b.kind === "survey" && !(b.options ?? []).includes(answer)) throw new Error("Pick one of the choices.");
+  if (b.kind !== "survey" && answer !== "ack") throw new Error("Bad answer");
+  await db
+    .update(broadcastRecipient)
+    .set({ answer, answeredAt: now, openedAt: sql`coalesce(${broadcastRecipient.openedAt}, ${now})` })
+    .where(and(eq(broadcastRecipient.broadcastId, b.id), eq(broadcastRecipient.personId, tok.personId)));
+  return b;
+}
+
+export type RecipientState = "responded" | "pending" | "opened" | "unopened" | "unreachable";
+
+/** One broadcast with every recipient's current state. RSVP answers come from availability. */
+export async function broadcastDetail(db: DB, broadcastId: string) {
+  const [b] = await db.select().from(broadcast).where(eq(broadcast.id, broadcastId));
+  if (!b) return null;
+  const rows = await db
+    .select({ r: broadcastRecipient, person })
+    .from(broadcastRecipient)
+    .innerJoin(person, eq(person.id, broadcastRecipient.personId))
+    .where(eq(broadcastRecipient.broadcastId, b.id))
+    .orderBy(asc(person.name));
+  const rsvp = b.matchId
+    ? await db.select().from(availability).where(eq(availability.matchId, b.matchId))
+    : [];
+  const recipients = rows.map(({ r, person: p }) => {
+    const rsvpAnswer = b.kind === "rsvp" ? rsvp.find((a) => a.personId === p.id) : undefined;
+    const answer = b.kind === "rsvp" ? rsvpAnswer?.response ?? null : r.answer;
+    const answeredAt = b.kind === "rsvp" ? rsvpAnswer?.respondedAt ?? null : r.answeredAt;
+    const expectsAnswer = b.kind === "survey" || b.kind === "rsvp";
+    let state: RecipientState;
+    if (!r.channels.length) state = "unreachable";
+    else if (expectsAnswer) state = answer && (b.kind !== "rsvp" || answer !== "maybe") ? "responded" : "pending";
+    else state = r.answer ? "responded" : r.openedAt ? "opened" : "unopened";
+    return { ...r, person: p, answer, answeredAt, state };
+  });
+  return { broadcast: b, recipients, summary: summarize(b, recipients) };
+}
+
+export function summarize(
+  b: Pick<Broadcast, "kind">,
+  recipients: { channels: string[]; openedAt: Date | null; answer: string | null; state: RecipientState }[],
+) {
+  const reached = recipients.filter((r) => r.channels.length);
+  const opened = reached.filter((r) => r.openedAt || r.answer).length;
+  const responded = reached.filter((r) => r.state === "responded").length;
+  const tally: Record<string, number> = {};
+  for (const r of reached) if (r.answer) tally[r.answer] = (tally[r.answer] ?? 0) + 1;
+  return {
+    recipients: recipients.length,
+    reached: reached.length,
+    unreachable: recipients.length - reached.length,
+    opened,
+    responded,
+    /** Share of reached people who opened their link (tracked from the browser, not an email pixel). */
+    openRate: reached.length ? opened / reached.length : null,
+    responseRate: reached.length ? responded / reached.length : null,
+    tally,
+  };
+}
+
+export async function teamBroadcasts(db: DB, teamId: string) {
+  const list = await db.select().from(broadcast).where(eq(broadcast.teamId, teamId)).orderBy(desc(broadcast.createdAt));
+  const details = await Promise.all(list.map((b) => broadcastDetail(db, b.id)));
+  return details.filter((d): d is NonNullable<typeof d> => !!d);
+}
+
+/** Only drafts and scheduled broadcasts can be deleted; sent ones are the record. */
+export async function deleteBroadcast(db: DB, teamId: string, broadcastId: string) {
+  await db
+    .delete(broadcast)
+    .where(and(eq(broadcast.id, broadcastId), eq(broadcast.teamId, teamId), inArray(broadcast.status, ["draft", "scheduled"])));
+}

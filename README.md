@@ -1,0 +1,88 @@
+# Line Call Club
+
+Captains can schedule tennis matches and practices, ask who can play, publish lineups and record scores. Players can answer from a one-tap link or by text without creating an account.
+
+This is an early, self-hostable snapshot of [Line Call Club](https://linecall.club). It includes sample data and support for USTA 18 & Over teams playing two singles and three doubles lines. The hosted pilot is deployed separately. Merging a change here does not deploy it.
+
+## Try a season locally
+
+Use Node.js 24 and npm. Start with no database, Supabase or messaging credentials in your environment. The app will use embedded Postgres (PGlite) in `.data/pglite`.
+
+```bash
+npm ci
+npm run seed
+npm run dev
+```
+
+Open [localhost:3000](http://localhost:3000) and sign in as `captain@example.com`. Follow the sign-in link shown in development. Open Riverbend Aces, send an availability request and use **Outbox** to answer as a player. Leave provider credentials unset to keep all messages local.
+
+## Documentation
+
+| Doc | Read it for |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Rules for anyone (human or agent) changing the code |
+| [docs/architecture.md](docs/architecture.md) | Target architecture, what exists today, gaps, and the migration plan |
+| [docs/domain-model.md](docs/domain-model.md) | Domain terms, entities and invariants |
+| [docs/decisions/](docs/decisions/) | Architecture decision records |
+
+## How it works
+
+| Piece | Where |
+| --- | --- |
+| Data model (people, teams, memberships, matches, availability with history, lineups, tokens, delivery log) | `src/db/schema.ts` |
+| Ask, reminders to non-responders only, captain alerts, inbound SMS | `src/lib/availability.ts` |
+| USTA formats, NTRP eligibility (level or 0.5 below the team), bottom-up defaults | `src/lib/usta.ts` |
+| Lineup checks, suggestions, score sheet text | `src/lib/lineup.ts`, `src/lib/lineup-service.ts` |
+| Paste parsers for rosters, schedules and SMS replies | `src/lib/parse.ts` |
+| One-tap answer page (no login) | `src/app/r/[token]` |
+| Twilio inbound webhook / scheduled cron | `src/app/api/sms/inbound`, `src/app/api/cron` |
+
+One-tap links carry a random token (only its SHA-256 is stored). Opening a link never records anything by itself: the page submits the answer from the browser, so email scanners that prefetch links can't create phantom answers.
+
+Northern Connecticut rules built in: eligibility at level or 0.5 up (2.2), one position per player (2.1.1), USTA membership and TennisLink roster checks (2.3.1, 2.3.3), playoff match counts (2.3.7.1), winter start-time windows (2.8.3), score-sheet lineup export (3.3), 3-position minimum and bottom-up defaults (3.12.2, 5.1.3), and a 72-hour captain alert (5.1.5).
+
+## Tests
+
+```bash
+npm test
+```
+
+Covers the parsers, eligibility and default rules, lineup suggestions, and the full ask, reply, remind, publish and dropout flow against an in-memory database.
+
+## Deploying to Vercel + Supabase
+
+1. Import the repo at vercel.com/new. The `vercel-build` script applies database migrations, then builds.
+2. Production uses Supabase: connect the Supabase project through Supabase's Vercel integration, which sets `POSTGRES_URL` (transaction pooler) on Production. The app and migrations prefer `POSTGRES_URL` over `DATABASE_URL` (see `src/db/url.ts`). Redeploy.
+   Previews must not share the production database: `vercel-build` runs migrations on every deploy, so a PR's preview would apply its migrations to production. The Preview environment has no `POSTGRES_URL` and uses its own `DATABASE_URL` (today a Neon branch named `preview`). Lock down Supabase's Data API before creating tables: the app connects only as the server role, and `anon`/`authenticated` get no grants in `public`.
+3. Environment variables:
+   - `CRON_SECRET`: any long random string. Vercel sends it to `/api/cron`.
+   - Leave `ENABLE_OUTBOX` unset in production. The Outbox exposes messages and can simulate player responses.
+   - `TRUSTED_LOGIN_EMAILS`: comma-separated emails that may sign in to production. Sign-in is invite-only until launch: other addresses get the same "check your email" answer but no email.
+   - `OUTBOX_ADMIN_EMAILS` (optional): comma-separated emails that may use the Outbox tools in production when `ENABLE_OUTBOX=1`. Defaults to `TRUSTED_LOGIN_EMAILS`. Other signed-in users get a 404.
+   - `DEMO_CODE` (optional): turns on the shared demo link `/demo/<DEMO_CODE>` (8+ characters). `DEMO_MAX_TEAMS` caps demo teams (default 100). See [docs/demo.md](docs/demo.md).
+   - `APP_URL` is optional. Production defaults to the Vercel production domain; previews default to their own branch URL, so sign-in links stay on the preview.
+4. Captain sign-in (production) uses Supabase Auth magic links. It turns on when `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are set (the Supabase Vercel integration sets them, with `SUPABASE_SECRET_KEY`, on Production). Without these settings the legacy flow runs. Only development and tests show links inline. A deployed legacy instance needs a working email provider and an explicit sign-in allowlist. `AUTH_PROVIDER=legacy` forces the legacy flow as a rollback switch. In the Supabase dashboard (Authentication):
+   - URL Configuration: set Site URL to your own HTTPS origin.
+   - Sign In / Providers: turn off **Allow new users to sign up**. The server creates auth users itself, with the secret key, only for allowed addresses.
+   - Emails, **Magic Link** template: the link must be `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`. That page asks for a button press before using the token, so link scanners can't spend it.
+   - Supabase's built-in mailer only delivers to the project's team members and is rate-limited. Set custom SMTP (Resend) before inviting other captains.
+   A signed-in auth user maps to a `person` through `person.auth_user_id`, linked on first sign-in to the oldest person with that verified email.
+5. The scheduler runs once a day (`vercel.json`, about 8–9 AM Eastern), which is the Hobby plan limit. On Pro, change it to hourly (`0 * * * *`).
+6. Email later: `RESEND_API_KEY` and `EMAIL_FROM` (a domain with SPF/DKIM).
+7. Texting later: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_MESSAGING_SERVICE_SID` (or `TWILIO_FROM`). Point the Messaging Service's incoming webhook at `{APP_URL}/api/sms/inbound`. US texting needs A2P 10DLC or toll-free registration, which needs the final brand name.
+
+The Outbox page has a **Load sample team** button that adds the NCT 3.0 test team with you as captain.
+
+## Not built yet
+
+Automatic sub offers when someone drops out (captains get an alert listing available subs for now), quiet hours, web push, calendar feeds, email-open and SMS delivery tracking, USTA/UTR data pulls, mixed doubles and tri-level formats.
+
+## Contributing and security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and licensing. Please report security issues [privately](SECURITY.md). Use fictional teams and contacts in all public examples.
+
+## License
+
+Copyright © 2026 Mark Nakib and contributors. The application is available under the [GNU Affero General Public License version 3 only](LICENSE), without warranty. If you run a modified version over a network, offer its users the corresponding source as described in section 13. This license grants no trademark rights in the Line Call Club name or logo.
+
+The [Supabase agent skills](.claude/skills/LICENSE) retain their MIT license. Dependencies retain their own licenses. The build uses [Hanken Grotesk](https://github.com/google/fonts/tree/main/ofl/hankengrotesk) under the SIL Open Font License and [Lucide](https://lucide.dev/license) icons under their respective licenses.

@@ -1,0 +1,203 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  type SortingState,
+  createColumnHelper,
+  createSortedRowModel,
+  rowSortingFeature,
+  sortFn_basic,
+  sortFn_alphanumeric,
+  tableFeatures,
+  useTable,
+} from "@tanstack/react-table";
+import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
+import type { RosterRow } from "@/lib/roster";
+import { Badge, cn } from "@/components/kit";
+
+const formTone = (c: string) => (c === "W" ? "" : "text-muted");
+
+// TanStack Table v9: features are registered once at module scope.
+const features = tableFeatures({
+  rowSortingFeature,
+  sortedRowModel: createSortedRowModel(),
+  sortFns: { basic: sortFn_basic, alphanumeric: sortFn_alphanumeric },
+});
+const helper = createColumnHelper<typeof features, RosterRow>();
+
+export function RosterTable({ rows, selectedId, teamId, levels }: { rows: RosterRow[]; selectedId?: string; teamId: string; levels: string[] }) {
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const [query, setQuery] = useState("");
+  const [rating, setRating] = useState("");
+  const [position, setPosition] = useState("");
+  const [side, setSide] = useState("");
+  const [status, setStatus] = useState("active");
+
+  const data = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          (!rating || r.ntrp.startsWith(rating)) &&
+          (!position || r.prefers === position) &&
+          (!side || (side === "unknown" ? r.courtSide == null : side === "left" ? r.hand === "left" : r.courtSide === side || r.courtSide === "both")) &&
+          (status === "all" || (status === "active" ? r.active : !r.active)) &&
+          r.name.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+    [rows, rating, position, side, status, query],
+  );
+
+  const columns = useMemo(
+    () =>
+      helper.columns([
+        helper.accessor("name", {
+          header: "Player",
+          sortFn: "alphanumeric",
+          cell: ({ row: { original: r } }) => (
+            <Link href={`/teams/${teamId}/roster?player=${r.id}`} className="block font-medium whitespace-nowrap hover:underline" scroll={false}>
+              <span>
+                {r.name}
+                {(r.role !== "player" || r.plays) && (
+                  <span className="block text-xs font-normal text-muted">
+                    {[r.role !== "player" ? r.role[0].toUpperCase() + r.role.slice(1) : null, r.plays || null].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </span>
+            </Link>
+          ),
+        }),
+        helper.accessor((r) => r.ntrpValue ?? -1, {
+          id: "rating",
+          header: "NTRP / UTR",
+          sortFn: "basic",
+          cell: ({ row: { original: r } }) => (
+            <span className="whitespace-nowrap">
+              {r.ntrp}
+              <span className="block text-xs text-muted">{r.utr != null ? `UTR ${r.utr.toFixed(2)}` : "No UTR"}</span>
+            </span>
+          ),
+        }),
+        helper.display({
+          id: "record",
+          header: "Record",
+          cell: ({ row: { original: r } }) => (
+            <span className="whitespace-nowrap">
+              {r.total}
+              <span className="block text-xs text-muted">S {r.singles} · D {r.doubles}</span>
+            </span>
+          ),
+        }),
+        helper.accessor((r) => r.winPct ?? -1, {
+          id: "winPct",
+          header: "Win %",
+          sortFn: "basic",
+          cell: ({ row: { original: r } }) => (r.winPct == null ? <span className="text-muted">–</span> : `${(r.winPct * 100).toFixed(1)}%`),
+        }),
+        helper.display({
+          id: "form",
+          header: "Form",
+          cell: ({ row: { original: r } }) =>
+            r.form ? (
+              <span className="font-mono font-semibold tracking-wider" aria-label={`Last results: ${r.form.split("").map((c) => (c === "W" ? "win" : "loss")).join(", ")}`}>
+                {r.form.split("").map((c, i) => <span key={i} className={formTone(c)}>{c}</span>)}
+              </span>
+            ) : (
+              <span className="text-muted">–</span>
+            ),
+        }),
+        helper.accessor("status", {
+          header: "Status",
+          sortFn: "alphanumeric",
+          cell: ({ row: { original: r } }) => <Badge tone={r.statusTone}>{r.status}</Badge>,
+        }),
+      ]),
+    [teamId],
+  );
+
+  const table = useTable({
+    features,
+    columns,
+    data,
+    state: { sorting },
+    onSortingChange: setSorting,
+  });
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <div className="relative min-w-48 flex-1">
+          <Search aria-hidden className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-muted" />
+          <label htmlFor="roster-q" className="sr-only">Filter roster</label>
+          <input id="roster-q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter roster…" className="input pl-8" />
+        </div>
+        <label htmlFor="roster-rating" className="sr-only">Rating</label>
+        <select id="roster-rating" value={rating} onChange={(e) => setRating(e.target.value)} className="input w-auto">
+          <option value="">Rating: all</option>
+          {levels.map((l) => <option key={l} value={l}>NTRP {l}</option>)}
+        </select>
+        <label htmlFor="roster-pos" className="sr-only">Position</label>
+        <select id="roster-pos" value={position} onChange={(e) => setPosition(e.target.value)} className="input w-auto">
+          <option value="">Position: all</option>
+          <option value="singles">Prefers singles</option>
+          <option value="doubles">Prefers doubles</option>
+          <option value="either">Either</option>
+        </select>
+        <label htmlFor="roster-side" className="sr-only">Side</label>
+        <select id="roster-side" value={side} onChange={(e) => setSide(e.target.value)} className="input w-auto">
+          <option value="">Side: all</option>
+          <option value="deuce">Plays deuce</option>
+          <option value="ad">Plays ad</option>
+          <option value="left">Left-handed</option>
+          <option value="unknown">Side not set</option>
+        </select>
+        <label htmlFor="roster-status" className="sr-only">Status</label>
+        <select id="roster-status" value={status} onChange={(e) => setStatus(e.target.value)} className="input w-auto">
+          <option value="active">Status: active</option>
+          <option value="inactive">Inactive</option>
+          <option value="all">All</option>
+        </select>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="table-head">
+            {table.getHeaderGroups().map((hg) => (
+              <tr key={hg.id}>
+                {hg.headers.map((h) => {
+                  const sorted = h.column.getIsSorted();
+                  return (
+                    <th key={h.id} scope="col" className="px-3 py-2 whitespace-nowrap first:pl-0 last:pr-0" aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}>
+                      {h.column.getCanSort() ? (
+                        <button type="button" onClick={h.column.getToggleSortingHandler()} className="inline-flex items-center gap-1 hover:text-foreground">
+                          <table.FlexRender header={h} />
+                          {sorted === "asc" ? <ArrowUp aria-hidden className="h-3 w-3" /> : sorted === "desc" ? <ArrowDown aria-hidden className="h-3 w-3" /> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-50" />}
+                        </button>
+                      ) : (
+                        <table.FlexRender header={h} />
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
+          </thead>
+          <tbody className="divide-y divide-line">
+            {table.getRowModel().rows.map((row) => (
+              <tr key={row.id} className={cn(row.original.id === selectedId && "bg-subtle")} aria-selected={row.original.id === selectedId}>
+                {row.getAllCells().map((cell) => (
+                  <td key={cell.id} className="px-3 py-2.5 first:pl-0 last:pr-0">
+                    <table.FlexRender cell={cell} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {!table.getRowModel().rows.length && (
+              <tr>
+                <td colSpan={6} className="px-5 py-6 text-center text-muted">No players match these filters.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

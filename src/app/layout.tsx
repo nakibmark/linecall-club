@@ -1,0 +1,27 @@
+import type { Metadata, Viewport } from "next";
+import { Hanken_Grotesk } from "next/font/google";
+import { Suspense } from "react";
+import "./globals.css";
+
+const hanken = Hanken_Grotesk({ variable: "--font-hanken", subsets: ["latin"] });
+
+export const metadata: Metadata = {
+  title: "Line Call Club",
+  description: "Tennis team scheduling, availability, lineups and team communications.",
+  manifest: "/manifest.webmanifest",
+};
+
+export const viewport: Viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
+
+export default function RootLayout({ children }: LayoutProps<"/">) {
+  return (
+    <html lang="en" className={`${hanken.variable} h-full antialiased`}>
+      <body className="flex min-h-full flex-col font-sans">
+        <a href="#main" className="sr-only z-50 rounded-md bg-card px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
+          Skip to content
+        </a>
+        <Suspense>{children}</Suspense>
+      </body>
+    </html>
+  );
+}

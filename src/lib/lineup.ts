@@ -1,0 +1,223 @@
+import { type Format, isRatingEligible, playableLines, playersPerLine, formatNtrp } from "./usta";
+
+export type Answer = "yes" | "maybe" | "no" | null;
+
+export type Candidate = {
+  personId: string;
+  name: string;
+  ntrp: number | null;
+  ratingType: string | null;
+  prefers: "singles" | "doubles" | "either";
+  answer: Answer;
+  matchesPlayed: number;
+  ustaExpires: string | null; // YYYY-MM-DD
+  onTennisLink: boolean;
+};
+
+/** Slot key is `${line}-${position}`, e.g. "S1-1", "D2-2". */
+export type Slots = Record<string, string | undefined>;
+
+export function slotKeys(format: Format) {
+  return format.lines.flatMap((l) =>
+    Array.from({ length: playersPerLine(l) }, (_, i) => `${l.key}-${i + 1}`),
+  );
+}
+
+export type Issue = { level: "error" | "warning"; slot?: string; message: string };
+
+/** Lineup rule checks shown inline before publishing. */
+export function validateLineup(opts: {
+  format: Format;
+  teamLevel: number;
+  matchDate: string; // YYYY-MM-DD in team timezone
+  candidates: Candidate[];
+  slots: Slots;
+}): Issue[] {
+  const { format, teamLevel, matchDate, candidates, slots } = opts;
+  const byId = new Map(candidates.map((c) => [c.personId, c]));
+  const issues: Issue[] = [];
+  const seen = new Map<string, string>();
+
+  for (const key of slotKeys(format)) {
+    const pid = slots[key];
+    if (!pid) continue;
+    const c = byId.get(pid);
+    if (!c) {
+      issues.push({ level: "error", slot: key, message: `${key}: player is not on the roster` });
+      continue;
+    }
+    const prev = seen.get(pid);
+    if (prev) {
+      // NCT 2.1.1: no player may play in two positions.
+      issues.push({
+        level: "error",
+        slot: key,
+        message: `${c.name} is in both ${prev.split("-")[0]} and ${key.split("-")[0]}`,
+      });
+    }
+    seen.set(pid, key);
+    if (!isRatingEligible(c.ntrp, teamLevel)) {
+      issues.push({
+        level: "error",
+        slot: key,
+        message: `${c.name} (${formatNtrp(c.ntrp, c.ratingType)}) isn't eligible for a ${teamLevel.toFixed(1)} team`,
+      });
+    }
+    if (c.answer === "no") {
+      // Availability is a hard constraint: a lineup can't be published with
+      // someone who said no. If they can play after all, change their answer.
+      issues.push({
+        level: "error",
+        slot: key,
+        message: `${c.name} said they can't play. Replace them, or change their answer if they can play after all.`,
+      });
+    } else if (c.answer === null) {
+      issues.push({ level: "warning", slot: key, message: `${c.name} hasn't answered yet` });
+    }
+    if (c.ustaExpires && c.ustaExpires < matchDate) {
+      issues.push({
+        level: "error",
+        slot: key,
+        message: `${c.name}'s USTA membership expires ${c.ustaExpires}, before this match`,
+      });
+    }
+    if (!c.onTennisLink) {
+      issues.push({
+        level: "error",
+        slot: key,
+        message: `${c.name} isn't on the TennisLink roster yet`,
+      });
+    }
+  }
+
+  // Doubles lines need both partners or neither.
+  for (const line of format.lines.filter((l) => l.type === "doubles")) {
+    const a = slots[`${line.key}-1`];
+    const b = slots[`${line.key}-2`];
+    if (!!a !== !!b) {
+      issues.push({ level: "warning", slot: `${line.key}-1`, message: `${line.key} needs a partner` });
+    }
+  }
+
+  const filledLines = format.lines.filter((l) =>
+    Array.from({ length: playersPerLine(l) }, (_, i) => slots[`${l.key}-${i + 1}`]).every(Boolean),
+  );
+  if (filledLines.length < format.minPositions) {
+    issues.push({
+      level: "warning",
+      message: `Only ${filledLines.length} of ${format.lines.length} lines are full. A match needs at least ${format.minPositions} positions to count.`,
+    });
+  }
+  return issues;
+}
+
+const answerRank: Record<string, number> = { yes: 0, maybe: 1 };
+
+/**
+ * Fill lines from available players: eligible "yes" players first, then
+ * "maybe"; fewest matches played first (fair rotation), then higher rating.
+ * Singles go to players who prefer singles, then "either". If there aren't
+ * enough players, lines are filled top-down so defaults come off the bottom.
+ */
+export type Strategy = "rotation" | "strongest";
+
+export function suggestLineup(opts: {
+  format: Format;
+  teamLevel: number;
+  matchDate: string;
+  candidates: Candidate[];
+  /**
+   * rotation (default): fewest matches played first, for fair playing time.
+   * strongest: highest rated first, ignoring how much people have played.
+   */
+  strategy?: Strategy;
+}): Slots {
+  const { format, teamLevel, matchDate } = opts;
+  const pool = opts.candidates
+    .filter(
+      (c) =>
+        (c.answer === "yes" || c.answer === "maybe") &&
+        isRatingEligible(c.ntrp, teamLevel) &&
+        c.onTennisLink &&
+        !(c.ustaExpires && c.ustaExpires < matchDate),
+    )
+    .sort((a, b) =>
+      opts.strategy === "strongest"
+        ? answerRank[a.answer!] - answerRank[b.answer!] ||
+          (b.ntrp ?? 0) - (a.ntrp ?? 0) ||
+          a.matchesPlayed - b.matchesPlayed ||
+          a.name.localeCompare(b.name)
+        : answerRank[a.answer!] - answerRank[b.answer!] ||
+          a.matchesPlayed - b.matchesPlayed ||
+          (b.ntrp ?? 0) - (a.ntrp ?? 0) ||
+          a.name.localeCompare(b.name),
+    );
+
+  const plan = playableLines(format, pool.length);
+  const playing = pool.slice(0, plan.played.reduce((n, k) => {
+    const l = format.lines.find((x) => x.key === k)!;
+    return n + playersPerLine(l);
+  }, 0));
+
+  const singlesLines = format.lines.filter((l) => l.type === "singles" && plan.played.includes(l.key));
+  const doublesLines = format.lines.filter((l) => l.type === "doubles" && plan.played.includes(l.key));
+
+  const prefOrder = { singles: 0, either: 1, doubles: 2 } as const;
+  const bySinglesPref = [...playing].sort(
+    (a, b) => prefOrder[a.prefers] - prefOrder[b.prefers] || (b.ntrp ?? 0) - (a.ntrp ?? 0),
+  );
+  const singlesPlayers = bySinglesPref.slice(0, singlesLines.length)
+    // Stronger player at S1.
+    .sort((a, b) => (b.ntrp ?? 0) - (a.ntrp ?? 0));
+  const rest = playing
+    .filter((p) => !singlesPlayers.includes(p))
+    .sort((a, b) => (b.ntrp ?? 0) - (a.ntrp ?? 0));
+
+  const slots: Slots = {};
+  singlesLines.forEach((l, i) => (slots[`${l.key}-1`] = singlesPlayers[i]?.personId));
+  doublesLines.forEach((l, i) => {
+    slots[`${l.key}-1`] = rest[i * 2]?.personId;
+    slots[`${l.key}-2`] = rest[i * 2 + 1]?.personId;
+  });
+  return slots;
+}
+
+/**
+ * Ready-to-copy lineup for the TennisLink score sheet (NCT 3.3) plus the
+ * desk list for the home club (NCT 2.6.4).
+ */
+export function scoreSheetText(opts: {
+  teamName: string;
+  opponent: string;
+  when: string;
+  venue: string | null;
+  format: Format;
+  candidates: Candidate[];
+  slots: Slots;
+  matchFee?: number;
+}) {
+  const byId = new Map(opts.candidates.map((c) => [c.personId, c]));
+  const name = (pid?: string) => (pid ? byId.get(pid)?.name ?? "?" : "(default)");
+  const lines = opts.format.lines.map((l) =>
+    l.type === "singles"
+      ? `${l.key}: ${name(opts.slots[`${l.key}-1`])}`
+      : opts.slots[`${l.key}-1`] || opts.slots[`${l.key}-2`]
+        ? `${l.key}: ${name(opts.slots[`${l.key}-1`])} / ${name(opts.slots[`${l.key}-2`])}`
+        : `${l.key}: (default)`,
+  );
+  const playing = slotKeys(opts.format)
+    .map((k) => opts.slots[k])
+    .filter((x): x is string => !!x)
+    .map((pid) => byId.get(pid)?.name ?? "?")
+    .sort();
+  const fee = opts.matchFee ? ` · match fee $${opts.matchFee} each` : "";
+  return [
+    `${opts.teamName} vs ${opts.opponent}`,
+    `${opts.when}${opts.venue ? ` @ ${opts.venue}` : ""}`,
+    "",
+    ...lines,
+    "",
+    `Desk list (${playing.length} players${fee}):`,
+    ...playing.map((n) => `- ${n}`),
+  ].join("\n");
+}

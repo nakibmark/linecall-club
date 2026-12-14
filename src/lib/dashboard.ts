@@ -1,0 +1,68 @@
+import type { LineupSlot, Match, Response } from "@/db/schema";
+import type { Format } from "./usta";
+import type { MatchOutcome } from "./stats";
+import { eventName } from "./events";
+import { shortWhen } from "./time";
+
+export type CaptainAction = { tone: "red" | "amber" | "blue"; text: string; href: string; cta: string };
+
+export type AnswerCounts = { yes: number; maybe: number; no: number; none: number };
+
+export function countAnswers(rosterIds: string[], answers: { personId: string; response: Response }[]): AnswerCounts {
+  const c = { yes: 0, maybe: 0, no: 0, none: 0 };
+  const by = new Map(answers.map((a) => [a.personId, a.response]));
+  for (const id of rosterIds) c[by.get(id) ?? "none"]++;
+  return c;
+}
+
+/**
+ * The captain's to-do list on the Overview, computed from real data. Each
+ * item links to the screen where it gets resolved.
+ */
+export function captainActions(input: {
+  teamId: string;
+  tz: string;
+  now: Date;
+  format: Format;
+  nextMatch?: Match;
+  nextMatchCounts?: AnswerCounts;
+  nextMatchPublished: boolean;
+  nextMatchSlots: Pick<LineupSlot, "line" | "personId" | "confirmation">[];
+  nameOf: (personId: string) => string;
+  results: { match: Match; outcome: MatchOutcome }[];
+  pendingBroadcasts: { title: string; pending: number }[];
+  ineligiblePlayers: number;
+}): CaptainAction[] {
+  const { teamId, tz, now, nextMatch: m, nextMatchCounts: c } = input;
+  const out: CaptainAction[] = [];
+  const base = `/teams/${teamId}`;
+  if (m && c) {
+    // The Overview shows these under the next match's heading, so they don't repeat its name.
+    if (c.none) out.push({ tone: "amber", text: `${c.none} player${c.none === 1 ? " hasn't" : "s haven't"} answered yet`, href: `${base}/availability?event=${m.id}`, cta: "Follow up" });
+    if (c.maybe) out.push({ tone: "amber", text: `${c.maybe} “maybe” answer${c.maybe === 1 ? "" : "s"} to firm up`, href: `${base}/availability?event=${m.id}`, cta: "Review" });
+    if (!input.nextMatchPublished) {
+      const days = (m.startsAt.getTime() - now.getTime()) / 86400_000;
+      out.push({ tone: days <= 3 ? "red" : "blue", text: `The lineup isn't published yet`, href: `${base}/lineup/${m.id}`, cta: "Build lineup" });
+    }
+    for (const s of input.nextMatchSlots.filter((x) => x.confirmation === "declined")) {
+      out.push({ tone: "red", text: `${input.nameOf(s.personId)} dropped out of ${s.line}`, href: `${base}/lineup/${m.id}`, cta: "Find a sub" });
+    }
+  }
+  const needScores = input.results.filter(
+    (r) =>
+      r.match.startsAt < now &&
+      r.match.status !== "cancelled" &&
+      r.outcome.entered < input.format.lines.length &&
+      now.getTime() - r.match.startsAt.getTime() < 60 * 86400_000,
+  );
+  for (const r of needScores.slice(-2)) {
+    out.push({ tone: "blue", text: `Enter scores for ${shortWhen(r.match.startsAt, tz)} ${eventName(r.match)}`, href: `${base}/lineup/${r.match.id}#results`, cta: "Enter scores" });
+  }
+  for (const b of input.pendingBroadcasts.slice(0, 2)) {
+    out.push({ tone: "blue", text: `${b.pending} haven't responded to “${b.title}”`, href: `${base}/communications`, cta: "Nudge" });
+  }
+  if (input.ineligiblePlayers) {
+    out.push({ tone: "amber", text: `${input.ineligiblePlayers} roster player${input.ineligiblePlayers === 1 ? " has" : "s have"} an eligibility issue`, href: `${base}/roster`, cta: "Check roster" });
+  }
+  return out;
+}

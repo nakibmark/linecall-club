@@ -1,0 +1,32 @@
+import type { EventKind, Match } from "@/db/schema";
+
+export const KIND_LABEL: Record<EventKind, string> = {
+  match: "Match",
+  practice: "Practice",
+  clinic: "Clinic",
+  social: "Social",
+};
+
+type EventLike = Pick<Match, "kind" | "title" | "opponent" | "homeAway">;
+
+/** "vs Sample Team A" for matches, the title (or kind) for everything else. */
+export function eventName(m: EventLike) {
+  if (m.kind === "match") return `vs ${m.opponent}`;
+  return m.title || KIND_LABEL[m.kind];
+}
+
+/** Long form used in messages: "vs Sample Team A (home)" or "Practice: Drills night". */
+export function eventLine(m: EventLike) {
+  if (m.kind === "match") return `vs ${m.opponent} (${m.homeAway === "home" ? "home" : "away"})`;
+  return m.title ? `${KIND_LABEL[m.kind]}: ${m.title}` : KIND_LABEL[m.kind];
+}
+
+export function formatPrice(cents: number | null | undefined) {
+  if (cents == null) return null;
+  if (cents === 0) return "Free";
+  return `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
+}
+
+export function isMatch(m: { kind: EventKind }) {
+  return m.kind === "match";
+}
