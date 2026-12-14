@@ -67,7 +67,7 @@ Push (APNs, Web Push) first for routine activity, email for invitations and summ
 | Concern | Choice |
 | --- | --- |
 | Web + API | Vercel. Hobby is for non-commercial use, so move to Pro before charging anyone. |
-| Postgres, auth, storage | Supabase ([ADR 0002](decisions/0002-database-auth-storage-platform.md)). Database moved 2026-12-10; auth and previews still to move. |
+| Postgres, auth, storage | Supabase ([ADR 0002](decisions/0002-database-auth-storage-platform.md)). The demo uses Supabase for the database and captain sign-in. Previews still use Neon. |
 | Scheduled work | Vercel Schedules ticking a dispatcher ([ADR 0003](decisions/0003-background-jobs.md)). |
 | Python service | Railway or Render when it exists, in Docker. |
 | CI | GitHub Actions: type check, lint, unit + Postgres integration tests, OpenAPI diff, Playwright smoke. Xcode Cloud or GitHub macOS runners for iOS. |
@@ -76,13 +76,13 @@ Push (APNs, Web Push) first for routine activity, email for invitations and summ
 
 ## 2. Current state (December 2026)
 
-One Next.js 16 app at the repo root.
+One Next.js 16 app at the repo root. This repository is the source for the hosted demo. Vercel deploys `main` to its Production environment for feedback from invited testers.
 
 | Area | Today |
 | --- | --- |
 | Packages | npm, single package, no workspaces |
 | Database | Supabase Postgres in production via the transaction pooler and `postgres.js`; previews on a Neon branch; PGlite locally and in tests. Drizzle schema and migrations; `vercel-build` runs migrations |
-| Auth | Custom: email magic link creates a cookie session for captains. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
+| Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
 | Domain logic | `src/lib/`: availability asks/reminders/SMS parsing, lineup validation/suggestion/publish, USTA NCT rules |
 | Formats | One hardcoded format, `usta-18-2s3d` (S1, S2, D1, D2, D3) |
@@ -122,7 +122,7 @@ Ordered by risk, not effort. "Must fix before…" marks the latest safe point.
 14. **No public API or contract.** Everything is Server Actions. iOS needs `/api/v1` + OpenAPI ([ADR 0004](decisions/0004-api-hono-openapi-in-nextjs.md)).
 15. **No monorepo, npm not pnpm** ([ADR 0008](decisions/0008-monorepo-and-pnpm.md)).
 16. **Once-a-day scheduler.** Reminders can be up to 24 hours late, and all teams are processed in one invocation, which will hit function time limits as teams grow ([ADR 0003](decisions/0003-background-jobs.md)).
-17. **No CI, no staging, no error monitoring.** Production is the only shared environment.
+17. **Staging and monitoring.** CI and isolated preview builds are in place. A dedicated staging environment and error monitoring remain open.
 18. **Hobby plan.** Fine for the pilot, not allowed for a commercial product.
 19. **No iOS app, no Python service, no PWA service worker or Web Push.**
 
@@ -134,7 +134,7 @@ Vertical slices, following the brief's sequencing. Each phase ends deployable, w
 - Fix the cross-team checks (gap 1) with a shared `loadMatchForCaptain(actor, matchId)` style guard, and add cross-team tests.
 - Lock down Outbox tools (gap 2).
 - Wrap publish, import and response recording in transactions; atomic version bump (gap 3).
-- Add GitHub Actions: `tsc`, lint, Vitest.
+- Completed GitHub Actions checks for lint, TypeScript, Vitest and the production build.
 
 ### Phase 1: Foundation (repo, infrastructure, auth, API)
 1. Move to Supabase ([ADR 0002](decisions/0002-database-auth-storage-platform.md)): create staging and production projects, `pg_dump`/restore the Neon data (tiny today), switch `DATABASE_URL`, verify, then retire Neon.

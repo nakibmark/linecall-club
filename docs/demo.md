@@ -1,7 +1,8 @@
 # Demo mode
 
-A shared link lets friends try Line Call Club on production without an account
-and without seeing real data: https://tennis.example/demo/`<DEMO_CODE>`.
+Share a private link such as `https://tennis.example/demo/<DEMO_CODE>` to let friends try the app without an account. Use your deployment’s domain and configured code. Keep the full link private.
+
+The hosted demo runs in Vercel’s Production environment. Changes merged to `main` deploy there automatically. The code stays in Vercel, so a normal redeploy preserves existing invitation links.
 
 ## What a visitor gets
 
