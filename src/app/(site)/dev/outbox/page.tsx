@@ -4,8 +4,8 @@ import { notFound } from "next/navigation";
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { getDb } from "@/db";
 import { delivery, inboundMessage, membership, person } from "@/db/schema";
-import { outboxEnabled, userOrRedirect } from "@/lib/auth";
-import { outboxAllowedFor } from "@/lib/outbox-access";
+import { userOrRedirect } from "@/lib/auth";
+import { outboxAllowedFor, outboxEnabled } from "@/lib/outbox-access";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { loadSampleTeamAction, runSchedulerAction, simulateSmsAction } from "@/app/actions";
 import { Bone } from "@/components/skeleton";
@@ -43,7 +43,7 @@ async function OutboxContent() {
     await db
       .select({ teamId: membership.teamId })
       .from(membership)
-      .where(and(eq(membership.personId, user.id), inArray(membership.role, ["captain", "co-captain"])))
+      .where(and(eq(membership.personId, user.id), eq(membership.active, true), inArray(membership.role, ["captain", "co-captain"])))
   ).map((r) => r.teamId);
   const rows = await db
     .select({ d: delivery, name: person.name })

@@ -15,6 +15,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, Tabs } from "@/components/kit";
 import { addPlayerAction, addRosterAction, saveNotesAction, updateMemberAction } from "@/app/actions";
 import { RosterTable } from "./roster-table";
+import { canEditContact } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
 
 export default async function RosterPage({ params, searchParams }: PageProps<"/teams/[teamId]/roster">) {
@@ -42,6 +43,7 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
   const active = enriched.filter((e) => e.ms.active);
   const levels = [...new Set(members.map((m) => (m.person.ntrp != null ? m.person.ntrp.toFixed(1) : null)).filter((x): x is string => !!x))].sort();
   const selected = enriched.find((e) => e.p.id === sp.player) ?? active[0] ?? enriched[0];
+  const contactLocked = selected && !(await canEditContact(db, teamId, selected.p));
   const ptab = sp.tab === "history" || sp.tab === "contact" ? sp.tab : "overview";
   const ntrps = active.map((e) => e.p.ntrp).filter((x): x is number => x != null);
   const utrs = active.map((e) => e.p.utr).filter((x): x is number => x != null);
@@ -206,12 +208,15 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
 
               <details className="border-t border-line pt-4">
                 <summary className="cursor-pointer text-sm font-semibold">Edit profile info</summary>
-                <form key={selected.p.id} action={updateMemberAction} className="mt-3 grid gap-3 sm:grid-cols-2">
+                <ActionForm key={selected.p.id} action={updateMemberAction} className="mt-3 grid gap-3 sm:grid-cols-2">
                   <input type="hidden" name="teamId" value={teamId} />
                   <input type="hidden" name="personId" value={selected.p.id} />
                   <Field id="f-name" label="Name"><input id="f-name" name="name" defaultValue={selected.p.name} className="input" /></Field>
-                  <Field id="f-phone" label="Mobile"><input id="f-phone" name="phone" defaultValue={selected.p.phone ?? ""} className="input" /></Field>
-                  <Field id="f-email" label="Email"><input id="f-email" name="email" defaultValue={selected.p.email ?? ""} className="input" /></Field>
+                  {contactLocked && (
+                    <p className="muted sm:col-span-2">Contact details and delivery preferences are read-only for shared profiles and signed-in accounts.</p>
+                  )}
+                  <Field id="f-phone" label="Mobile"><input id="f-phone" disabled={contactLocked} name="phone" defaultValue={selected.p.phone ?? ""} className="input" /></Field>
+                  <Field id="f-email" label="Email"><input id="f-email" disabled={contactLocked} name="email" defaultValue={selected.p.email ?? ""} className="input" /></Field>
                   <Field id="f-ntrp" label="NTRP">
                     <div className="flex gap-2">
                       <input id="f-ntrp" name="ntrp" defaultValue={selected.p.ntrp ?? ""} className="input" inputMode="decimal" />
@@ -238,7 +243,7 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
                     </select>
                   </Field>
                   <Field id="f-channel" label="Contact by">
-                    <select id="f-channel" name="channel" defaultValue={selected.p.channel} className="input">
+                    <select id="f-channel" disabled={contactLocked} name="channel" defaultValue={selected.p.channel} className="input">
                       <option value="sms">Text</option><option value="email">Email</option>
                     </select>
                   </Field>
@@ -252,8 +257,8 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
                     <label className="flex items-center gap-2"><input type="checkbox" name="onTennisLink" defaultChecked={selected.ms.onTennisLink} /> On the league roster</label>
                     <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={selected.ms.active} /> Active on team</label>
                   </div>
-                  <div className="sm:col-span-2"><button className="btn-primary">Save profile</button></div>
-                </form>
+                  <div className="sm:col-span-2"><SubmitButton className="btn-primary">Save profile</SubmitButton></div>
+                </ActionForm>
               </details>
             </aside>
           )}

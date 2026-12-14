@@ -1,19 +1,127 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, or, sql } from "drizzle-orm";
 import type { DB } from "@/db";
-import { person } from "@/db/schema";
+import { membership, person, team, type Membership, type Person } from "@/db/schema";
+import type { RosterRow } from "./parse";
+import { NotOnTeamError } from "./guards";
 
-/**
- * The existing person a roster line refers to, matched by phone, else email,
- * so one human is one row across teams. Demo teams only match demo people and
- * real teams only real people, so the demo can't look up or attach to anyone
- * real (and real rosters never pick up a made-up person).
- */
-export async function findPersonByContact(db: DB, contact: { phone?: string | null; email?: string | null }, demo: boolean) {
-  const sameKind = eq(person.demo, demo);
-  const [existing] = contact.phone
-    ? await db.select().from(person).where(and(eq(person.phone, contact.phone), sameKind))
-    : contact.email
-      ? await db.select().from(person).where(and(sql`lower(${person.email}) = ${contact.email.toLowerCase()}`, sameKind))
-      : [];
-  return existing ?? null;
+type Contact = { phone?: string | null; email?: string | null };
+
+/** Match both supplied identifiers. Never choose arbitrarily between conflicting people. */
+function contacts(db: DB, contact: Contact, demo: boolean) {
+  const phone = contact.phone ? eq(person.phone, contact.phone) : undefined;
+  const email = contact.email ? sql`lower(${person.email}) = ${contact.email.toLowerCase()}` : undefined;
+  return db.select().from(person).where(and(eq(person.demo, demo), or(phone, email) ?? sql`false`)).limit(2);
+}
+
+export async function findPersonByContact(db: DB, contact: Contact, demo: boolean) {
+  const matches = await contacts(db, contact, demo);
+  return matches.length === 1 ? matches[0] : null;
+}
+
+async function teamsFor(db: DB, personId: string) {
+  return db.select({ teamId: membership.teamId, role: membership.role, active: membership.active })
+    .from(membership).where(eq(membership.personId, personId));
+}
+
+// Count inactive memberships too. A previous team's captain can still view the roster.
+function editable(p: Person, teams: Pick<Membership, "teamId">[], teamId: string) {
+  return !p.authUserId && teams.length === 1 && teams[0].teamId === teamId;
+}
+
+export async function canEditContact(db: DB, teamId: string, p: Person) {
+  return editable(p, await teamsFor(db, p.id), teamId);
+}
+
+/** Caller has checked the captain's team. Serialize profile edits and roster attachments on the person. */
+export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
+  return db.transaction(async (tx) => {
+    const [t] = await tx.select({ demo: team.demo }).from(team).where(eq(team.id, teamId));
+    let added = 0;
+    let updated = 0;
+    let conflicts = 0;
+    for (const row of rows) {
+      const matches = await contacts(tx, row, t.demo).for("update");
+      if (matches.length > 1) {
+        conflicts++;
+        continue;
+      }
+      const p = matches[0];
+      if (!p) {
+        const [created] = await tx.insert(person)
+          .values({ ...row, channel: row.phone ? "sms" : "email", demo: t.demo }).returning({ id: person.id });
+        await tx.insert(membership).values({ teamId, personId: created.id });
+        added++;
+        continue;
+      }
+
+      const teams = await teamsFor(tx, p.id);
+      const current = teams.find((m) => m.teamId === teamId);
+      if (!current) {
+        // A single matching field cannot disclose a different or missing second contact.
+        if (p.phone !== row.phone || (p.email?.toLowerCase() ?? null) !== row.email) {
+          conflicts++;
+          continue;
+        }
+        await tx.insert(membership).values({ teamId, personId: p.id });
+        added++;
+        continue;
+      }
+      if (!current.active && current.role !== "player") {
+        conflicts++;
+        continue;
+      }
+      const canEdit = editable(p, teams, teamId);
+      if (!canEdit && current.active) {
+        // Never report a protected profile as updated when no fields were written.
+        if ((row.email && row.email !== p.email?.toLowerCase()) || (row.phone && row.phone !== p.phone)) conflicts++;
+        continue;
+      }
+      if (canEdit) {
+        await tx.update(person).set({
+          name: p.name.includes("@") ? row.name : p.name,
+          phone: p.phone ?? row.phone,
+          email: p.email ?? row.email,
+          ntrp: row.ntrp ?? p.ntrp,
+          ratingType: row.ratingType ?? p.ratingType,
+        }).where(eq(person.id, p.id));
+      }
+      if (!current.active) {
+        await tx.update(membership).set({ active: true }).where(and(
+          eq(membership.teamId, teamId), eq(membership.personId, p.id), eq(membership.role, "player"),
+        ));
+      }
+      updated++;
+    }
+    return { added, updated, conflicts };
+  });
+}
+
+type Profile = Pick<Person, "ntrp" | "ratingType" | "utr" | "hand" | "courtSide"> & {
+  name?: string;
+  contact?: Pick<Person, "phone" | "email" | "channel">;
+};
+type TeamFields = Pick<Membership, "role" | "prefers" | "ustaExpires" | "onTennisLink" | "active" | "statusNote">;
+
+/** The team may edit its roster fields even when the contact belongs to several teams. */
+export async function saveMember(db: DB, teamId: string, personId: string, profile: Profile, fields: TeamFields) {
+  return db.transaction(async (tx) => {
+    // Serialize role changes so two captains cannot each remove the last other captain.
+    await tx.select({ id: team.id }).from(team).where(eq(team.id, teamId)).for("no key update");
+    const [p] = await tx.select().from(person).where(eq(person.id, personId)).for("update");
+    const teams = await teamsFor(tx, personId);
+    const current = teams.find((m) => m.teamId === teamId);
+    if (!p || !current) throw new NotOnTeamError("That player isn't on this team.");
+    if (current.active && current.role === "captain" && (!fields.active || fields.role !== "captain")) {
+      const [another] = await tx.select({ id: membership.id }).from(membership).where(and(
+        eq(membership.teamId, teamId), ne(membership.personId, personId),
+        eq(membership.active, true), eq(membership.role, "captain"),
+      )).limit(1);
+      if (!another) return { error: "Make another active player captain first." };
+    }
+    const { contact, ...other } = profile;
+    const allowContact = editable(p, teams, teamId);
+    await tx.update(person).set({ ...other, ...(allowContact ? contact : {}) }).where(eq(person.id, personId));
+    await tx.update(membership).set(fields).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
+    return { message: contact && !allowContact ? "Profile saved. Protected contact details stayed unchanged." : "Profile saved." };
+  });
 }

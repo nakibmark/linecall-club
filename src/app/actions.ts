@@ -14,7 +14,6 @@ import {
   lineupDraft,
   match,
   membership,
-  person,
   responseToken,
   team,
   type BroadcastKind,
@@ -56,8 +55,8 @@ import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
 import { fromLocalInput, ymd } from "@/lib/time";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
-import { findPersonByContact } from "@/lib/people";
-import { setPlayStyle } from "@/lib/play-style";
+import { importRoster, saveMember } from "@/lib/people";
+import { playStyleInput } from "@/lib/play-style";
 
 export type FormState = { error?: string; message?: string; devLink?: string } | undefined;
 
@@ -156,44 +155,12 @@ export async function addRosterAction(_: FormState, fd: FormData): Promise<FormS
   await requireCaptain(teamId);
   const { rows, skipped } = parseRoster(str(fd, "roster"));
   if (!rows.length) return { error: "No players found. Put one player per line." };
-  const db = await getDb();
-  const [t] = await db.select({ demo: team.demo }).from(team).where(eq(team.id, teamId));
-  let added = 0;
-  let updated = 0;
-  for (const r of rows) {
-    const existing = await findPersonByContact(db, r, t.demo);
-    let pid: string;
-    if (existing) {
-      pid = existing.id;
-      await db
-        .update(person)
-        .set({
-          name: existing.name.includes("@") ? r.name : existing.name,
-          phone: existing.phone ?? r.phone,
-          email: existing.email ?? r.email,
-          ntrp: r.ntrp ?? existing.ntrp,
-          ratingType: r.ratingType ?? existing.ratingType,
-        })
-        .where(eq(person.id, pid));
-      updated++;
-    } else {
-      const [p] = await db
-        .insert(person)
-        .values({ ...r, channel: r.phone ? "sms" : "email", demo: t.demo })
-        .returning();
-      pid = p.id;
-      added++;
-    }
-    await db
-      .insert(membership)
-      .values({ teamId, personId: pid })
-      .onConflictDoUpdate({ target: [membership.teamId, membership.personId], set: { active: true } });
-  }
+  const { added, updated, conflicts } = await importRoster(await getDb(), teamId, rows);
   revalidatePath(`/teams/${teamId}`, "layout");
   return {
     message: `Added ${added} player${added === 1 ? "" : "s"}${updated ? `, updated ${updated}` : ""}.${
       skipped.length ? ` Skipped ${skipped.length} line${skipped.length === 1 ? "" : "s"}.` : ""
-    }`,
+    }${conflicts ? ` Skipped ${conflicts} requiring contact or role review.` : ""}`,
   };
 }
 
@@ -216,42 +183,38 @@ export async function saveNotesAction(_: FormState, fd: FormData): Promise<FormS
   return { message: "Notes saved." };
 }
 
-export async function updateMemberAction(fd: FormData) {
+export async function updateMemberAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
-  const db = await getDb();
-  const { personId } = await personOnTeam(db, teamId, str(fd, "personId"));
+  const style = playStyleInput.safeParse({ hand: str(fd, "hand"), courtSide: str(fd, "courtSide") });
+  if (!style.success) return { error: "Choose a valid hand and doubles side." };
   const ntrp = Number(str(fd, "ntrp"));
   const utr = Number(str(fd, "utr"));
   const phoneRaw = str(fd, "phone");
-  await db
-    .update(person)
-    .set({
-      name: str(fd, "name") || undefined,
-      phone: phoneRaw ? normalizePhone(phoneRaw) : null,
-      email: str(fd, "email").toLowerCase() || null,
-      ntrp: Number.isFinite(ntrp) && ntrp > 0 ? ntrp : null,
-      ratingType: str(fd, "ratingType") || null,
-      utr: str(fd, "utr") && Number.isFinite(utr) && utr > 0 && utr <= 16.5 ? utr : null,
-      channel: str(fd, "channel") === "email" ? "email" : "sms",
-    })
-    .where(eq(person.id, personId));
-  const style = await setPlayStyle(db, teamId, personId, { hand: str(fd, "hand"), courtSide: str(fd, "courtSide") });
-  if (!style.ok) throw new Error(style.error);
   const role = str(fd, "role");
   const prefers = str(fd, "prefers");
-  await db
-    .update(membership)
-    .set({
-      role: role === "captain" || role === "co-captain" ? role : "player",
-      prefers: prefers === "singles" || prefers === "doubles" ? prefers : "either",
-      ustaExpires: str(fd, "ustaExpires") || null,
-      onTennisLink: fd.get("onTennisLink") === "on",
-      active: fd.get("active") === "on",
-      statusNote: str(fd, "statusNote") || null,
-    })
-    .where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
+  const result = await saveMember(await getDb(), teamId, str(fd, "personId"), {
+    ...style.data,
+    name: str(fd, "name") || undefined,
+    contact: fd.has("channel") ? {
+      phone: phoneRaw ? normalizePhone(phoneRaw) : null,
+      email: str(fd, "email").toLowerCase() || null,
+      channel: str(fd, "channel") === "email" ? "email" : "sms",
+    } : undefined,
+    ntrp: Number.isFinite(ntrp) && ntrp > 0 ? ntrp : null,
+    ratingType: str(fd, "ratingType") || null,
+    utr: str(fd, "utr") && Number.isFinite(utr) && utr > 0 && utr <= 16.5 ? utr : null,
+  }, {
+    role: role === "captain" || role === "co-captain" ? role : "player",
+    prefers: prefers === "singles" || prefers === "doubles" ? prefers : "either",
+    ustaExpires: str(fd, "ustaExpires") || null,
+    onTennisLink: fd.get("onTennisLink") === "on",
+    active: fd.get("active") === "on",
+    statusNote: str(fd, "statusNote") || null,
+  });
+  if ("error" in result) return result;
   revalidatePath(`/teams/${teamId}`, "layout");
+  return result;
 }
 
 // --- Schedule -----------------------------------------------------------------

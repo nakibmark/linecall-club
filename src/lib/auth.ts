@@ -2,13 +2,14 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { loginToken, membership, person, session } from "@/db/schema";
+import { loginToken, person, session } from "@/db/schema";
 import { hashToken, newToken } from "./tokens";
 import { appUrl } from "./messaging/notify";
 import { sendEmail } from "./messaging/providers";
 import { delivery } from "@/db/schema";
+import { isCaptainOf } from "./guards";
 import { outboxAllowedFor } from "./outbox-access";
 import { normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "./auth-config";
 import { linkAuthUser } from "./auth-link";
@@ -33,11 +34,11 @@ export async function getCurrentUser() {
     const claims = error ? null : data?.claims;
     if (!claims?.sub) return demoCurrentUser();
     const email = typeof claims.email === "string" ? claims.email : null;
-    const db = await getDb();
-    const linked = await linkAuthUser(db, claims.sub, signInAllowed(email) ? email : null);
-    return linked;
+    if (!signInAllowed(email)) return null;
+    return linkAuthUser(await getDb(), claims.sub, email);
   }
-  return legacyCurrentUser();
+  const p = await legacyCurrentUser();
+  return p?.demo || signInAllowed(p?.email) ? p : null;
 }
 
 async function legacyCurrentUser() {
@@ -90,23 +91,8 @@ export async function requireUser() {
 /** Throws unless the signed-in user captains (or co-captains) the team. */
 export async function requireCaptain(teamId: string) {
   const u = await requireUser();
-  const db = await getDb();
-  const [m] = await db
-    .select()
-    .from(membership)
-    .where(
-      and(
-        eq(membership.teamId, teamId),
-        eq(membership.personId, u.id),
-        inArray(membership.role, ["captain", "co-captain"]),
-      ),
-    );
-  if (!m) throw new Error("Only the team's captains can do that.");
+  if (!(await isCaptainOf(await getDb(), teamId, u.id))) throw new Error("Only the team's captains can do that.");
   return u;
-}
-
-export function outboxEnabled() {
-  return process.env.NODE_ENV !== "production" || process.env.ENABLE_OUTBOX === "1";
 }
 
 /** Throws unless the signed-in user may use the Outbox tools (see outbox-access). */
@@ -197,7 +183,7 @@ export async function confirmSupabaseLogin(tokenHash: string): Promise<boolean> 
   if (error || !data.user) return false;
   const email = data.user.email ?? null;
   const db = await getDb();
-  const p = await linkAuthUser(db, data.user.id, signInAllowed(email) ? email : null);
+  const p = signInAllowed(email) ? await linkAuthUser(db, data.user.id, email) : null;
   if (!p) {
     await supabase.auth.signOut({ scope: "local" });
     return false;
@@ -243,7 +229,7 @@ export async function peekLoginToken(token: string) {
     .select()
     .from(loginToken)
     .where(and(eq(loginToken.tokenHash, hashToken(token)), isNull(loginToken.usedAt), gt(loginToken.expiresAt, new Date())));
-  return row ?? null;
+  return row && signInAllowed(row.email) ? row : null;
 }
 
 export async function consumeLoginToken(token: string) {
@@ -298,17 +284,6 @@ export async function userOrRedirect() {
  */
 export const captainOrRedirect = cache(async (teamId: string) => {
   const u = await userOrRedirect();
-  const db = await getDb();
-  const [m] = await db
-    .select()
-    .from(membership)
-    .where(
-      and(
-        eq(membership.teamId, teamId),
-        eq(membership.personId, u.id),
-        inArray(membership.role, ["captain", "co-captain"]),
-      ),
-    );
-  if (!m) notFound();
+  if (!(await isCaptainOf(await getDb(), teamId, u.id))) notFound();
   return u;
 });
