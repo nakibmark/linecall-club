@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outboxAllowedFor } from "@/lib/outbox-access";
+import { outboxAllowedFor, outboxEnabled } from "@/lib/outbox-access";
 
 const prod = { NODE_ENV: "production", ENABLE_OUTBOX: "1", TRUSTED_LOGIN_EMAILS: "Captain@Example.com" };
 
@@ -32,5 +32,22 @@ describe("outboxAllowedFor", () => {
 
   it("treats an empty admin list as nobody", () => {
     expect(outboxAllowedFor("captain@example.com", { ...prod, TRUSTED_LOGIN_EMAILS: " , " })).toBe(false);
+  });
+});
+
+describe("hosted Outbox", () => {
+  it("blocks even explicit admins in Vercel production, including an old flag", () => {
+    const enabled = { ...prod, VERCEL: "1", OUTBOX_ADMIN_EMAILS: "captain@example.com" };
+    for (const env of [enabled, { ...enabled, VERCEL_ENV: "production" }, { ...enabled, VERCEL_TARGET_ENV: "production" }]) {
+      expect(outboxEnabled(env)).toBe(false);
+      expect(outboxAllowedFor("captain@example.com", env)).toBe(false);
+    }
+    expect(outboxAllowedFor("captain@example.com", { ...prod, VERCEL_ENV: "production" })).toBe(false);
+  });
+
+  it("does not grant preview admin rights just for signing in", () => {
+    const env = { ...prod, VERCEL_ENV: "preview" };
+    expect(outboxAllowedFor("captain@example.com", env)).toBe(false);
+    expect(outboxAllowedFor("ops@example.com", { ...env, OUTBOX_ADMIN_EMAILS: "ops@example.com" })).toBe(true);
   });
 });

@@ -13,3 +13,4 @@ One file per consequential decision, numbered, never deleted (superseded ones ar
 | [0007](0007-python-service-timing.md) | Defer the Python intelligence service | Accepted |
 | [0008](0008-monorepo-and-pnpm.md) | Monorepo with pnpm, timing of the move | Accepted |
 | [0009](0009-calendar-subscriptions.md) | Private read-only calendar subscriptions | Proposed |
+| [0010](0010-pilot-access.md) | Access during the invite-only pilot | Accepted |

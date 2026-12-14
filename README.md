@@ -28,6 +28,7 @@ Open [localhost:3000](http://localhost:3000) and sign in as `captain@example.com
 | --- | --- |
 | [Subscribe to a calendar](docs/calendar.md) | Captain and player subscriptions for Apple Calendar, Google Calendar and Outlook |
 | [AGENTS.md](AGENTS.md) | Rules for anyone (human or agent) changing the code |
+| [Go-live checklist](docs/go-live.md) | Pilot readiness, verification and handoff between threads |
 | [docs/architecture.md](docs/architecture.md) | Target architecture, what exists today, gaps, and the migration plan |
 | [docs/domain-model.md](docs/domain-model.md) | Domain terms, entities and invariants |
 | [docs/decisions/](docs/decisions/) | Architecture decision records |
@@ -63,9 +64,9 @@ Covers the parsers, eligibility and default rules, lineup suggestions, and the f
    Previews must not share the production database: `vercel-build` runs migrations on every deploy, so a PR's preview would apply its migrations to production. The Preview environment has no `POSTGRES_URL` and uses its own `DATABASE_URL` (today a Neon branch named `preview`). Lock down Supabase's Data API before creating tables: the app connects only as the server role, and `anon`/`authenticated` get no grants in `public`.
 3. Environment variables:
    - `CRON_SECRET`: any long random string. Vercel sends it to `/api/cron`.
-   - Leave `ENABLE_OUTBOX` unset in production. The Outbox exposes messages and can simulate player responses.
-   - `TRUSTED_LOGIN_EMAILS`: comma-separated emails that may sign in to production. Sign-in is invite-only until launch: other addresses get the same "check your email" answer but no email.
-   - `OUTBOX_ADMIN_EMAILS` (optional): comma-separated emails that may use the Outbox tools in production when `ENABLE_OUTBOX=1`. Defaults to `TRUSTED_LOGIN_EMAILS`. Other signed-in users get a 404.
+   - Leave `ENABLE_OUTBOX` unset in production. Vercel production always blocks Outbox pages and actions. Local development and tests retain them.
+   - `TRUSTED_LOGIN_EMAILS`: comma-separated emails that may sign in to production. The app rechecks invitations on each request and when redeeming links. Updating the list on Vercel takes effect with the next deployment.
+   - `OUTBOX_ADMIN_EMAILS` (optional): comma-separated admins for test deployments with `ENABLE_OUTBOX=1`. Vercel previews require an explicit list. Self-hosted builds outside Vercel fall back to `TRUSTED_LOGIN_EMAILS` if the list is absent.
    - `DEMO_CODE` (optional): turns on the shared demo link `/demo/<DEMO_CODE>` (8+ characters). `DEMO_MAX_TEAMS` caps demo teams (default 100). See [docs/demo.md](docs/demo.md).
    - `APP_URL` is optional. Production defaults to the Vercel production domain; previews default to their own branch URL, so sign-in links stay on the preview.
 4. Captain sign-in (production) uses Supabase Auth magic links. It turns on when `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are set (the Supabase Vercel integration sets them, with `SUPABASE_SECRET_KEY`, on Production). Without these settings the legacy flow runs. Only development and tests show links inline. A deployed legacy instance needs a working email provider and an explicit sign-in allowlist. `AUTH_PROVIDER=legacy` forces the legacy flow as a rollback switch. In the Supabase dashboard (Authentication):
