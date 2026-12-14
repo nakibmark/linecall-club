@@ -12,3 +12,4 @@ One file per consequential decision, numbered, never deleted (superseded ones ar
 | [0006](0006-player-access-links.md) | Players without accounts: link and SMS access | Accepted |
 | [0007](0007-python-service-timing.md) | Defer the Python intelligence service | Accepted |
 | [0008](0008-monorepo-and-pnpm.md) | Monorepo with pnpm, timing of the move | Accepted |
+| [0009](0009-calendar-subscriptions.md) | Private read-only calendar subscriptions | Proposed |

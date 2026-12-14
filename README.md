@@ -26,6 +26,7 @@ Open [localhost:3000](http://localhost:3000) and sign in as `captain@example.com
 
 | Doc | Read it for |
 | --- | --- |
+| [Subscribe to a calendar](docs/calendar.md) | Captain and player subscriptions for Apple Calendar, Google Calendar and Outlook |
 | [AGENTS.md](AGENTS.md) | Rules for anyone (human or agent) changing the code |
 | [docs/architecture.md](docs/architecture.md) | Target architecture, what exists today, gaps, and the migration plan |
 | [docs/domain-model.md](docs/domain-model.md) | Domain terms, entities and invariants |
@@ -81,7 +82,7 @@ The Outbox page has a **Load sample team** button that adds the NCT 3.0 test tea
 
 ## Not built yet
 
-Automatic sub offers when someone drops out (captains get an alert listing available subs for now), quiet hours, web push, calendar feeds, email-open and SMS delivery tracking, USTA/UTR data pulls, mixed doubles and tri-level formats.
+Automatic sub offers when someone drops out (captains get an alert listing available subs for now), quiet hours, web push, email-open and SMS delivery tracking, USTA/UTR data pulls, mixed doubles and tri-level formats.
 
 ## Contributing and security
 

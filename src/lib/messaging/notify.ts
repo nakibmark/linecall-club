@@ -48,13 +48,16 @@ export async function notifyPerson(db: DB, p: Person, msg: Outgoing) {
       : channel === "sms"
         ? await sendSms(to, msg.sms)
         : await sendEmail(to, msg.subject, msg.email, msg.html);
+    // The simulated inbox needs working links. Don't retain the new invitation
+    // credentials in the delivery log after a real provider attempt.
+    const body = channel === "sms" ? msg.sms : msg.email;
     await db.insert(delivery).values({
       personId: p.id,
       teamId: msg.teamId,
       channel,
       to,
       subject: channel === "email" ? msg.subject : null,
-      body: channel === "sms" ? msg.sms : msg.email,
+      body: result.status === "outbox" ? body : body.replace(/\/r\/[\w-]{22}\.[\w-]{22}/g, "/r/[private]"),
       kind: msg.kind,
       context: msg.context,
       status: result.status,

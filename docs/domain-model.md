@@ -17,6 +17,7 @@ Terms, entities and invariants. This is the target model; section 5 lists how to
 | **Team season** | A team's entry in one division of one season, with its own roster and schedule. |
 | **Membership** | A person's role on a team (captain, co-captain, player). Team-scoped. |
 | **Roster entry** | A player's participation in a team season, with eligibility facts (rating, membership expiry). |
+| **Calendar subscription** | A private, read-only view of one person’s schedule, a team schedule or the teams they captain. A feed link expires independently of the invitation used to create it. See [calendar subscriptions](calendar.md). |
 | **Event** | Anything scheduled: match, practice, clinic, social. Has a local start, an IANA zone, a location. |
 | **Match** | An event of type match against an opponent team, played under a format. |
 | **Line** | One contest within a match (S1, D2). Has a type (singles/doubles) and 1 or 2 slots per side. |
