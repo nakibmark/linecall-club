@@ -79,6 +79,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
 /* Visible keyboard focus everywhere (WCAG 2.4.7 / 2.4.11). */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);

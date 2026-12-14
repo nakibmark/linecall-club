@@ -1,6 +1,6 @@
 # Subscribe to a Line Call Club calendar
 
-Open **Subscribe to calendar**, choose a schedule and select **Create private link**. Save the link before leaving the page. Only the person who creates it sees it, and only once.
+Open **Subscribe to calendar**, choose a schedule and select **Create private link**. Save the link before leaving the page. Use the **×** in the top-right corner or press **Escape** to close the window. Tapping outside leaves it open.
 
 | Captains | Players |
 | --- | --- |
