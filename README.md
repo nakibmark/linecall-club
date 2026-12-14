@@ -2,7 +2,13 @@
 
 Captains can schedule tennis matches and practices, ask who can play, publish lineups and record scores. Players can answer from a one-tap link or by text without creating an account.
 
-This is an early, self-hostable snapshot of [Line Call Club](https://linecall.club). It includes sample data and support for USTA 18 & Over teams playing two singles and three doubles lines. The hosted pilot is deployed separately. Merging a change here does not deploy it.
+This is the active repository for [Line Call Club](https://linecall.club). The app includes sample data and supports USTA 18 & Over teams playing two singles and three doubles lines.
+
+## Hosted demo
+
+We’re sharing an early demo with friends for feedback. Each visitor who starts the [demo](docs/demo.md) gets a separate team with fictional players. Keep invitation links and demo codes out of public issues and pull requests.
+
+Open pull requests against `main`. GitHub Actions runs lint, type checks, tests and a build. Merging to `main` triggers a Vercel deployment to the hosted demo. Vercel calls this environment **Production**. Its build runs database migrations, so review migration files before merging. Preview deployments use a separate database.
 
 ## Try a season locally
 
