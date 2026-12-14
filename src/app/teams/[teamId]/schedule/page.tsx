@@ -1,3 +1,6 @@
+import { getDb } from "@/db";
+import { subscriptions } from "@/lib/calendar/subscriptions";
+import { CalendarSubscribe } from "@/components/calendar-subscribe";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -30,10 +33,13 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
   // page's data from streaming.
-  await captainOrRedirect(teamId);
+  const captain = await captainOrRedirect(teamId);
   const sp = await searchParams;
   const now = new Date();
-  const [t, members, events] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId)]);
+  const [t, members, events, links] = await Promise.all([
+    getTeam(teamId), getRoster(teamId), getEvents(teamId),
+    subscriptions(await getDb(), { captainId: captain.id, teamId }),
+  ]);
   if (!t) notFound();
   const tz = t.timezone;
   const fmt = getFormat(t.formatKey);
@@ -68,6 +74,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
     <div className="space-y-8">
       <PageHeader
         title="Schedule & Matches"
+        actions={links && <CalendarSubscribe key={teamId} teamId={teamId} initial={links} />}
       />
 
       <div className="flex flex-wrap items-center gap-3">

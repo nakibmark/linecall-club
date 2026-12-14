@@ -10,6 +10,8 @@ import {
   date,
   jsonb,
   uniqueIndex,
+  unique,
+  foreignKey,
   index,
   check,
 } from "drizzle-orm/pg-core";
@@ -173,6 +175,7 @@ export const match = pgTable(
       .notNull()
       .default("scheduled"),
     notes: text("notes"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
     /** When the captain was alerted that the lineup isn't full (once). */
     captainAlertedAt: timestamp("captain_alerted_at", { withTimezone: true }),
     createdAt: createdAt(),
@@ -362,6 +365,7 @@ export const broadcastRecipient = pgTable(
 export const responseToken = pgTable("response_token", {
   id: id(),
   tokenHash: text("token_hash").notNull().unique(),
+  calendarAccessHash: text("calendar_access_hash"),
   kind: text("kind", { enum: ["availability", "lineup", "broadcast"] }).notNull(),
   personId: uuid("person_id").notNull().references(() => person.id, { onDelete: "cascade" }),
   teamId: uuid("team_id").notNull().references(() => team.id, { onDelete: "cascade" }),
@@ -373,6 +377,30 @@ export const responseToken = pgTable("response_token", {
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   createdAt: createdAt(),
 });
+
+export const CALENDAR_SCOPES = ["team", "matches", "other", "all-teams", "player-team", "personal"] as const;
+export type CalendarScope = (typeof CALENDAR_SCOPES)[number];
+
+export const calendarSubscription = pgTable(
+  "calendar_subscription",
+  {
+    id: id(),
+    tokenHash: text("token_hash").notNull().unique(),
+    personId: uuid("person_id").notNull().references(() => person.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id"),
+    scope: text("scope", { enum: CALENDAR_SCOPES }).notNull(),
+    createdAt: createdAt(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.teamId, t.personId], foreignColumns: [membership.teamId, membership.personId] }).onDelete("cascade"),
+    unique("calendar_owner_scope").on(t.personId, t.teamId, t.scope).nullsNotDistinct(),
+    index("calendar_team_person").on(t.teamId, t.personId),
+    check("calendar_scope_valid", sql`${t.scope} in ('team', 'matches', 'other', 'all-teams', 'player-team', 'personal')`),
+    check("calendar_team_required", sql`(${t.scope} = 'all-teams') = (${t.teamId} is null)`),
+    check("calendar_positive_lifetime", sql`${t.expiresAt} > ${t.createdAt}`),
+  ],
+).enableRLS();
 
 /** Every outbound message (audit log + dev outbox). */
 export const delivery = pgTable(

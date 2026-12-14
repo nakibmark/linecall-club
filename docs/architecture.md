@@ -83,6 +83,7 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | Packages | npm, single package, no workspaces |
 | Database | Supabase Postgres in production via the transaction pooler and `postgres.js`; previews on a Neon branch; PGlite locally and in tests. Drizzle schema and migrations; `vercel-build` runs migrations |
 | Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
+| Calendars | A read-only iCalendar snapshot at `/api/calendar/[file]` for each subscription. Clients poll on their own schedules. See [ADR 0009](decisions/0009-calendar-subscriptions.md). |
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
 | Domain logic | `src/lib/`: availability asks/reminders/SMS parsing, lineup validation/suggestion/publish, USTA NCT rules |
 | Formats | One hardcoded format, `usta-18-2s3d` (S1, S2, D1, D2, D3) |
@@ -149,7 +150,7 @@ Vertical slices, following the brief's sequencing. Each phase ends deployable, w
 Organizations, leagues, seasons, divisions, team-season rosters, invitations, role management, audit log. Ratings as integers. Formats as data (ADR 0005), with the current NCT format as the first seeded definition.
 
 ### Phase 3: Scheduling, events, availability, RSVPs
-Generic events (match, practice, clinic, social) with local time zone. Availability and RSVP on events with history, optimistic concurrency, and idempotent submissions. Reschedule and cancel invalidate pending jobs. Calendar feed (ICS). Web Push and APNs with interactive RSVP notifications.
+Generic events (match, practice, clinic, social) with local time zone. Availability and RSVP on events with history, optimistic concurrency, and idempotent submissions. Reschedule and cancel invalidate pending jobs. Calendar subscriptions are available for current team events. Web Push and APNs with interactive RSVP notifications.
 
 ### Phase 4: Lineups, publication, notifications
 Lineup drafts and immutable published revisions, eligibility from format rule sets, confirmation tracking, change notifications through the notification service with dedupe across channels. Sub requests from the same team.

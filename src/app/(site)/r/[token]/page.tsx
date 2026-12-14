@@ -1,3 +1,5 @@
+import { subscriptions } from "@/lib/calendar/subscriptions";
+import { CalendarSubscribe } from "@/components/calendar-subscribe";
 import { io } from "next/cache";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -188,6 +190,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     );
   }
 
+  const links = tok.calendarAccessHash ? await subscriptions(db, { invitation: token }) : null;
   const matches = await db
     .select()
     .from(match)
@@ -248,6 +251,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
           </p>
         </section>
       )}
+      {links && <CalendarSubscribe key={tok.id} invitation={token} initial={links} />}
       {rest.length > 0 && (
         <section aria-labelledby="next-h">
           <h2 id="next-h" className="mb-1 font-semibold">Next up</h2>

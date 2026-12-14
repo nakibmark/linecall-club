@@ -53,17 +53,27 @@ export async function issueToken(
   },
 ) {
   const token = newToken();
-  await db.insert(responseToken).values({ ...t, tokenHash: hashToken(token) });
-  return token;
+  // An availability invitation also carries an independent calendar management
+  // secret. The RSVP credential alone still works, but cannot manage feeds.
+  const link = t.kind === "availability" && !t.broadcastId ? `${token}.${newToken()}` : token;
+  await db.insert(responseToken).values({
+    ...t,
+    tokenHash: hashToken(token),
+    calendarAccessHash: link === token ? null : hashToken(link),
+  });
+  return link;
 }
 
 export async function resolveToken(db: DB, token: string, now = new Date()) {
+  const [answerKey, calendarKey, extra] = token.split(".");
+  if (extra !== undefined || calendarKey === "") return null;
   const [row] = await db
     .select()
     .from(responseToken)
-    .where(eq(responseToken.tokenHash, hashToken(token)))
+    .where(eq(responseToken.tokenHash, hashToken(answerKey)))
     .limit(1);
-  if (!row || row.revokedAt || row.expiresAt < now) return null;
+  if (!row || row.revokedAt || row.expiresAt <= now) return null;
+  if (calendarKey && row.calendarAccessHash !== hashToken(token)) return null;
   return row;
 }
 
