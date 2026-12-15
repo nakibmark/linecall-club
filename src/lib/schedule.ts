@@ -543,54 +543,74 @@ export async function updateEvent(
   return { ok: true, change: committed.analysis.change, notified, outcomes };
 }
 
+export const EVENT_HAS_HISTORY =
+  "This event has answers, a lineup or results, so it can't be deleted. Cancel it instead to keep its history.";
+
+function isRestrictViolation(e: unknown): boolean {
+  for (let cur: unknown = e; cur && typeof cur === "object"; cur = (cur as { cause?: unknown }).cause) {
+    if ((cur as { code?: unknown }).code === "23001") return true;
+  }
+  return false;
+}
+
 /**
- * Delete a team event. If it was an upcoming scheduled event that players were
- * already asked about, answered, or placed in a published lineup for, notify
- * those affected players that it was cancelled.
+ * Delete a team event that was entered by mistake. Events with answers, a
+ * lineup or results are refused by the `match_keep_history` trigger (migration
+ * 0010): the captain cancels them instead, which keeps their history. If it was
+ * an upcoming scheduled event that players were already asked about, notify
+ * them that it was cancelled.
  */
 export async function deleteEvent(
   db: DB,
   teamId: string,
   matchId: string,
   opts: { now?: Date } = {},
-): Promise<{ notified: number; outcomes: Outcome[] }> {
+): Promise<{ ok: true; notified: number; outcomes: Outcome[] } | { ok: false; error: string }> {
   const now = opts.now ?? new Date();
   await eventOnTeam(db, teamId, matchId);
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
-  if (!t) return { notified: 0, outcomes: [] };
+  if (!t) return { ok: true, notified: 0, outcomes: [] };
 
-  const deleted = await db.transaction(async (tx) => {
-    const [before] = await tx
-      .select()
-      .from(match)
-      .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
-      .for("update");
-    if (!before) return null;
+  let deleted: { before: Match; recipients: AffectedRecipient[] } | null;
+  try {
+    deleted = await db.transaction(async (tx) => {
+      const [before] = await tx
+        .select()
+        .from(match)
+        .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
+        .for("update");
+      if (!before) return null;
 
-    const shouldNotify = before.status === "scheduled" && before.startsAt > now;
-    const affected = shouldNotify
-      ? await loadAffectedRecipients(tx, teamId, matchId, false)
-      : { recipients: [] as AffectedRecipient[] };
+      const shouldNotify = before.status === "scheduled" && before.startsAt > now;
+      const affected = shouldNotify
+        ? await loadAffectedRecipients(tx, teamId, matchId, false)
+        : { recipients: [] as AffectedRecipient[] };
 
-    await tx
-      .update(broadcast)
-      .set({ status: "draft", scheduledFor: null, updatedAt: now })
-      .where(
-        and(
-          eq(broadcast.teamId, teamId),
-          eq(broadcast.kind, "rsvp"),
-          eq(broadcast.matchId, matchId),
-          eq(broadcast.status, "scheduled"),
-        ),
-      );
+      await tx
+        .update(broadcast)
+        .set({ status: "draft", scheduledFor: null, updatedAt: now })
+        .where(
+          and(
+            eq(broadcast.teamId, teamId),
+            eq(broadcast.kind, "rsvp"),
+            eq(broadcast.matchId, matchId),
+            eq(broadcast.status, "scheduled"),
+          ),
+        );
 
-    await tx.delete(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
-    return { before, recipients: affected.recipients };
-  });
+      // The match_keep_history trigger rejects events with history using
+      // restrict_violation (23001), rolling back the transaction.
+      await tx.delete(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
+      return { before, recipients: affected.recipients };
+    });
+  } catch (err) {
+    if (isRestrictViolation(err)) return { ok: false, error: EVENT_HAS_HISTORY };
+    throw err;
+  }
 
-  if (!deleted || !deleted.recipients.length) return { notified: 0, outcomes: [] };
+  if (!deleted || !deleted.recipients.length) return { ok: true, notified: 0, outcomes: [] };
   const cancelledMatch: Match = { ...deleted.before, status: "cancelled" };
-  return sendScheduleNotices(
+  const sent = await sendScheduleNotices(
     db,
     t,
     deleted.before,
@@ -599,4 +619,5 @@ export async function deleteEvent(
     deleted.recipients,
     now,
   );
+  return { ok: true, ...sent };
 }

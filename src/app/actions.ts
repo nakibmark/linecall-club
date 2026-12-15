@@ -349,11 +349,12 @@ export async function createEventAction(_: FormState, fd: FormData): Promise<For
   return { message: `Added ${fields.kind === "match" ? `the match vs ${fields.opponent}` : `the ${fields.kind}`}.` };
 }
 
-export async function deleteMatchAction(fd: FormData) {
+export async function deleteMatchAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  await deleteEvent(db, teamId, str(fd, "matchId"));
+  const r = await deleteEvent(db, teamId, str(fd, "matchId"));
+  if (!r.ok) return { error: r.error };
   revalidatePath(`/teams/${teamId}`, "layout");
   redirect(`/teams/${teamId}/schedule`);
 }

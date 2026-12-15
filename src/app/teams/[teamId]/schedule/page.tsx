@@ -143,7 +143,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
       ) : filtered.length ? (
         <ul className="border-t border-line">
           {filtered.map((e) => (
-            <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={counts(e.id)} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={data.lineups.find((l) => l.matchId === e.id)} slots={data.slots} now={now} asked={data.asks.some((a) => a.matchId === e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
+            <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={counts(e.id)} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={data.lineups.find((l) => l.matchId === e.id)} slots={data.slots} now={now} asked={data.asks.some((a) => a.matchId === e.id)} hasAnswers={data.answers.some((a) => a.matchId === e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
           ))}
         </ul>
       ) : (
@@ -166,6 +166,7 @@ function EventRow({
   slots,
   now,
   asked,
+  hasAnswers,
   editing,
   editHref,
   closeHref,
@@ -180,6 +181,7 @@ function EventRow({
   slots: { lineupId: string }[];
   now: Date;
   asked: boolean;
+  hasAnswers: boolean;
   editing: boolean;
   editHref: string;
   closeHref: string;
@@ -187,6 +189,7 @@ function EventRow({
   const start = inTz(e.startsAt, tz);
   const warn = e.kind === "match" ? scheduleWindowWarning(e.startsAt, tz) : null;
   const filled = lineup ? slots.filter((s) => s.lineupId === lineup.id).length : 0;
+  const hasHistory = hasAnswers || !!lineup?.publishedAt || filled > 0;
   const price = formatPrice(e.priceCents);
   const past = e.startsAt <= now;
   const full = e.capacity != null && c.yes >= e.capacity;
@@ -290,11 +293,19 @@ function EventRow({
             <p className="muted">Changing the time, location or cancelling an upcoming event notifies affected players.</p>
             <SubmitButton>Save changes</SubmitButton>
           </ActionForm>
-          <form action={deleteMatchAction} className="mt-3">
-            <input type="hidden" name="teamId" value={teamId} />
-            <input type="hidden" name="matchId" value={e.id} />
-            <button className="text-sm text-no hover:underline">Delete event</button>
-          </form>
+          {hasHistory ? (
+            <p className="muted mt-3 text-xs">
+              {e.status === "cancelled"
+                ? "This event has answers, a lineup or results, so it stays cancelled to keep its history."
+                : "This event has answers, a lineup or results, so it can\u2019t be deleted. Set Status to Cancelled instead."}
+            </p>
+          ) : (
+            <ActionForm action={deleteMatchAction} className="mt-3">
+              <input type="hidden" name="teamId" value={teamId} />
+              <input type="hidden" name="matchId" value={e.id} />
+              <SubmitButton className="text-sm text-no hover:underline">Delete event</SubmitButton>
+            </ActionForm>
+          )}
         </div>
       )}
     </li>
