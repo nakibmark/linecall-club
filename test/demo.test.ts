@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, inArray, isNotNull, ne } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import {
   delivery,
@@ -25,7 +25,7 @@ let db: DB;
 const NOW = new Date("2027-01-20T17:00:00Z");
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
 });
 
 afterEach(() => {

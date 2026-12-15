@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { availabilityRequest, delivery, lineupNotice, match, person } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -27,7 +27,7 @@ let db: DB;
 let seed: Awaited<ReturnType<typeof seedNct>>;
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
   seed = await seedNct(db);
 });
 

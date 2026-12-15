@@ -14,23 +14,58 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: Verify app
+  check:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
+    strategy:
+      # Report every failing check, not just the first.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lint
+            run: npm run lint
+          - name: Type check
+            run: npx next typegen && npx tsc --noEmit
+          - name: Test
+            run: npm test
+          - name: Build
+            run: npm run build
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Caches npm's download cache (~/.npm), keyed on package-lock.json.
+      # This workflow has a read-only token and publishes nothing, and PR runs
+      # can only write caches scoped to their own branch.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: npm
+      - if: matrix.name == 'Build'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          # Turbopack's build cache. A new key whenever sources change, warmed
+          # from the latest cache for the same dependencies.
+          key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'next.config.ts') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
       - run: npm ci
-      - run: npm run lint
-      - run: npx next typegen
-      - run: npx tsc --noEmit
-      - run: npm test
-      - run: npm run build
+      - run: ${{ matrix.run }}
+
+  # The ruleset on main requires this one check; it passes only if every
+  # check above passed.
+  verify:
+    name: Verify app
+    if: always()
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - if: needs.check.result != 'success'
+        run: |
+          echo "A CI check did not pass: ${{ needs.check.result }}"
+          exit 1

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import { seedNct } from "@/db/seed-data";
 import { loginToken, membership, person, session } from "@/db/schema";
 import { captainOrRedirect, confirmSupabaseLogin, consumeLoginToken, getCurrentUser, requireCaptain } from "@/lib/auth";
@@ -15,7 +15,7 @@ const auth = vi.hoisted(() => ({
   email: "captain@example.com",
   signOut: vi.fn(),
 }));
-let db: Awaited<ReturnType<typeof createPgliteDb>>;
+let db: Awaited<ReturnType<typeof createTestDb>>;
 vi.mock("@/db", () => ({ getDb: async () => db }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "cookie" }) }) }));
@@ -30,7 +30,7 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 beforeEach(async () => {
-  db = await createPgliteDb("memory://");
+  db = await createTestDb();
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("VERCEL_ENV", "production");
   vi.stubEnv("TRUSTED_LOGIN_EMAILS", auth.email);

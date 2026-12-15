@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import {
   availability,
@@ -57,7 +57,7 @@ function inputFrom(m: Match, overrides: Partial<EventUpdateInput> = {}): EventUp
 }
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
   a = await seedNct(db);
   b = await seedNct(db, { captainEmail: "other@example.com", captainPhone: "+18605550199" });
 });

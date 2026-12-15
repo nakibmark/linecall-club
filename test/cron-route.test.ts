@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { delivery } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -29,7 +29,7 @@ const dispatch = () =>
   });
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
   await seedNct(db);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2027-01-01T14:00:00Z")); // 9:00 Eastern; asks for 1/8 are due

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { availability, availabilityEvent, delivery, lineup, lineupSlot, person, DEFAULT_TEAM_SETTINGS } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -24,7 +24,7 @@ let seed: Awaited<ReturnType<typeof seedNct>>;
 const HOUR = 3600_000;
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
   seed = await seedNct(db);
 });
 

@@ -23,7 +23,7 @@ The repo is a single Next.js app at the root, using **npm**, **Postgres on Supab
 | Domain logic | `src/lib/` (availability, lineups, USTA rules, parsers, messaging) |
 | Server actions | `src/app/actions.ts` |
 | Route handlers | `src/app/api/` (cron, Twilio inbound) |
-| Tests | `test/` (Vitest, in-memory PGlite) |
+| Tests | `test/` (Vitest, in-memory PGlite; get a migrated database from `createTestDb()` in `test/db.ts`) |
 
 ## Supabase tooling
 

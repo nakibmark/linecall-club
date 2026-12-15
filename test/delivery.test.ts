@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { delivery, lineupNotice, lineupSlot, membership, person } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -31,7 +31,7 @@ function emailOnlyProduction() {
 }
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
   seed = await seedNct(db);
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);

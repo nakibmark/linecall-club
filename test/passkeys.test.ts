@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { checkPasskeyLoginAction } from "@/app/actions";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import { seedNct } from "@/db/seed-data";
 import { getCurrentUser, requireCaptain } from "@/lib/auth";
 import { passkeyConfig } from "@/lib/auth-config";
@@ -26,7 +26,7 @@ it("only exposes public settings for a configured, secure Supabase origin", () =
 
 // Exercise both installed SDK clients with simulated WebAuthn prompts and
 // Auth HTTP responses. The server only sees what the browser wrote to cookies.
-let db: Awaited<ReturnType<typeof createPgliteDb>>;
+let db: Awaited<ReturnType<typeof createTestDb>>;
 const jar = new Map<string, string>();
 vi.mock("@/db", () => ({ getDb: async () => db }));
 vi.mock("next/headers", () => ({
@@ -68,12 +68,19 @@ const request = vi.fn(async (url: string, init: RequestInit) => {
 });
 
 describe("passkeys", () => {
+  const warn = console.warn;
   beforeAll(async () => {
     // PGlite needs its Node runtime before we simulate the browser.
-    db = await createPgliteDb("memory://");
+    db = await createTestDb();
+    // Server code shares this process with the simulated browser, so each
+    // server Supabase client looks like a second browser client to supabase-js.
+    vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      if (!String(args[0]).includes("Multiple GoTrueClient instances")) warn(...args);
+    });
   });
 
   afterAll(async () => {
+    vi.mocked(console.warn).mockRestore();
     await db.$client.close();
   });
 
