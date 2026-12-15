@@ -67,7 +67,7 @@ import { fromLocalInput, ymd } from "@/lib/time";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
 import { deleteEvent, updateEvent } from "@/lib/schedule";
-import { importRoster, saveMember, setOwnName } from "@/lib/people";
+import { hasPlaceholderName, importRoster, saveMember, setOwnName } from "@/lib/people";
 import { playStyleInput } from "@/lib/play-style";
 import { setAccountColorMode, setAccountTheme } from "@/lib/preferences";
 
@@ -122,10 +122,11 @@ export async function saveColorModeAction(_: FormState, fd: FormData): Promise<F
 
 export async function saveMyNameAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
+  const firstTime = hasPlaceholderName(user);
   const r = await setOwnName(await getDb(), user.id, fd.get("name"));
   if ("error" in r) return { error: r.error };
   revalidatePath("/", "layout");
-  return { message: `Thanks, ${r.name}.` };
+  return { message: firstTime ? `Thanks, ${r.name}.` : `Name updated to ${r.name}.` };
 }
 
 export async function createTeamAction(_: FormState, fd: FormData): Promise<FormState> {

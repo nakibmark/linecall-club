@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowLeft, Check, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
-import { saveColorModeAction, saveThemeAction } from "@/app/actions";
+import { saveColorModeAction, saveMyNameAction, saveThemeAction } from "@/app/actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { COLOR_MODES, THEMES, type ColorMode, type Theme } from "@/db/schema";
 import { userOrRedirect } from "@/lib/auth";
@@ -32,6 +32,19 @@ export default async function Preferences() {
         </Link>
         <h1 className="h1">Preferences</h1>
       </div>
+      <section className="card" aria-labelledby="name-heading">
+        <h2 id="name-heading" className="h2">Name</h2>
+        <p className="muted mt-1 mb-5">
+          Your name appears in messages to your team and in the lineup.
+        </p>
+        <ActionForm action={saveMyNameAction} keepValues>
+          <label className="sr-only" htmlFor="my-name">Your name</label>
+          <div className="flex flex-wrap gap-2">
+            <input id="my-name" name="name" className="input max-w-xs" autoComplete="name" required maxLength={80} defaultValue={user.name} placeholder="First and last name" />
+            <SubmitButton>Save name</SubmitButton>
+          </div>
+        </ActionForm>
+      </section>
       <section className="card" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading" className="h2">Appearance</h2>
         <p className="muted mt-1 mb-5">
