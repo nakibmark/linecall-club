@@ -5,6 +5,8 @@ import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { match, membership, team } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import { passkeyConfig } from "@/lib/auth-config";
+import { PasskeySettings, PasskeySignIn } from "@/components/passkeys";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { loginAction, saveMyNameAction } from "@/app/actions";
 import { hasPlaceholderName } from "@/lib/people";
@@ -41,6 +43,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
   const user = await getCurrentUser();
   const sp = await searchParams;
   if (!user) return <SignIn expired={sp.expired === "1"} />;
+  const passkeys = passkeyConfig();
 
   const db = await getDb();
   const teams = await db
@@ -113,11 +116,13 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
           );
         })}
       </div>
+      {passkeys && user.authUserId && !user.demo && <PasskeySettings config={passkeys} userId={user.authUserId} />}
     </div>
   );
 }
 
 function SignIn({ expired }: { expired: boolean }) {
+  const passkeys = passkeyConfig();
   return (
     <div className="mx-auto grid max-w-3xl gap-8 py-6 sm:grid-cols-2">
       <div className="space-y-3">
@@ -134,6 +139,7 @@ function SignIn({ expired }: { expired: boolean }) {
       </div>
       <div className="card">
         <h2 className="h2 mb-1">Captains, sign in</h2>
+        {passkeys && <PasskeySignIn config={passkeys} />}
         <p className="muted mb-4">Enter the email address you were invited with. We&apos;ll send you a sign-in link.</p>
         {expired && <p className="mb-3 text-sm text-no">That link has expired or was already used. Request a new one.</p>}
         <ActionForm action={loginAction} className="space-y-3">
@@ -143,7 +149,7 @@ function SignIn({ expired }: { expired: boolean }) {
             </label>
             <input id="email" name="email" type="email" required className="input" autoComplete="email" />
           </div>
-          <SubmitButton>Email me a link</SubmitButton>
+          <SubmitButton className={passkeys ? "btn min-h-11 w-full" : "btn-primary"}>Email me a link</SubmitButton>
         </ActionForm>
       </div>
     </div>
