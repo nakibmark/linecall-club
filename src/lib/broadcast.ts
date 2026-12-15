@@ -170,7 +170,7 @@ async function deliverTo(
   reminder: boolean,
 ) {
   if (b.kind === "rsvp") {
-    if (!ev) return [];
+    if (!ev || ev.status !== "scheduled") return [];
     const token = await issueToken(db, {
       kind: "availability",
       personId: p.id,

@@ -575,6 +575,10 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
 
   if (last.context.type === "lineup") {
     const { m, reply } = pairs[0];
+    if (m.status === "cancelled") {
+      await log("match-cancelled");
+      return "That match was cancelled, so no confirmation is needed.";
+    }
     if (reply === "maybe") {
       await log("lineup-maybe");
       return "Please reply Y to confirm your spot or N if you can't make it.";
@@ -587,13 +591,18 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
       : `Thanks for letting us know. Your captain has been told you can't make ${shortWhen(m.startsAt, t.timezone)}.`;
   }
 
-  for (const { m, reply } of pairs) {
+  const activePairs = pairs.filter(({ m }) => m.status !== "cancelled");
+  if (!activePairs.length) {
+    await log("match-cancelled");
+    return "That event was cancelled, so no answer is needed.";
+  }
+  for (const { m, reply } of activePairs) {
     await recordResponse(db, { matchId: m.id, personId: p.id, response: reply, source: "sms" });
   }
   await log("answered");
   return (
     "Got it: " +
-    pairs.map(({ m, reply }) => `${shortWhen(m.startsAt, t.timezone)} ${ANSWER_LABEL[reply]}`).join("; ") +
+    activePairs.map(({ m, reply }) => `${shortWhen(m.startsAt, t.timezone)} ${ANSWER_LABEL[reply]}`).join("; ") +
     ". Text again anytime to change."
   );
 }

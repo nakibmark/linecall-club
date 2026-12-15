@@ -57,6 +57,7 @@ import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
 import { fromLocalInput, ymd } from "@/lib/time";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
+import { deleteEvent, updateEvent } from "@/lib/schedule";
 import { importRoster, saveMember, setOwnName } from "@/lib/people";
 import { playStyleInput } from "@/lib/play-style";
 import { setAccountTheme } from "@/lib/preferences";
@@ -272,16 +273,22 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   const status = str(fd, "status");
   const fields = eventFields(fd, t.timezone);
   if ("error" in fields) return { error: fields.error };
-  await db
-    .update(match)
-    .set({
-      ...fields,
-      startsAt,
-      status: status === "cancelled" || status === "played" ? status : "scheduled",
-    })
-    .where(and(eq(match.id, str(fd, "matchId")), eq(match.teamId, teamId)));
+  const r = await updateEvent(db, teamId, str(fd, "matchId"), {
+    ...fields,
+    startsAt,
+    status: status === "cancelled" || status === "played" ? status : "scheduled",
+  });
+  if (!r.ok) return { error: r.error };
   revalidatePath(`/teams/${teamId}`, "layout");
-  return { message: "Saved." };
+  const summary = deliverySummary(r.outcomes);
+  if (!summary) return { message: "Saved." };
+  const label =
+    r.change === "cancelled"
+      ? "Cancellation notices"
+      : r.change === "rescheduled" || r.change === "reopened"
+        ? "Reschedule notices"
+        : "Update notices";
+  return { message: `Saved. ${label}: ${summary}.` };
 }
 
 /** Shared fields of the add/edit event forms. */
@@ -328,7 +335,7 @@ export async function deleteMatchAction(fd: FormData) {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  await db.delete(match).where(and(eq(match.id, str(fd, "matchId")), eq(match.teamId, teamId)));
+  await deleteEvent(db, teamId, str(fd, "matchId"));
   revalidatePath(`/teams/${teamId}`, "layout");
   redirect(`/teams/${teamId}/schedule`);
 }
@@ -399,6 +406,7 @@ export async function playerAnswerAction(fd: FormData) {
   if (!RESPONSES.includes(response)) throw new Error("Bad answer");
   const [m] = await db.select().from(match).where(eq(match.id, matchId));
   if (!m || m.teamId !== tok.teamId) throw new Error("That match isn't on this team.");
+  if (m.status === "cancelled") throw new Error("This event was cancelled.");
   if (tok.kind === "lineup") {
     if (tok.matchId !== matchId) throw new Error("Wrong match");
     await setSlotConfirmation(db, matchId, tok.personId, response === "yes" ? "confirmed" : "declined", "web");
