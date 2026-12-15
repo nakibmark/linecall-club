@@ -79,7 +79,7 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 - Exactly one current RSVP per (event, player); history is append-only and never edited.
 - An RSVP can only be recorded for a player on that team season's roster (or invited as a sub).
 - Rescheduling or cancelling an event invalidates pending reminders for it.
-- An event with answers, a lineup (saved or published) or results is never deleted; captains cancel it instead. Only an event added by mistake can be deleted. Enforced in `deleteEvent` and by the `match_keep_history` trigger; deleting a whole team still cascades.
+- An event with answers, a lineup (saved or published) or results is never deleted; captains cancel it instead. Only an event added by mistake can be deleted. Enforced by the `match_keep_history` trigger (and translated by `deleteEvent`); deleting a whole team still cascades.
 
 **Lineups**
 - A player holds at most one slot per lineup revision. Doubles have exactly positions 1 and 2; singles position 1.
