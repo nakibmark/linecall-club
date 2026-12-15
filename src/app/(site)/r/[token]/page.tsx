@@ -134,6 +134,21 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
 
   if (tok.kind === "lineup" && tok.matchId) {
     const [m] = await db.select().from(match).where(eq(match.id, tok.matchId));
+    if (!m || m.status === "cancelled") {
+      return (
+        <div className="mx-auto max-w-md space-y-4">
+          <p className="muted">{t.name}</p>
+          <div className="space-y-2">
+            <h1 className="text-3xl font-semibold tracking-tight">{first}, this match was cancelled</h1>
+            {m && (
+              <p className="text-muted">
+                {longWhen(m.startsAt, t.timezone)} vs {m.opponent}
+              </p>
+            )}
+          </div>
+        </div>
+      );
+    }
     const rows = await db
       .select({ slot: lineupSlot })
       .from(lineupSlot)

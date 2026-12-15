@@ -287,6 +287,7 @@ function EventRow({
                 <option value="cancelled">Cancelled</option>
               </select>
             </div>
+            <p className="muted">Changing the time, location or cancelling an upcoming event notifies affected players.</p>
             <SubmitButton>Save changes</SubmitButton>
           </ActionForm>
           <form action={deleteMatchAction} className="mt-3">
