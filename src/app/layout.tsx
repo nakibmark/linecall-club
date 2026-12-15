@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Hanken_Grotesk } from "next/font/google";
 import { Suspense } from "react";
+import { WebAnalytics } from "@/components/web-analytics";
 import "./globals.css";
 
 const hanken = Hanken_Grotesk({ variable: "--font-hanken", subsets: ["latin"] });
@@ -9,6 +10,8 @@ export const metadata: Metadata = {
   title: "Line Call Club",
   description: "Tennis team scheduling, availability, lineups and team communications.",
   manifest: "/manifest.webmanifest",
+  // Keep private links out of same-origin analytics request headers.
+  referrer: "strict-origin",
 };
 
 export const viewport: Viewport = { themeColor: "#ffffff", width: "device-width", initialScale: 1 };
@@ -21,6 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           Skip to content
         </a>
         <Suspense>{children}</Suspense>
+        {process.env.VERCEL_ENV === "production" && <WebAnalytics />}
       </body>
     </html>
   );
