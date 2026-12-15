@@ -9,8 +9,6 @@ import {
   DEFAULT_TEAM_SETTINGS,
   EVENT_KINDS,
   RESPONSES,
-  lineResult,
-  lineup,
   lineupDraft,
   match,
   membership,
@@ -41,7 +39,18 @@ import {
   sendAsks,
   setSlotConfirmation,
 } from "@/lib/availability";
-import { PUBLISHED_LINEUP_LOCKED, publishLineup, retryLineupNotices, saveLineup, loadMatchContext } from "@/lib/lineup-service";
+import {
+  LINEUP_RESULTS_LOCKED,
+  LineupConflictError,
+  PUBLISHED_LINEUP_LOCKED,
+  STALE_DRAFT_ERROR,
+  STALE_LINEUP_ERROR,
+  loadMatchContext,
+  publishLineup,
+  retryLineupNotices,
+  saveLineup,
+  saveLineupDraft,
+} from "@/lib/lineup-service";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { suggestLineup, type Slots } from "@/lib/lineup";
 import {
@@ -430,6 +439,20 @@ function slotsFrom(fd: FormData): Slots {
   return slots;
 }
 
+function parseRevision(raw: string): number | null {
+  if (!raw) return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+function lineupActionError(err: unknown): FormState {
+  if (err instanceof LineupConflictError) return { error: err.message };
+  if (err instanceof Error && (err.message === PUBLISHED_LINEUP_LOCKED || err.message === LINEUP_RESULTS_LOCKED)) {
+    return { error: err.message };
+  }
+  throw err;
+}
+
 export async function saveLineupAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
@@ -440,50 +463,64 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   const intent = str(fd, "intent");
   const slots = slotsFrom(fd);
   const path = `/teams/${teamId}/lineup/${matchId}`;
-  const touchesRealLineup = intent === "publish" || intent === "suggest" || (intent === "save" && !str(fd, "draftId"));
-  if (touchesRealLineup && (await db.select({ id: lineResult.id }).from(lineResult).where(eq(lineResult.matchId, matchId)).limit(1)).length) {
-    return { error: "Results are already entered for this match, so its lineup is locked." };
-  }
-  // A published lineup only changes by publishing (players have been told).
-  if (intent === "suggest" || (intent === "save" && !str(fd, "draftId"))) {
-    const [l] = await db.select({ publishedAt: lineup.publishedAt }).from(lineup).where(eq(lineup.matchId, matchId));
-    if (l?.publishedAt) return { error: PUBLISHED_LINEUP_LOCKED };
-  }
-  if (intent === "suggest") {
-    // Fallback when the builder runs without JavaScript.
-    const ctx = (await loadMatchContext(db, matchId))!;
-    await saveLineup(
-      db,
-      matchId,
-      suggestLineup({ format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates }),
-    );
-    revalidatePath(path);
-    return { message: "Suggested a lineup from available players." };
-  }
-  if (intent === "publish") {
-    const r = await publishLineup(db, matchId, slots);
-    revalidatePath(`/teams/${teamId}`, "layout");
-    if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
-    const summary = deliverySummary(r.outcomes);
-    return { message: `Published version ${r.version}.${summary ? ` Messages: ${summary}.` : " Nobody needed a message."}` };
-  }
-  const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
+
   if (intent === "save-as") {
+    const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
     const name = str(fd, "draftName") || "Untitled draft";
     await db.insert(lineupDraft).values({ matchId, name, slots: clean });
     revalidatePath(path);
     return { message: `Saved “${name}”. Nobody has been notified.` };
   }
+
+  if (intent === "publish") {
+    const expectedRevision = parseRevision(str(fd, "lineupRevision"));
+    if (expectedRevision === null) return { error: STALE_LINEUP_ERROR };
+    const r = await publishLineup(db, matchId, slots, { expectedRevision, teamId });
+    if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
+    revalidatePath(`/teams/${teamId}`, "layout");
+    const summary = deliverySummary(r.outcomes);
+    return { message: `Published version ${r.version}.${summary ? ` Messages: ${summary}.` : " Nobody needed a message."}` };
+  }
+
+  if (intent === "suggest") {
+    // Fallback when the builder runs without JavaScript.
+    const expectedRevision = parseRevision(str(fd, "lineupRevision"));
+    if (expectedRevision === null) return { error: STALE_LINEUP_ERROR };
+    const ctx = (await loadMatchContext(db, matchId))!;
+    try {
+      await saveLineup(
+        db,
+        matchId,
+        suggestLineup({ format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates }),
+        { expectedRevision, teamId },
+      );
+    } catch (err) {
+      return lineupActionError(err);
+    }
+    revalidatePath(path);
+    return { message: "Suggested a lineup from available players." };
+  }
+
   const draftId = str(fd, "draftId");
   if (draftId) {
-    await db
-      .update(lineupDraft)
-      .set({ slots: clean, updatedAt: new Date() })
-      .where(and(eq(lineupDraft.id, draftId), eq(lineupDraft.matchId, matchId)));
+    const expectedRevision = parseRevision(str(fd, "draftRevision"));
+    if (expectedRevision === null || expectedRevision < 1) return { error: STALE_DRAFT_ERROR };
+    try {
+      await saveLineupDraft(db, teamId, matchId, draftId, slots, { expectedRevision });
+    } catch (err) {
+      return lineupActionError(err);
+    }
     revalidatePath(path);
     return { message: "Draft saved. Nobody has been notified." };
   }
-  await saveLineup(db, matchId, slots);
+
+  const expectedRevision = parseRevision(str(fd, "lineupRevision"));
+  if (expectedRevision === null) return { error: STALE_LINEUP_ERROR };
+  try {
+    await saveLineup(db, matchId, slots, { expectedRevision, teamId });
+  } catch (err) {
+    return lineupActionError(err);
+  }
   revalidatePath(path);
   return { message: "Lineup saved. Nobody has been notified." };
 }

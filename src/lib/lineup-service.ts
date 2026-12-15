@@ -2,7 +2,9 @@ import { and, asc, eq, inArray, isNotNull, lt, ne } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
+  lineResult,
   lineup,
+  lineupDraft,
   lineupSlot,
   lineupNotice,
   match,
@@ -15,6 +17,7 @@ import {
 import { type Candidate, type Slots, slotKeys, validateLineup } from "./lineup";
 import { getFormat } from "./usta";
 import { issueToken, responseUrl, settingsOf } from "./availability";
+import { NotOnTeamError } from "./guards";
 import { appUrl, notifyPerson } from "./messaging/notify";
 import type { Outcome } from "./messaging/outcomes";
 import { shortWhen, ymd } from "./time";
@@ -88,6 +91,60 @@ function parseSlotKey(key: string) {
 
 export const PUBLISHED_LINEUP_LOCKED =
   "This lineup is published, so it only changes when you publish the changes. Save a what-if draft to try ideas without sending anything.";
+export const STALE_LINEUP_ERROR =
+  "Someone else changed this lineup while you were editing. Reload to see the latest version.";
+export const STALE_DRAFT_ERROR =
+  "Someone else changed this draft while you were editing. Reload to see the latest version.";
+export const LINEUP_RESULTS_LOCKED =
+  "Results are already entered for this match, so its lineup is locked.";
+
+export class LineupConflictError extends Error {
+  constructor(message = STALE_LINEUP_ERROR) {
+    super(message);
+    this.name = "LineupConflictError";
+  }
+}
+
+type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+type MatchContext = NonNullable<Awaited<ReturnType<typeof loadMatchContext>>>;
+
+async function writeLineupSlots(tx: Tx, ctx: MatchContext, slots: Slots, now: Date) {
+  const valid = new Set(slotKeys(ctx.format));
+  const rosterIds = new Set(ctx.candidates.map((c) => c.personId));
+  const existing = new Map(ctx.slotRows.map((s) => [`${s.line}-${s.position}`, s]));
+  const before = new Map(ctx.slotRows.map((s) => [s.personId, s]));
+
+  let l = ctx.lineup;
+  if (!l) {
+    [l] = await tx.insert(lineup).values({ matchId: ctx.match.id, revision: 1, updatedAt: now }).returning();
+  } else {
+    [l] = await tx
+      .update(lineup)
+      .set({ revision: l.revision + 1, updatedAt: now })
+      .where(eq(lineup.id, l.id))
+      .returning();
+  }
+  const inserts: { key: string; personId: string }[] = [];
+  for (const key of valid) {
+    const pid = slots[key];
+    const cur = existing.get(key);
+    const wanted = pid && rosterIds.has(pid) ? pid : undefined;
+    if (cur && cur.personId === wanted) continue;
+    if (cur) await tx.delete(lineupSlot).where(eq(lineupSlot.id, cur.id));
+    if (wanted) inserts.push({ key, personId: wanted });
+  }
+  for (const { key, personId } of inserts) {
+    const prev = before.get(personId);
+    await tx.insert(lineupSlot).values({
+      lineupId: l.id,
+      ...parseSlotKey(key),
+      personId,
+      // Keep a confirmation when someone moves lines; new players start pending.
+      confirmation: prev?.confirmation === "confirmed" ? "confirmed" : "pending",
+    });
+  }
+  return l;
+}
 
 /**
  * Save the captain's working lineup without notifying anyone.
@@ -95,96 +152,181 @@ export const PUBLISHED_LINEUP_LOCKED =
  * Once a lineup is published it is locked: players have been told their
  * lines, and their links show the saved lineup, so the only way to change it
  * is publishLineup (which notifies whoever moved). Pass `publishing` from
- * there.
+ * there. Pass `expectedRevision` to reject stale co-captain edits.
  *
  * Confirmation belongs to the player, not the line: "I'll play that day".
  * A player who moves to another line keeps their confirmation; the moved
  * slot is marked un-notified so publishing tells them their new line.
  */
-export async function saveLineup(db: DB, matchId: string, slots: Slots, opts: { publishing?: boolean } = {}) {
-  const ctx = await loadMatchContext(db, matchId);
-  if (!ctx) throw new Error("Match not found");
-  if (ctx.lineup?.publishedAt && !opts.publishing) throw new Error(PUBLISHED_LINEUP_LOCKED);
-  const valid = new Set(slotKeys(ctx.format));
-  const rosterIds = new Set(ctx.candidates.map((c) => c.personId));
-  const existing = new Map(ctx.slotRows.map((s) => [`${s.line}-${s.position}`, s]));
-  const before = new Map(ctx.slotRows.map((s) => [s.personId, s]));
-
+export async function saveLineup(
+  db: DB,
+  matchId: string,
+  slots: Slots,
+  opts: { publishing?: boolean; expectedRevision?: number; teamId?: string; now?: Date } = {},
+) {
+  const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
-    let l = ctx.lineup;
-    if (!l) {
-      [l] = await tx.insert(lineup).values({ matchId }).returning();
-    } else {
-      await tx.update(lineup).set({ updatedAt: new Date() }).where(eq(lineup.id, l.id));
+    // Serialize all edits, publishes and confirmations for this match.
+    const [m] = await tx
+      .select({ id: match.id, teamId: match.teamId, kind: match.kind })
+      .from(match)
+      .where(eq(match.id, matchId))
+      .for("update");
+    if (!m) throw new Error("Match not found");
+    if (opts.teamId && m.teamId !== opts.teamId) throw new NotOnTeamError("That match isn't on this team.");
+    if (m.kind !== "match") throw new Error("Lineups are only for matches.");
+    const [resRow] = await tx
+      .select({ id: lineResult.id })
+      .from(lineResult)
+      .where(eq(lineResult.matchId, matchId))
+      .limit(1);
+    if (resRow) throw new Error(LINEUP_RESULTS_LOCKED);
+
+    const ctx = (await loadMatchContext(tx, matchId))!;
+    const currentRevision = ctx.lineup?.revision ?? 0;
+    if (opts.expectedRevision !== undefined && currentRevision !== opts.expectedRevision) {
+      throw new LineupConflictError(STALE_LINEUP_ERROR);
     }
-    const inserts: { key: string; personId: string }[] = [];
-    for (const key of valid) {
-      const pid = slots[key];
-      const cur = existing.get(key);
-      const wanted = pid && rosterIds.has(pid) ? pid : undefined;
-      if (cur && cur.personId === wanted) continue;
-      if (cur) await tx.delete(lineupSlot).where(eq(lineupSlot.id, cur.id));
-      if (wanted) inserts.push({ key, personId: wanted });
-    }
-    for (const { key, personId } of inserts) {
-      const prev = before.get(personId);
-      await tx.insert(lineupSlot).values({
-        lineupId: l.id,
-        ...parseSlotKey(key),
-        personId,
-        // Keep a confirmation when someone moves lines; new players start pending.
-        confirmation: prev?.confirmation === "confirmed" ? "confirmed" : "pending",
-      });
-    }
-    return l;
+    if (ctx.lineup?.publishedAt && !opts.publishing) throw new Error(PUBLISHED_LINEUP_LOCKED);
+
+    return writeLineupSlots(tx, ctx, slots, now);
   });
 }
+
+/**
+ * Update a named what-if draft, rejecting stale concurrent edits when
+ * `expectedRevision` is supplied.
+ */
+export async function saveLineupDraft(
+  db: DB,
+  teamId: string,
+  matchId: string,
+  draftId: string,
+  slots: Slots,
+  opts: { expectedRevision?: number; now?: Date } = {},
+) {
+  const now = opts.now ?? new Date();
+  const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
+  return db.transaction(async (tx) => {
+    const [m] = await tx
+      .select({ id: match.id, kind: match.kind })
+      .from(match)
+      .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
+      .for("update");
+    if (!m || m.kind !== "match") throw new NotOnTeamError("That match isn't on this team.");
+    const [existing] = await tx
+      .select()
+      .from(lineupDraft)
+      .where(and(eq(lineupDraft.id, draftId), eq(lineupDraft.matchId, matchId)))
+      .for("update");
+    if (!existing) throw new LineupConflictError("This draft was deleted. Reload to see the latest lineup.");
+    if (opts.expectedRevision !== undefined && existing.revision !== opts.expectedRevision) {
+      throw new LineupConflictError(STALE_DRAFT_ERROR);
+    }
+    const [updated] = await tx
+      .update(lineupDraft)
+      .set({ slots: clean, revision: existing.revision + 1, updatedAt: now })
+      .where(eq(lineupDraft.id, existing.id))
+      .returning();
+    return updated;
+  });
+}
+
+export type PublishLineupOptions = {
+  now?: Date;
+  expectedRevision?: number;
+  teamId?: string;
+};
 
 /**
  * Publish: bump the version and notify only players whose spot is new or
  * changed since they were last told, plus anyone taken off the lineup.
  * On the first publish, the rest of the team gets the lineup for information.
  */
-export async function publishLineup(db: DB, matchId: string, slots: Slots, now = new Date()) {
-  const before = await loadMatchContext(db, matchId);
-  if (!before) throw new Error("Match not found");
-  const issues = validateLineup({
-    format: before.format,
-    teamLevel: before.team.level,
-    matchDate: ymd(before.match.startsAt, before.team.timezone),
-    candidates: before.candidates,
-    slots,
-  });
-  const errors = issues.filter((i) => i.level === "error");
-  if (errors.length) return { ok: false as const, errors };
+export async function publishLineup(
+  db: DB,
+  matchId: string,
+  slots: Slots,
+  nowOrOpts: Date | PublishLineupOptions = new Date(),
+) {
+  const opts: PublishLineupOptions = nowOrOpts instanceof Date ? { now: nowOrOpts } : nowOrOpts;
+  const now = opts.now ?? new Date();
+  let baseRevision = opts.expectedRevision;
+  if (baseRevision === undefined) {
+    const [snap] = await db.select({ revision: lineup.revision }).from(lineup).where(eq(lineup.matchId, matchId));
+    baseRevision = snap?.revision ?? 0;
+  }
 
   // Commit the player list and notice queue together. Never hold the
   // transaction open while waiting for a provider.
-  const version = await db.transaction(async (tx) => {
-    await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
+  const committed = await db.transaction(async (tx) => {
+    const [m] = await tx
+      .select({ id: match.id, teamId: match.teamId, kind: match.kind })
+      .from(match)
+      .where(eq(match.id, matchId))
+      .for("update");
+    if (!m) throw new Error("Match not found");
+    if (opts.teamId && m.teamId !== opts.teamId) throw new NotOnTeamError("That match isn't on this team.");
+    if (m.kind !== "match") {
+      return { ok: false as const, conflict: false as const, errors: [{ message: "Lineups are only for matches." }] };
+    }
+    const [resRow] = await tx
+      .select({ id: lineResult.id })
+      .from(lineResult)
+      .where(eq(lineResult.matchId, matchId))
+      .limit(1);
+    if (resRow) {
+      return { ok: false as const, conflict: false as const, errors: [{ message: LINEUP_RESULTS_LOCKED }] };
+    }
+
     const current = (await loadMatchContext(tx, matchId))!;
-    if (current.lineup?.version !== before.lineup?.version) return null;
-    const l = await saveLineup(tx, matchId, slots, { publishing: true });
+    const currentRevision = current.lineup?.revision ?? 0;
+    if (currentRevision !== baseRevision) {
+      return { ok: false as const, conflict: true as const, errors: [{ message: STALE_LINEUP_ERROR }] };
+    }
+
+    const issues = validateLineup({
+      format: current.format,
+      teamLevel: current.team.level,
+      matchDate: ymd(current.match.startsAt, current.team.timezone),
+      candidates: current.candidates,
+      slots,
+    });
+    const errors = issues.filter((i) => i.level === "error");
+    if (errors.length) {
+      return { ok: false as const, conflict: false as const, errors };
+    }
+
+    const wasPublished = !!current.lineup?.publishedAt;
+    const l = await writeLineupSlots(tx, current, slots, now);
     const next = l.version + 1;
     const rows = await tx.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id));
-    const assigned = new Set(rows.map(r => r.personId));
+    const assigned = new Set(rows.map((r) => r.personId));
     const kinds = new Map<string, typeof lineupNotice.$inferInsert.kind>();
     for (const row of rows) if (row.notifiedVersion == null) kinds.set(row.personId, "assignment");
     for (const row of current.slotRows) {
       if (row.notifiedVersion != null && !assigned.has(row.personId)) kinds.set(row.personId, "removal");
     }
-    if (!l.publishedAt) {
+    if (!wasPublished) {
       for (const c of current.candidates) if (!assigned.has(c.personId)) kinds.set(c.personId, "info");
     }
     await tx.update(lineup).set({ version: next, publishedAt: now, updatedAt: now }).where(eq(lineup.id, l.id));
-    if (kinds.size) await tx.insert(lineupNotice).values(
-      Array.from(kinds, ([personId, kind]) => ({ lineupId: l.id, version: next, personId, kind })),
-    );
-    return next;
+    if (kinds.size) {
+      await tx
+        .insert(lineupNotice)
+        .values(Array.from(kinds, ([personId, kind]) => ({ lineupId: l.id, version: next, personId, kind })));
+    }
+    return {
+      ok: true as const,
+      version: next,
+      revision: l.revision,
+      warnings: issues.filter((i) => i.level === "warning"),
+    };
   });
-  if (!version) return { ok: false as const, errors: [{ message: "The lineup changed. Reload before publishing." }] };
-  const result = await sendLineupNotices(db, matchId, version, "queued");
-  return { ok: true as const, version, ...result, warnings: issues.filter((i) => i.level === "warning") };
+
+  if (!committed.ok) return { ok: false as const, conflict: committed.conflict, errors: committed.errors };
+  const result = await sendLineupNotices(db, matchId, committed.version, "queued");
+  return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
 }
 
 /** Notice outcomes for the lineup's current published version. */
