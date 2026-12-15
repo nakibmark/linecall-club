@@ -150,7 +150,11 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
         <p className="muted">{t.name}</p>
         <div className="space-y-4">
           <h1 className="text-3xl font-semibold tracking-tight">
-            {mine ? `${first}, you're playing ${mine.line}` : `${first}, you're not in this lineup now`}
+            {!mine
+              ? `${first}, you're not in this lineup now`
+              : mine.confirmation === "declined"
+                ? `${first}, you're out of ${mine.line}`
+                : `${first}, you're playing ${mine.line}`}
           </h1>
           <p>
             {longWhen(m.startsAt, t.timezone)} vs {m.opponent}
@@ -179,10 +183,10 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                   value="no"
                   className={`min-h-14 flex-1 rounded-2xl border px-4 py-3 font-semibold ${mine.confirmation === "declined" ? SELECTED : OFF}`}
                 >
-                  Can&apos;t make it
+                  {mine.confirmation === "declined" ? "Can't make it ✓" : "Can't make it"}
                 </SubmitButton>
               </form>
-              {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain has been told.</p>}
+              {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain has been told and may find a sub.</p>}
             </>
           )}
         </div>
@@ -247,7 +251,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
             ))}
           </form>
           <p className="text-sm text-muted">
-            {focusAnswer ? "Saved. You can change it until the lineup is set." : "Your captain sees your answer right away."}
+            {focusAnswer ? "Saved. You can change it here any time, and your captain sees the change right away." : "Your captain sees your answer right away."}
           </p>
         </section>
       )}
