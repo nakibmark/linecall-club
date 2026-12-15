@@ -26,11 +26,13 @@ afterEach(async () => {
 });
 
 describe("vercel.json", () => {
-  it("runs the scheduler every 15 minutes with a GET, and no legacy cron alongside it", () => {
+  it("runs the scheduler every 15 minutes on a private function, with no legacy cron alongside it", () => {
     const config = JSON.parse(readFileSync("vercel.json", "utf8"));
     expect(config.crons).toBeUndefined();
-    expect(config.schedules).toEqual({
-      scheduler: { schedule: "*/15 * * * *", path: "/api/cron", requestMethod: "GET" },
+    expect(config.schedules).toEqual({ scheduler: { schedule: "*/15 * * * *", function: "api/cron" } });
+    // The trigger is what makes the route private; it must be the only one.
+    expect(config.functions["src/app/api/cron/route.ts"]).toEqual({
+      experimentalTriggers: [{ type: "schedule/v1beta" }],
     });
   });
 });

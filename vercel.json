@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "src/app/api/cron/route.ts": {
+      "experimentalTriggers": [{ "type": "schedule/v1beta" }]
+    }
+  },
   "schedules": {
-    "scheduler": { "schedule": "*/15 * * * *", "path": "/api/cron", "requestMethod": "GET" }
+    "scheduler": { "schedule": "*/15 * * * *", "function": "api/cron" }
   }
 }

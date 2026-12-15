@@ -87,7 +87,7 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
 | Domain logic | `src/lib/`: availability asks/reminders/SMS parsing, lineup validation/suggestion/publish, USTA NCT rules |
 | Formats | One hardcoded format, `usta-18-2s3d` (S1, S2, D1, D2, D3) |
-| Jobs | One Vercel Schedule every 15 minutes (`vercel.json`) running asks, reminders, captain alerts and due broadcasts inline. Automated sends wait for a 9:00–20:00 window in each team's time zone. No job table yet ([ADR 0003](decisions/0003-background-jobs.md)) |
+| Jobs | One Vercel Schedule every 15 minutes (`vercel.json`) invoking a private function (`@vercel/schedules`) that runs asks, reminders, captain alerts and due broadcasts inline. Automated sends wait for a 9:00–20:00 window in each team's time zone. No job table yet ([ADR 0003](decisions/0003-background-jobs.md)) |
 | Messaging | Twilio and Resend behind env vars, otherwise an Outbox page. Every send is logged in `delivery`. Team broadcasts (announcements, newsletters, surveys, RSVP pushes) in `broadcast` / `broadcast_recipient`, claimed per recipient so retries don't double-send |
 | Tests | Vitest: parsers, rules, and the full ask/reply/remind/publish flow on PGlite. GitHub Actions runs lint, type checking, tests and a production build |
 | Clients | Web only. Manifest exists; no service worker or Web Push |
