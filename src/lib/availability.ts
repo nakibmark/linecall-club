@@ -24,7 +24,7 @@ import {
 import { appUrl, notifyPerson } from "./messaging/notify";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
-import { shortWhen } from "./time";
+import { inTz, shortWhen } from "./time";
 import { getFormat, isRatingEligible, totalSlots } from "./usta";
 import { eventLine } from "./events";
 
@@ -428,7 +428,8 @@ export function reminderDue(
   if (now >= startsAt) return false;
   if (req.remindersSent >= 2) return false;
   const last = req.lastRemindedAt ?? req.sentAt;
-  // 20h, not 24h: a daily scheduler can fire up to an hour early or late.
+  // 20h, not 24h, so a reminder sent late in one day's send window can go
+  // out at the same time the next day despite scheduler jitter.
   if (now.getTime() - last.getTime() < 20 * HOUR) return false;
   const inFinalWindow = now.getTime() >= startsAt.getTime() - s.finalReminderHoursBefore * HOUR;
   if (req.remindersSent === 0 && now.getTime() - req.sentAt.getTime() >= s.firstReminderAfterHours * HOUR) return true;
@@ -572,11 +573,33 @@ export async function answerCounts(db: DB, matchId: string) {
   return c;
 }
 
-/** Everything the scheduler does, for every team. Called by the cron route. */
-export async function runScheduled(db: DB, now = new Date()) {
-  const teams = await db.select({ id: team.id }).from(team);
-  const out = { teams: teams.length, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0 };
+/**
+ * Automated asks, reminders and captain alerts go out only between these
+ * local hours (start inclusive, end exclusive) in each team's time zone, so a
+ * scheduler that runs every 15 minutes never texts anyone overnight. Work that
+ * falls due outside the window waits for the first run after it opens.
+ * Captain-triggered sends and scheduled broadcasts are not held.
+ */
+export const SEND_WINDOW = { startHour: 9, endHour: 20 } as const;
+
+export function inSendWindow(now: Date, timezone: string) {
+  const hour = inTz(now, timezone).getHours();
+  return hour >= SEND_WINDOW.startHour && hour < SEND_WINDOW.endHour;
+}
+
+/**
+ * Everything the scheduler does, for every team. Called by the scheduled
+ * route every 15 minutes; overlapping runs are safe because every send is
+ * claimed first. `ignoreSendWindow` is for the local Outbox tool only.
+ */
+export async function runScheduled(db: DB, now = new Date(), opts: { ignoreSendWindow?: boolean } = {}) {
+  const teams = await db.select({ id: team.id, timezone: team.timezone }).from(team);
+  const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0 };
   for (const t of teams) {
+    if (!opts.ignoreSendWindow && !inSendWindow(now, t.timezone)) {
+      out.outsideWindow++;
+      continue;
+    }
     const a = await sendAsks(db, t.id, { now });
     const r = await sendReminders(db, t.id, now);
     const c = await sendCaptainAlerts(db, t.id, now);

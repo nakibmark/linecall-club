@@ -727,7 +727,8 @@ export async function simulateSmsAction(_: FormState, fd: FormData): Promise<For
 export async function runSchedulerAction(): Promise<FormState> {
   await requireOutboxAdmin();
   const db = await getDb();
-  const r = await runScheduled(db);
+  // A manual run shouldn't wait for daytime in the team's time zone.
+  const r = await runScheduled(db, new Date(), { ignoreSendWindow: true });
   revalidatePath("/", "layout");
   return {
     message: `Scheduler ran: ${r.askMessages} ask message(s), ${r.reminders} reminder(s), ${r.captainAlerts} captain alert(s).`,

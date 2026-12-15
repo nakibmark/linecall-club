@@ -272,7 +272,8 @@ describe("lineups", () => {
 
   it("alerts captains 72h out when the lineup isn't ready, once", async () => {
     const m = seed.matches[0];
-    const now = new Date(m.startsAt.getTime() - 70 * HOUR);
+    // Wednesday 9:30am local: inside the alert window and the daytime send window.
+    const now = new Date(m.startsAt.getTime() - 58 * HOUR);
     const r1 = await runScheduled(db, now);
     expect(r1.captainAlerts).toBe(1);
     const r2 = await runScheduled(db, new Date(now.getTime() + HOUR));

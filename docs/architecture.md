@@ -87,7 +87,7 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
 | Domain logic | `src/lib/`: availability asks/reminders/SMS parsing, lineup validation/suggestion/publish, USTA NCT rules |
 | Formats | One hardcoded format, `usta-18-2s3d` (S1, S2, D1, D2, D3) |
-| Jobs | One Vercel cron per day (13:00 UTC, Hobby limit) running asks, reminders and captain alerts inline |
+| Jobs | One Vercel Schedule every 15 minutes (`vercel.json`) running asks, reminders, captain alerts and due broadcasts inline. Automated sends wait for a 9:00–20:00 window in each team's time zone. No job table yet ([ADR 0003](decisions/0003-background-jobs.md)) |
 | Messaging | Twilio and Resend behind env vars, otherwise an Outbox page. Every send is logged in `delivery`. Team broadcasts (announcements, newsletters, surveys, RSVP pushes) in `broadcast` / `broadcast_recipient`, claimed per recipient so retries don't double-send |
 | Tests | Vitest: parsers, rules, and the full ask/reply/remind/publish flow on PGlite. GitHub Actions runs lint, type checking, tests and a production build |
 | Clients | Web only. Manifest exists; no service worker or Web Push |
@@ -104,7 +104,7 @@ Ordered by risk, not effort. "Must fix before…" marks the latest safe point.
 2. **Pilot access.** Vercel production blocks Outbox tools. Team pages and actions use the same active membership check as exports. See [ADR 0010](decisions/0010-pilot-access.md) and the [release checklist](go-live.md) for rollout status.
    *Also fixed (demo PR): team pages relied on the team layout's captain check, but with Partial Prerendering the layout and page render in parallel, so a signed-out visitor who knew a team's id still received the page's data in the streamed response. Every team page now calls `captainOrRedirect` itself.*
 3. **Partial transaction coverage.** Roster imports and member edits use transactions. Lineup publication and response recording still span multiple writes. `recordResponse` reads then writes, so concurrent replies can record the wrong `previous`. Lineup `version` is read-then-increment.
-4. **Sends are not idempotent.** Messages go out inline inside requests and the cron loop; a retry or timeout mid-loop can double-send or skip. There is no delivery idempotency key.
+4. **Sends are not idempotent.** Messages go out inline inside requests and the cron loop; a retry or timeout mid-loop can double-send or skip. There is no delivery idempotency key. *Partly fixed: asks, reminders, Remind now, captain alerts, lineup notices and broadcasts now claim a row before sending, so overlapping runs and double-submits send once. A crash between claim and send still skips a message until the job table exists.*
 5. **Floats for ratings.** `person.ntrp` and `team.level` are `real`. Eligibility code rounds to compensate. Use integer tenths (30 = 3.0) or `numeric(2,1)`.
 6. **Few database-level invariants.** No check constraints (e.g., doubles positions 1–2, one slot per person per lineup), phone and email are not unique, settings live in untyped `jsonb`.
 
@@ -142,7 +142,7 @@ Vertical slices, following the brief's sequencing. Each phase ends deployable, w
 2. Convert to a pnpm workspace and move the app to `apps/web`, with `packages/database` and `packages/domain` extracted from `src/db` and `src/lib` ([ADR 0008](decisions/0008-monorepo-and-pnpm.md)). Update the Vercel root directory in the same change.
 3. Replace custom captain sign-in with managed auth (email OTP/magic link + Sign in with Apple). Map existing `person` rows to auth users by verified email.
 4. Mount Hono at `/api/v1` with `@hono/zod-openapi`; first endpoints: `GET /me`, `GET /teams`, `GET /teams/{id}/events`. Commit `contracts/openapi.json`, add the spec diff to CI.
-5. Job table + dispatcher on Vercel Schedules ([ADR 0003](decisions/0003-background-jobs.md)); move asks, reminders and alerts onto it. Remove the daily cron.
+5. Job table + dispatcher on Vercel Schedules ([ADR 0003](decisions/0003-background-jobs.md)); move asks, reminders and alerts onto it. The 15-minute schedule already replaced the daily cron.
 6. Sentry, staging environment, Vercel Pro before any paid customer.
 7. Start `apps/ios`: sign-in, team list, upcoming events, against the generated client. Proves the API is client-independent from the start.
 
