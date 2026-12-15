@@ -113,4 +113,4 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 | RSVP history | present: `availability` + `availabilityEvent` (keep) |
 | lineup revisions | `lineup.version` counter; slots overwritten in place |
 | results, ratings, audit log, consent, jobs | not present |
-| notification dedupe | `delivery` log exists; no uniqueness key |
+| notification dedupe | `delivery` log has no uniqueness key; lineup notices are unique per lineup, version and player (`lineup_notice`) and are claimed before sending |

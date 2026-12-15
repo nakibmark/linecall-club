@@ -2,6 +2,7 @@ import { and, eq, ne, or, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import { membership, person, team, type Membership, type Person } from "@/db/schema";
 import type { RosterRow } from "./parse";
+import { channelsFor } from "./messaging/channels";
 import { NotOnTeamError } from "./guards";
 
 type Contact = { phone?: string | null; email?: string | null };
@@ -48,7 +49,7 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
       const p = matches[0];
       if (!p) {
         const [created] = await tx.insert(person)
-          .values({ ...row, channel: row.phone ? "sms" : "email", demo: t.demo }).returning({ id: person.id });
+          .values({ ...row, channel: channelsFor({ ...row, smsOptOut: false, demo: t.demo })[0] ?? "email", demo: t.demo }).returning({ id: person.id });
         await tx.insert(membership).values({ teamId, personId: created.id });
         added++;
         continue;

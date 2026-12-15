@@ -9,7 +9,7 @@ import { getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { settingsOf } from "@/lib/availability";
 import { BROADCAST_LABEL, teamBroadcasts } from "@/lib/broadcast";
 import { engagementInsights, overallRates } from "@/lib/broadcast-analytics";
-import { providerStatus } from "@/lib/messaging/notify";
+import { providerStatus } from "@/lib/messaging/channels";
 import { getCurrentUser } from "@/lib/auth";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { inTz, shortWhen, toLocalInput } from "@/lib/time";

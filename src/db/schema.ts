@@ -268,6 +268,26 @@ export const lineupSlot = pgTable(
   (t) => [uniqueIndex("slot_lineup_line_pos").on(t.lineupId, t.line, t.position)],
 );
 
+/** One logical notice per player per published version. Never store a player link here. */
+export const lineupNotice = pgTable(
+  "lineup_notice",
+  {
+    id: id(),
+    lineupId: uuid("lineup_id").notNull().references(() => lineup.id, { onDelete: "cascade" }),
+    version: integer("version").notNull(),
+    personId: uuid("person_id").notNull().references(() => person.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["assignment", "removal", "info"] }).notNull(),
+    status: text("status", { enum: ["queued", "sending", "sent", "outbox", "failed", "unknown", "skipped"] }).notNull().default("queued"),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("lineup_notice_recipient").on(t.lineupId, t.version, t.personId),
+    check("notice_version_positive", sql`${t.version} > 0`),
+    check("notice_kind_valid", sql`${t.kind} in ('assignment', 'removal', 'info')`),
+    check("notice_status_valid", sql`${t.status} in ('queued', 'sending', 'sent', 'outbox', 'failed', 'unknown', 'skipped')`),
+  ],
+).enableRLS();
+
 /** Result of one line of a played match. */
 export const lineResult = pgTable(
   "line_result",
@@ -421,7 +441,7 @@ export const delivery = pgTable(
      * "Y" or "1Y 2N" can be matched to the right match.
      */
     context: jsonb("context").$type<{ type: "availability" | "lineup"; matchIds: string[] }>(),
-    status: text("status", { enum: ["queued", "sent", "failed", "outbox"] }).notNull(),
+    status: text("status", { enum: ["queued", "sent", "failed", "outbox", "unknown"] }).notNull(),
     provider: text("provider").notNull(),
     providerId: text("provider_id"),
     error: text("error"),
