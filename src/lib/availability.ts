@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -352,8 +352,18 @@ export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string
   let asked = 0;
   let messages = 0;
   for (const { person: p } of await activeMembers(db, teamId)) {
-    const mine = matches.filter((m) => !skip.has(`${m.id}:${p.id}`));
-    if (!mine.length) continue;
+    const unasked = matches.filter((m) => !skip.has(`${m.id}:${p.id}`));
+    if (!unasked.length) continue;
+    // Claim before sending: the unique (match, person) row lets only one
+    // overlapping run or duplicate submission ask about each match.
+    const claimed = await db
+      .insert(availabilityRequest)
+      .values(unasked.map((m) => ({ matchId: m.id, personId: p.id, sentAt: now })))
+      .onConflictDoNothing()
+      .returning({ id: availabilityRequest.id, matchId: availabilityRequest.matchId });
+    if (!claimed.length) continue;
+    const claimedIds = new Set(claimed.map((c) => c.matchId));
+    const mine = unasked.filter((m) => claimedIds.has(m.id));
     const token = await issueToken(db, {
       kind: "availability",
       personId: p.id,
@@ -368,15 +378,40 @@ export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string
       ...msg,
       context: { type: "availability", matchIds: mine.map((m) => m.id) },
     });
-    if (!sent) continue;
-    await db
-      .insert(availabilityRequest)
-      .values(mine.map((m) => ({ matchId: m.id, personId: p.id, sentAt: now })))
-      .onConflictDoNothing();
+    if (!sent) {
+      // Nothing went out, so let the next run ask again.
+      await db.delete(availabilityRequest).where(inArray(availabilityRequest.id, claimed.map((c) => c.id)));
+      continue;
+    }
     asked += mine.length;
     messages += 1;
   }
   return { asked, messages };
+}
+
+type ReminderState = { id: string; remindersSent: number; lastRemindedAt: Date | null };
+
+/** Matches an ask row only if no other reminder has touched it since `r` was read. */
+function unchangedSince(r: ReminderState) {
+  return and(
+    eq(availabilityRequest.id, r.id),
+    eq(availabilityRequest.remindersSent, r.remindersSent),
+    r.lastRemindedAt ? eq(availabilityRequest.lastRemindedAt, r.lastRemindedAt) : isNull(availabilityRequest.lastRemindedAt),
+  );
+}
+
+/** Undo a reminder claim whose message could not be sent, unless something else has since changed the row. */
+async function releaseReminder(db: DB, r: ReminderState, claimed: { remindersSent: number; at: Date }) {
+  await db
+    .update(availabilityRequest)
+    .set({ remindersSent: r.remindersSent, lastRemindedAt: r.lastRemindedAt })
+    .where(
+      and(
+        eq(availabilityRequest.id, r.id),
+        eq(availabilityRequest.remindersSent, claimed.remindersSent),
+        eq(availabilityRequest.lastRemindedAt, claimed.at),
+      ),
+    );
 }
 
 /**
@@ -431,7 +466,19 @@ export async function sendReminders(db: DB, teamId: string, now = new Date()) {
   for (const r of due) byPerson.set(r.person.id, [...(byPerson.get(r.person.id) ?? []), r]);
 
   let messages = 0;
-  for (const group of byPerson.values()) {
+  for (const due of byPerson.values()) {
+    // Claim each ask row by compare-and-set, so an overlapping run (or a
+    // captain's Remind now) that already reminded about it skips it.
+    const group: typeof due = [];
+    for (const g of due) {
+      const [claim] = await db
+        .update(availabilityRequest)
+        .set({ remindersSent: g.req.remindersSent + 1, lastRemindedAt: now })
+        .where(unchangedSince(g.req))
+        .returning({ id: availabilityRequest.id });
+      if (claim) group.push(g);
+    }
+    if (!group.length) continue;
     const p = group[0].person;
     const matches = group.map((g) => g.match);
     const token = await issueToken(db, {
@@ -448,12 +495,11 @@ export async function sendReminders(db: DB, teamId: string, now = new Date()) {
       ...msg,
       context: { type: "availability", matchIds: matches.map((m) => m.id) },
     });
-    if (!sent) continue;
+    if (!sent) {
+      for (const g of group) await releaseReminder(db, g.req, { remindersSent: g.req.remindersSent + 1, at: now });
+      continue;
+    }
     messages++;
-    await db
-      .update(availabilityRequest)
-      .set({ remindersSent: sql`${availabilityRequest.remindersSent} + 1`, lastRemindedAt: now })
-      .where(inArray(availabilityRequest.id, group.map((g) => g.req.id)));
   }
   return { messages };
 }
@@ -488,6 +534,13 @@ export async function sendCaptainAlerts(db: DB, teamId: string, now = new Date()
     const needed = totalSlots(getFormat(t.formatKey));
     if (l?.publishedAt && filled >= needed) continue;
     const counts = await answerCounts(db, m.id);
+    // Claim the alert first so an overlapping run doesn't send it again.
+    const [claim] = await db
+      .update(match)
+      .set({ captainAlertedAt: now })
+      .where(and(eq(match.id, m.id), isNull(match.captainAlertedAt)))
+      .returning({ id: match.id });
+    if (!claim) continue;
     const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
     const status = !l?.publishedAt ? "the lineup isn't published yet" : `only ${filled} of ${needed} spots are filled`;
     for (const c of await captainsOf(db, t.id)) {
@@ -499,7 +552,6 @@ export async function sendCaptainAlerts(db: DB, teamId: string, now = new Date()
         email: `For ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}, ${status}.\n\n${counts.yes} yes, ${counts.maybe} if needed, ${counts.no} no, ${counts.none} no answer.\n\nA full default 48+ hours ahead avoids court fees (NCT 5.1.5).\n\n${link}`,
       });
     }
-    await db.update(match).set({ captainAlertedAt: now }).where(eq(match.id, m.id));
     alerts++;
   }
   return { alerts };
@@ -705,9 +757,17 @@ export async function setSlotConfirmation(
 }
 
 /**
+ * A captain's Remind now skips players asked or nudged this recently. Long
+ * enough to absorb double-taps and resubmitted forms, short enough not to
+ * block a deliberate second nudge.
+ */
+export const REMIND_NOW_COOLDOWN_MS = 10 * 60_000;
+
+/**
  * Captain-triggered nudge for one event: everyone who hasn't answered (plus
  * "if needed" answers when includeMaybe), or just the given people. Players
- * never asked get the normal ask; the rest get a reminder.
+ * never asked get the normal ask; the rest get a reminder. Players asked or
+ * nudged within REMIND_NOW_COOLDOWN_MS are skipped.
  */
 export async function remindNow(
   db: DB,
@@ -727,6 +787,30 @@ export async function remindNow(
     const a = answers.find((x) => x.personId === p.id);
     if (!opts.personIds && a && !(opts.includeMaybe && a.response === "maybe")) continue;
     const req = asks.find((x) => x.personId === p.id);
+    // Claim before sending. An ask row is claimed only if this player wasn't
+    // asked or nudged within the cooldown; a missing one is claimed by
+    // inserting it. Either way a double-tap or resubmission sends once.
+    const cutoff = new Date(now.getTime() - REMIND_NOW_COOLDOWN_MS);
+    const [claim] = req
+      ? await db
+          .update(availabilityRequest)
+          .set({ lastRemindedAt: now })
+          .where(
+            and(
+              eq(availabilityRequest.id, req.id),
+              or(
+                and(isNull(availabilityRequest.lastRemindedAt), lte(availabilityRequest.sentAt, cutoff)),
+                lte(availabilityRequest.lastRemindedAt, cutoff),
+              ),
+            ),
+          )
+          .returning({ id: availabilityRequest.id })
+      : await db
+          .insert(availabilityRequest)
+          .values({ matchId: m.id, personId: p.id, sentAt: now })
+          .onConflictDoNothing()
+          .returning({ id: availabilityRequest.id });
+    if (!claim) continue;
     const token = await issueToken(db, {
       kind: "availability",
       personId: p.id,
@@ -741,13 +825,19 @@ export async function remindNow(
       ...msg,
       context: { type: "availability", matchIds: [m.id] },
     });
-    if (!sent) continue;
-    messages++;
-    if (req) {
-      await db.update(availabilityRequest).set({ lastRemindedAt: now }).where(eq(availabilityRequest.id, req.id));
-    } else {
-      await db.insert(availabilityRequest).values({ matchId: m.id, personId: p.id, sentAt: now }).onConflictDoNothing();
+    if (!sent) {
+      // Nothing went out: put the row back so the captain can try again.
+      if (req) {
+        await db
+          .update(availabilityRequest)
+          .set({ lastRemindedAt: req.lastRemindedAt })
+          .where(and(eq(availabilityRequest.id, req.id), eq(availabilityRequest.lastRemindedAt, now)));
+      } else {
+        await db.delete(availabilityRequest).where(eq(availabilityRequest.id, claim.id));
+      }
+      continue;
     }
+    messages++;
   }
   return { messages };
 }

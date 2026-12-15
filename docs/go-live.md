@@ -2,7 +2,7 @@
 
 **Target** — Invite two or three captains with USTA 18 & Over teams. Start with email and one-tap player replies. Keep captain sign-in invite-only.
 
-**Current step** — 3. Data integrity. Fix the step 2 follow-ups listed in the handoff before inviting pilot captains.
+**Current step** — 4. Operations. Step 3 is implemented and tested locally; confirm it in production after merge.
 
 Use this file across threads. Keep the section numbers stable. Check an item after verifying it in the environment named, and record the date and evidence in the handoff. Keep personal details, credentials, invitation links and incident reports out of this public repository.
 
@@ -28,7 +28,7 @@ Use this file across threads. Keep the section numbers stable. Check an item aft
 - [x] Make roster imports atomic on database errors and verify rollback.
 - [x] Make RSVP history and lineup publication atomic. Test rollback on partial failure.
 - [x] Reject stale lineup edits and concurrent publishes without losing confirmations.
-- [ ] Deduplicate retries for asks, reminders and publication. See [ADR 0003](decisions/0003-background-jobs.md).
+- [x] Deduplicate retries for asks, reminders and publication. See [ADR 0003](decisions/0003-background-jobs.md).
 - [x] Send schedule changes and cancellations to affected players and suppress obsolete reminders.
 
 ## 4. Operations
@@ -64,3 +64,4 @@ Revisit public registration after pilot feedback. Track SMS registration and con
 - 2026-12-14 — Step 2 follow-ups fixed on branch `delivery-followups`: signed-in people with an email-derived name are asked for their name on the team list; reminders skip players with no usable address and link to their contact details; the lineup page reads "you're out of D1" after a dropout; the RSVP page no longer says answers lock when the lineup is set. Open gap for step 3: a player who re-confirms after dropping out is not announced to the captain.
 - 2026-12-14 — Step 3 schedule changes & cancellations implemented (`src/lib/schedule.ts`, `test/schedule.test.ts`): rescheduling, location/end-time updates, cancellations, reopenings and deletions of upcoming events now notify affected active players with delivery summaries; reschedules and cancellations delete obsolete `availability_request` rows, unschedule pending RSVP broadcasts, reset captain alerts, revoke stale match-scoped lineup tokens, skip pending/failed lineup notices, reset confirmed slots to pending on time changes, and reject late web/SMS answers on cancelled events.
 - 2026-12-14 — Step 3 concurrent lineup edits, atomic RSVP history, and re-confirm alerts implemented (`drizzle/0008_lineup_revisions.sql`, `src/lib/lineup-service.ts`, `src/lib/availability.ts`, `test/concurrency.test.ts`): added `revision` optimistic concurrency tokens to `lineup` and `lineup_draft`, serialized match-scoped lineup edits/publishes/confirmations/RSVPs on `match FOR UPDATE`, validated lineups inside the publish transaction, wrapped `recordResponse` and `setSlotConfirmation` in single transactions with trigger-verified rollbacks, and alerted captains/co-captains when a dropped-out player re-confirms.
+- 2026-12-14 — Step 3 retry deduplication implemented on branch `retry-dedup` (`src/lib/availability.ts`, `test/retry-dedup.test.ts`): asks, scheduled reminders, Remind now and captain alerts now claim their row before sending (insert-on-conflict for asks, compare-and-set on `availability_request` for reminders, `captain_alerted_at IS NULL` for alerts) and release the claim when no channel worked, so overlapping scheduler runs and double-submits send once. Remind now skips players asked or nudged in the last 10 minutes. Lineup publication and resends were already claim-protected; tests now cover double-tapped Resend. A crash between claim and send leaves a player marked asked without a message (the next reminder recovers it); the `job` table and dispatcher from ADR 0003 remain open under step 4. Not yet covered: double-tapped broadcast nudges (`pingNonResponders`). No migration. 214 tests, lint and TypeScript passed.
