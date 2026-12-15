@@ -73,7 +73,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
         <ActionForm action={saveMyNameAction} className="card space-y-3">
           <div>
             <label className="label" htmlFor="my-name">What should players call you?</label>
-            <p className="muted">Your name appears in messages to your team and in the lineup.</p>
+            <p className="muted">Your name appears in messages to your team and in the lineup. You can change it later in Preferences.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <input id="my-name" name="name" className="input max-w-xs" autoComplete="name" required maxLength={80} placeholder="First and last name" />
