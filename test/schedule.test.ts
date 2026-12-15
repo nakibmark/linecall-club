@@ -7,12 +7,14 @@ import {
   availabilityRequest,
   broadcast,
   delivery,
+  lineResult,
   lineup,
   lineupNotice,
   lineupSlot,
   match,
   membership,
   responseToken,
+  team,
   type Match,
 } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -27,7 +29,7 @@ import {
 import { saveBroadcast, sendDueBroadcasts } from "@/lib/broadcast";
 import { loadMatchContext, publishLineup, saveLineup } from "@/lib/lineup-service";
 import { suggestLineup } from "@/lib/lineup";
-import { deleteEvent, updateEvent, type EventUpdateInput } from "@/lib/schedule";
+import { deleteEvent, EVENT_HAS_HISTORY, updateEvent, type EventUpdateInput } from "@/lib/schedule";
 import { ymd } from "@/lib/time";
 
 const HOUR = 3600_000;
@@ -395,18 +397,67 @@ describe("schedule changes and cancellations", () => {
   it("deleting an upcoming asked event notifies affected players; deleting an untouched event notifies nobody", async () => {
     const untouched = a.matches[2];
     const r0 = await deleteEvent(db, a.team.id, untouched.id, { now: new Date("2026-12-01T12:00:00Z") });
-    expect(r0).toEqual({ notified: 0, outcomes: [] });
+    expect(r0).toEqual({ ok: true, notified: 0, outcomes: [] });
 
     const asked = a.matches[0];
     const askAt = new Date(asked.startsAt.getTime() - 5 * DAY);
     await sendAsks(db, a.team.id, { now: askAt, matchIds: [asked.id] });
-    await recordResponse(db, { matchId: asked.id, personId: a.players[0].id, response: "no", source: "web" });
+    const requests = await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, asked.id));
+    expect(requests.length).toBeGreaterThan(0);
 
     const beforeDeliveries = (await db.select().from(delivery)).length;
     const r1 = await deleteEvent(db, a.team.id, asked.id, { now: new Date(askAt.getTime() + HOUR) });
-    expect(r1.notified).toBe(13); // skips the player who said no
-    expect((await db.select().from(delivery)).length - beforeDeliveries).toBe(13);
+    expect(r1).toMatchObject({ ok: true, notified: requests.length });
+    expect((await db.select().from(delivery)).length - beforeDeliveries).toBe(requests.length);
     expect(await db.select().from(match).where(eq(match.id, asked.id))).toHaveLength(0);
+  });
+
+  it("refuses to delete an event with answers, a saved lineup or results, and sends nothing", async () => {
+    const [answered, lined, scored] = a.matches;
+    await recordResponse(db, { matchId: answered.id, personId: a.players[0].id, response: "no", source: "web" });
+    // A saved (unpublished) lineup with one player in it; nobody has answered.
+    const slots = { "S1-1": a.players[1].id };
+    await saveLineup(db, lined.id, slots, { expectedRevision: 0, teamId: a.team.id });
+    await db.insert(lineResult).values({ matchId: scored.id, line: "S1", outcome: "won", score: "6-1 6-1" });
+
+    const beforeDeliveries = (await db.select().from(delivery)).length;
+    for (const m of [answered, lined, scored]) {
+      const r = await deleteEvent(db, a.team.id, m.id, { now: new Date(m.startsAt.getTime() - DAY) });
+      expect(r).toEqual({ ok: false, error: EVENT_HAS_HISTORY });
+      expect(await db.select().from(match).where(eq(match.id, m.id))).toHaveLength(1);
+    }
+    expect((await db.select().from(delivery)).length).toBe(beforeDeliveries);
+    expect(await db.select().from(availability).where(eq(availability.matchId, answered.id))).toHaveLength(1);
+    expect(await db.select().from(lineResult).where(eq(lineResult.matchId, scored.id))).toHaveLength(1);
+
+    // Cancelling keeps the history.
+    const c = await updateEvent(db, a.team.id, answered.id, inputFrom(answered, { status: "cancelled" }), {
+      now: new Date(answered.startsAt.getTime() - DAY),
+    });
+    expect(c.ok).toBe(true);
+    expect(await db.select().from(availability).where(eq(availability.matchId, answered.id))).toHaveLength(1);
+  });
+
+  it("the database refuses a direct delete of an event with history but still lets a whole team be deleted", async () => {
+    const [answered, scored, plain] = a.matches;
+    await recordResponse(db, { matchId: answered.id, personId: a.players[0].id, response: "yes", source: "web" });
+    await db.insert(lineResult).values({ matchId: scored.id, line: "D1", outcome: "lost" });
+
+    for (const m of [answered, scored]) {
+      const err = await db.delete(match).where(eq(match.id, m.id)).then(() => null, (e: unknown) => e);
+      expect(String((err as { cause?: unknown } | null)?.cause ?? err)).toMatch(/cancel it instead/);
+      expect(await db.select().from(match).where(eq(match.id, m.id))).toHaveLength(1);
+    }
+    // An event with no history can still be removed directly.
+    await db.delete(match).where(eq(match.id, plain.id));
+    expect(await db.select().from(match).where(eq(match.id, plain.id))).toHaveLength(0);
+
+    // Deleting the team (as the demo wipe does) cascades through its events.
+    await db.delete(team).where(eq(team.id, a.team.id));
+    expect(await db.select().from(match).where(eq(match.teamId, a.team.id))).toHaveLength(0);
+    expect(await db.select().from(availability).where(eq(availability.matchId, answered.id))).toHaveLength(0);
+    // The other team is untouched.
+    expect((await db.select().from(match).where(eq(match.teamId, b.team.id))).length).toBe(b.matches.length);
   });
 
   it("formats rescheduled times accurately across a DST spring-forward boundary", async () => {

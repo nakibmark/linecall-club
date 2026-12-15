@@ -290,11 +290,12 @@ function EventRow({
             <p className="muted">Changing the time, location or cancelling an upcoming event notifies affected players.</p>
             <SubmitButton>Save changes</SubmitButton>
           </ActionForm>
-          <form action={deleteMatchAction} className="mt-3">
+          <ActionForm action={deleteMatchAction} className="mt-3">
             <input type="hidden" name="teamId" value={teamId} />
             <input type="hidden" name="matchId" value={e.id} />
             <button className="text-sm text-no hover:underline">Delete event</button>
-          </form>
+            <p className="muted mt-1 text-xs">Only for events added by mistake. Events with answers, a lineup or results can&apos;t be deleted; cancel them instead.</p>
+          </ActionForm>
         </div>
       )}
     </li>

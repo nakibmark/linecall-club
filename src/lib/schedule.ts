@@ -1,10 +1,12 @@
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
+  availabilityEvent,
   availabilityRequest,
   broadcast,
   broadcastRecipient,
+  lineResult,
   lineup,
   lineupNotice,
   lineupSlot,
@@ -543,21 +545,52 @@ export async function updateEvent(
   return { ok: true, change: committed.analysis.change, notified, outcomes };
 }
 
+export const EVENT_HAS_HISTORY =
+  "This event has answers, a lineup or results, so it can't be deleted. Cancel it instead to keep its history.";
+
 /**
- * Delete a team event. If it was an upcoming scheduled event that players were
- * already asked about, answered, or placed in a published lineup for, notify
- * those affected players that it was cancelled.
+ * True when deleting the event would erase answers, a saved or published
+ * lineup, or results. Asks, reminders, drafts and links carry no history of
+ * their own. The `match_keep_history` trigger (migration 0010) enforces the
+ * same rule in the database.
+ */
+async function hasHistory(db: Pick<DB, "select">, matchId: string) {
+  const [row] = await db
+    .select({ id: match.id })
+    .from(match)
+    .where(
+      and(
+        eq(match.id, matchId),
+        sql`(
+          exists (select 1 from ${availability} where ${availability.matchId} = ${match.id})
+          or exists (select 1 from ${availabilityEvent} where ${availabilityEvent.matchId} = ${match.id})
+          or exists (select 1 from ${lineResult} where ${lineResult.matchId} = ${match.id})
+          or exists (
+            select 1 from ${lineupSlot} join ${lineup} on ${lineup.id} = ${lineupSlot.lineupId}
+            where ${lineup.matchId} = ${match.id}
+          )
+        )`,
+      ),
+    );
+  return !!row;
+}
+
+/**
+ * Delete a team event that was entered by mistake. Events with answers, a
+ * lineup or results are refused: the captain cancels them instead, which keeps
+ * their history. If it was an upcoming scheduled event that players were
+ * already asked about, notify them that it was cancelled.
  */
 export async function deleteEvent(
   db: DB,
   teamId: string,
   matchId: string,
   opts: { now?: Date } = {},
-): Promise<{ notified: number; outcomes: Outcome[] }> {
+): Promise<{ ok: true; notified: number; outcomes: Outcome[] } | { ok: false; error: string }> {
   const now = opts.now ?? new Date();
   await eventOnTeam(db, teamId, matchId);
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
-  if (!t) return { notified: 0, outcomes: [] };
+  if (!t) return { ok: true, notified: 0, outcomes: [] };
 
   const deleted = await db.transaction(async (tx) => {
     const [before] = await tx
@@ -566,6 +599,8 @@ export async function deleteEvent(
       .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
       .for("update");
     if (!before) return null;
+    // Answers and lineup saves lock the match row too, so this check can't race them.
+    if (await hasHistory(tx, matchId)) return "history" as const;
 
     const shouldNotify = before.status === "scheduled" && before.startsAt > now;
     const affected = shouldNotify
@@ -588,9 +623,10 @@ export async function deleteEvent(
     return { before, recipients: affected.recipients };
   });
 
-  if (!deleted || !deleted.recipients.length) return { notified: 0, outcomes: [] };
+  if (deleted === "history") return { ok: false, error: EVENT_HAS_HISTORY };
+  if (!deleted || !deleted.recipients.length) return { ok: true, notified: 0, outcomes: [] };
   const cancelledMatch: Match = { ...deleted.before, status: "cancelled" };
-  return sendScheduleNotices(
+  const sent = await sendScheduleNotices(
     db,
     t,
     deleted.before,
@@ -599,4 +635,5 @@ export async function deleteEvent(
     deleted.recipients,
     now,
   );
+  return { ok: true, ...sent };
 }
