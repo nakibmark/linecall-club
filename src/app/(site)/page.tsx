@@ -5,7 +5,7 @@ import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { match, membership, team } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
-import { passkeyConfig } from "@/lib/auth-config";
+import { emailPattern, passkeyConfig } from "@/lib/auth-config";
 import { PasskeySettings, PasskeySignIn } from "@/components/passkeys";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { loginAction, saveMyNameAction } from "@/app/actions";
@@ -147,7 +147,20 @@ function SignIn({ expired }: { expired: boolean }) {
             <label className="label" htmlFor="email">
               Email
             </label>
-            <input id="email" name="email" type="email" required className="input" autoComplete="email" />
+            {/* WebKit forces autocorrection off for type="email", interfering with iOS text replacements. */}
+            <input
+              id="email"
+              name="email"
+              type="text"
+              inputMode="email"
+              autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="on"
+              pattern={emailPattern.source}
+              title="Enter a valid email address."
+              required
+              className="input"
+            />
           </div>
           <SubmitButton className={passkeys ? "btn min-h-11 w-full" : "btn-primary"}>Email me a link</SubmitButton>
         </ActionForm>

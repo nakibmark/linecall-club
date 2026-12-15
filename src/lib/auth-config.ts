@@ -41,9 +41,12 @@ export function passkeyConfig(env: Env = process.env) {
 
 export type PasskeyConfig = NonNullable<ReturnType<typeof passkeyConfig>>;
 
+// Allow the space a keyboard shortcut can append before the form is submitted.
+export const emailPattern = /^\s*[^@\s]+@[^@\s]+\.[^@\s]+\s*$/;
+
 export function normalizeEmail(raw: string): string | null {
   const email = raw.trim().toLowerCase();
-  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
+  return emailPattern.test(email) ? email : null;
 }
 
 /**
