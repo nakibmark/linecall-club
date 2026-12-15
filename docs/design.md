@@ -12,9 +12,9 @@ Mark chose this direction on 2026-12-10, after captains found the mockup-style U
 - **Type.** Hanken Grotesk (`next/font`), tabular numbers everywhere. Page titles are large and tight (`.h1`); section headings are small and semibold (`.h2`). No all-caps labels.
 - **Shape.** Pills for buttons and tabs, 8 px inputs, 16 px for the grouped surface. Nothing else is rounded.
 
-## Account themes
+## Account themes and appearance
 
-The avatar menu opens **Preferences**. Choosing a court saves the theme to the signed-in account (`person.theme`) across teams and devices. Team Settings stay separate. Signed-out visitors see Quiet. All themes follow the device’s light or dark mode.
+The avatar menu opens **Preferences**. Choosing an appearance (`person.colorMode`: `light`, `dark`, or `system`, defaulting to `system`) and a court theme (`person.theme`) saves both to the signed-in account across teams and devices. Team Settings stay separate. Signed-out visitors see Quiet following the device’s light or dark mode.
 
 Grass, Clay, Hardcourt, Lagoon and Wisteria add colour to primary actions, headings, navigation, focus outlines and grouped surfaces. Keep availability and confirmation marks independent of the theme. The preview courts use the same `data-theme` tokens as the app, with a checkmark and pressed state for the current choice.
 

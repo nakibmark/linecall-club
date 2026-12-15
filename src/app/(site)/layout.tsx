@@ -9,7 +9,7 @@ import { Logo } from "@/components/logo";
 export default async function SiteLayout({ children }: LayoutProps<"/">) {
   const user = await getCurrentUser();
   return (
-    <div data-theme={user?.theme} className="flex flex-1 flex-col">
+    <div data-theme={user?.theme} data-color-mode={user?.colorMode} className="flex flex-1 flex-col">
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
           <Logo />

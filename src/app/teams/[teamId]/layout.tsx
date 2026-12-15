@@ -55,7 +55,7 @@ export default async function TeamLayout({ children, params }: LayoutProps<"/tea
   );
 
   return (
-    <div data-theme={user.theme} className="flex min-h-screen">
+    <div data-theme={user.theme} data-color-mode={user.colorMode} className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) px-4 py-6 lg:flex">
         <div className="px-2.5">
           <Logo href="/" />

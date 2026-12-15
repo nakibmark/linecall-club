@@ -1,0 +1,2 @@
+ALTER TABLE "person" ADD COLUMN "color_mode" text DEFAULT 'system' NOT NULL;--> statement-breakpoint
+ALTER TABLE "person" ADD CONSTRAINT "person_color_mode_valid" CHECK ("person"."color_mode" in ('light', 'dark', 'system'));
