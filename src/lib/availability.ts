@@ -85,59 +85,90 @@ export function responseUrl(token: string) {
 // Recording answers
 // ---------------------------------------------------------------------------
 
-/**
- * Record a player's answer for a match. Keeps one current row plus an
- * append-only history. If a player who is in the published lineup says No,
- * their slot is marked declined and captains are told.
- */
-export async function recordResponse(
-  db: DB,
-  input: { matchId: string; personId: string; response: Response; source: Source; note?: string | null },
-) {
-  const [prev] = await db
+type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+
+type ResponseInput = {
+  matchId: string;
+  personId: string;
+  response: Response;
+  source: Source;
+  note?: string | null;
+};
+
+/** Write the current availability row and its append-only history inside a caller's transaction. */
+async function writeResponse(tx: Tx, input: ResponseInput) {
+  const [prev] = await tx
     .select()
     .from(availability)
     .where(and(eq(availability.matchId, input.matchId), eq(availability.personId, input.personId)));
-  if (prev && prev.response === input.response && (input.note ?? null) === (prev.note ?? null)) {
-    return { changed: false };
+  const note = input.note ?? null;
+  if (prev && prev.response === input.response && note === (prev.note ?? null)) {
+    return { changed: false as const };
   }
-  await db
+  const respondedAt = new Date();
+  await tx
     .insert(availability)
-    .values({ ...input, respondedAt: new Date() })
+    .values({ ...input, note, respondedAt })
     .onConflictDoUpdate({
       target: [availability.matchId, availability.personId],
-      set: { response: input.response, note: input.note ?? null, source: input.source, respondedAt: new Date() },
+      set: { response: input.response, note, source: input.source, respondedAt },
     });
-  await db.insert(availabilityEvent).values({
+  await tx.insert(availabilityEvent).values({
     matchId: input.matchId,
     personId: input.personId,
     response: input.response,
     previous: prev?.response ?? null,
     source: input.source,
   });
+  return { changed: true as const, previous: prev?.response ?? null };
+}
 
-  if (input.response === "no") {
-    const slots = await db
-      .select({ slot: lineupSlot, lineup })
-      .from(lineupSlot)
-      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-      .where(and(eq(lineup.matchId, input.matchId), eq(lineupSlot.personId, input.personId)));
-    const published = slots.filter((s) => s.lineup.publishedAt && s.slot.confirmation !== "declined");
-    if (published.length) {
-      await db
-        .update(lineupSlot)
-        .set({ confirmation: "declined" })
-        .where(inArray(lineupSlot.id, published.map((s) => s.slot.id)));
-      await alertCaptainsOfDropout(db, input.matchId, input.personId, published[0].slot.line);
+/**
+ * Record a player's answer for a match. Keeps one current row plus an
+ * append-only history in a single transaction. If a player who is in the
+ * published lineup says No, their slot is marked declined in the same
+ * transaction and captains are told after commit.
+ */
+export async function recordResponse(db: DB, input: ResponseInput) {
+  const result = await db.transaction(async (tx) => {
+    // Serialize per-match writes with lineup edits/publishes and slot confirmations.
+    const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, input.matchId)).for("update");
+    if (!m) throw new Error("Match not found");
+
+    const change = await writeResponse(tx, input);
+    if (!change.changed) return { changed: false as const, dropoutLine: null as string | null };
+
+    let dropoutLine: string | null = null;
+    if (input.response === "no") {
+      const slots = await tx
+        .select({ slot: lineupSlot, lineup })
+        .from(lineupSlot)
+        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+        .where(and(eq(lineup.matchId, input.matchId), eq(lineupSlot.personId, input.personId)));
+      const published = slots.filter((s) => s.lineup.publishedAt && s.slot.confirmation !== "declined");
+      if (published.length) {
+        await tx
+          .update(lineupSlot)
+          .set({ confirmation: "declined" })
+          .where(inArray(lineupSlot.id, published.map((s) => s.slot.id)));
+        dropoutLine = published[0].slot.line;
+      }
     }
+    return { changed: true as const, previous: change.previous, dropoutLine };
+  });
+
+  if (result.dropoutLine) {
+    await alertCaptainsOfDropout(db, input.matchId, input.personId, result.dropoutLine);
   }
-  return { changed: true, previous: prev?.response ?? null };
+  return result.changed ? { changed: true, previous: result.previous } : { changed: false };
 }
 
 export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: string, line: string) {
   const [m] = await db.select().from(match).where(eq(match.id, matchId));
+  if (!m) return;
   const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
   const [p] = await db.select().from(person).where(eq(person.id, personId));
+  if (!t || !p) return;
   const subs = await availableSubs(db, m);
   const when = shortWhen(m.startsAt, t.timezone);
   const subText = subs.length ? `Available subs: ${subs.map((s) => s.name).join(", ")}.` : "No unused players have said yes.";
@@ -149,6 +180,25 @@ export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: 
       sms: `Line Call Club: ${p.name} can't make ${line} on ${when} vs ${m.opponent}. ${subText} ${link}`,
       subject: `${p.name} dropped out of ${line} (${when})`,
       email: `${p.name} can't make ${line} on ${when} vs ${m.opponent}.\n\n${subText}\n\nOpen the lineup: ${link}`,
+    });
+  }
+}
+
+export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId: string, line: string) {
+  const [m] = await db.select().from(match).where(eq(match.id, matchId));
+  if (!m) return;
+  const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
+  const [p] = await db.select().from(person).where(eq(person.id, personId));
+  if (!t || !p) return;
+  const when = shortWhen(m.startsAt, t.timezone);
+  const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
+  for (const c of await captainsOf(db, t.id)) {
+    await notifyPerson(db, c, {
+      kind: "captain-alert",
+      teamId: t.id,
+      sms: `Line Call Club: ${p.name} can play ${line} on ${when} vs ${m.opponent} after all and re-confirmed. ${link}`,
+      subject: `${p.name} re-confirmed for ${line} (${when})`,
+      email: `${p.name} previously dropped out of ${line} on ${when} vs ${m.opponent}, and has now re-confirmed their spot.\n\nOpen the lineup: ${link}`,
     });
   }
 }
@@ -587,7 +637,9 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
     await log(`lineup-${reply}`);
     if (!r) return "You're not in the lineup for that match anymore.";
     return reply === "yes"
-      ? `Confirmed: ${r.line} on ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. See you there!`
+      ? r.reconfirmed
+        ? `Confirmed: ${r.line} on ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. Your captain has been told you're back in.`
+        : `Confirmed: ${r.line} on ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. See you there!`
       : `Thanks for letting us know. Your captain has been told you can't make ${shortWhen(m.startsAt, t.timezone)}.`;
   }
 
@@ -615,23 +667,41 @@ export async function setSlotConfirmation(
   confirmation: "confirmed" | "declined",
   source: Source,
 ) {
-  const [row] = await db
-    .select({ slot: lineupSlot })
-    .from(lineupSlot)
-    .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-    .where(and(eq(lineup.matchId, matchId), eq(lineupSlot.personId, personId)));
-  if (!row) return null;
-  if (row.slot.confirmation !== confirmation) {
-    await db.update(lineupSlot).set({ confirmation }).where(eq(lineupSlot.id, row.slot.id));
-    if (confirmation === "declined") {
-      // Slot is already declined, so recordResponse won't alert a second time.
-      await recordResponse(db, { matchId, personId, response: "no", source });
-      await alertCaptainsOfDropout(db, matchId, personId, row.slot.line);
-    } else {
-      await recordResponse(db, { matchId, personId, response: "yes", source });
+  const result = await db.transaction(async (tx) => {
+    // Serialize with lineup edits/publishes so confirmations are never lost across line moves.
+    const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
+    if (!m) return null;
+
+    const [row] = await tx
+      .select({ slot: lineupSlot, lineup })
+      .from(lineupSlot)
+      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+      .where(and(eq(lineup.matchId, matchId), eq(lineupSlot.personId, personId)));
+    if (!row) return null;
+
+    let alert: "dropout" | "reconfirm" | null = null;
+    if (row.slot.confirmation !== confirmation) {
+      await tx.update(lineupSlot).set({ confirmation }).where(eq(lineupSlot.id, row.slot.id));
+      await writeResponse(tx, {
+        matchId,
+        personId,
+        response: confirmation === "declined" ? "no" : "yes",
+        source,
+      });
+      if (row.lineup.publishedAt) {
+        if (confirmation === "declined") alert = "dropout";
+        else if (row.slot.confirmation === "declined" && confirmation === "confirmed") alert = "reconfirm";
+      }
     }
+    return { line: row.slot.line, alert };
+  });
+  if (!result) return null;
+  if (result.alert === "dropout") {
+    await alertCaptainsOfDropout(db, matchId, personId, result.line);
+  } else if (result.alert === "reconfirm") {
+    await alertCaptainsOfReconfirm(db, matchId, personId, result.line);
   }
-  return { line: row.slot.line };
+  return { line: result.line, reconfirmed: result.alert === "reconfirm" };
 }
 
 /**

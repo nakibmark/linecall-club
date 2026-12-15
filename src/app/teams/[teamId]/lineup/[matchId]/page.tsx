@@ -236,7 +236,8 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         format={fmt}
         players={players}
         initial={initial}
-        draft={draft ? { id: draft.id, name: draft.name } : null}
+        lineupRevision={ctx.lineup?.revision ?? 0}
+        draft={draft ? { id: draft.id, name: draft.name, revision: draft.revision } : null}
         confirmations={draft ? {} : confirmations}
         published={ctx.lineup?.publishedAt ? { version: ctx.lineup.version } : null}
         locked={locked && !draft}

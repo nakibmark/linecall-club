@@ -248,10 +248,16 @@ export const lineup = pgTable(
     matchId: uuid("match_id").notNull().references(() => match.id, { onDelete: "cascade" }),
     /** Bumped on every publish. 0 = never published. */
     version: integer("version").notNull().default(0),
+    /** Bumped on every save or publish so stale concurrent edits are rejected. */
+    revision: integer("revision").notNull().default(1),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("lineup_match").on(t.matchId)],
+  (t) => [
+    uniqueIndex("lineup_match").on(t.matchId),
+    check("lineup_version_nonneg", sql`${t.version} >= 0`),
+    check("lineup_revision_positive", sql`${t.revision} > 0`),
+  ],
 );
 
 export const lineupSlot = pgTable(
@@ -320,9 +326,14 @@ export const lineupDraft = pgTable(
     matchId: uuid("match_id").notNull().references(() => match.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     slots: jsonb("slots").$type<Record<string, string>>().notNull(),
+    /** Bumped on every save so stale concurrent edits are rejected. */
+    revision: integer("revision").notNull().default(1),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("lineup_draft_match").on(t.matchId)],
+  (t) => [
+    index("lineup_draft_match").on(t.matchId),
+    check("lineup_draft_revision_positive", sql`${t.revision} > 0`),
+  ],
 );
 
 export const BROADCAST_KINDS = ["announcement", "newsletter", "survey", "rsvp"] as const;

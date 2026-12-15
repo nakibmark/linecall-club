@@ -24,8 +24,10 @@ type Props = {
   format: Format;
   players: BuilderPlayer[];
   initial: Slots;
+  /** Current revision of the real lineup (0 if none saved yet). */
+  lineupRevision: number;
   /** Set when editing a saved what-if draft instead of the real lineup. */
-  draft: { id: string; name: string } | null;
+  draft: { id: string; name: string; revision: number } | null;
   confirmations: Record<string, "pending" | "confirmed" | "declined">;
   published: { version: number } | null;
   locked: boolean;
@@ -36,7 +38,8 @@ type Filter = "available" | "all" | "unanswered";
 
 export function LineupBuilder(p: Props) {
   const [slots, setSlots] = useState<Slots>(p.initial);
-  const initialKey = JSON.stringify(clean(p.initial));
+  const initialSlotsKey = JSON.stringify(clean(p.initial));
+  const initialKey = `${p.lineupRevision}:${p.draft?.revision ?? 0}:${initialSlotsKey}`;
   const [seenInitial, setSeenInitial] = useState(initialKey);
   // A published lineup is locked until the captain chooses to edit it, so a
   // stray drag can't change what players were asked to confirm.
@@ -60,7 +63,7 @@ export function LineupBuilder(p: Props) {
   const eligible = (c: Candidate) => isRatingEligible(c.ntrp, p.teamLevel) && c.onTennisLink && !(c.ustaExpires && c.ustaExpires < p.matchDate);
   const availableCount = p.players.filter((c) => (c.answer === "yes" || c.answer === "maybe") && eligible(c)).length;
   const plan = playableLines(p.format, availableCount);
-  const dirty = JSON.stringify(clean(slots)) !== initialKey;
+  const dirty = JSON.stringify(clean(slots)) !== initialSlotsKey;
   const filled = keys.filter((k) => slots[k]).length;
 
   const visible = p.players
@@ -96,7 +99,9 @@ export function LineupBuilder(p: Props) {
     <ActionForm action={saveLineupAction} className="space-y-4" keepValues>
       <input type="hidden" name="teamId" value={p.teamId} />
       <input type="hidden" name="matchId" value={p.matchId} />
+      <input type="hidden" name="lineupRevision" value={p.lineupRevision} />
       {p.draft && <input type="hidden" name="draftId" value={p.draft.id} />}
+      {p.draft && <input type="hidden" name="draftRevision" value={p.draft.revision} />}
       {keys.map((k) => (
         <input key={k} type="hidden" name={`slot:${k}`} value={slots[k] ?? ""} />
       ))}
