@@ -12,15 +12,21 @@ Open pull requests against `main`. GitHub Actions runs lint, type checks, tests 
 
 ## Try a season locally
 
-Use Node.js 24 and npm. Start with no database, Supabase or messaging credentials in your environment. The app will use embedded Postgres (PGlite) in `.data/pglite`.
+Use Node.js 24. Run `npm ci` on a new checkout, then **`npm run dev:local`**.
+Open [127.0.0.1:3001](http://127.0.0.1:3001). Stop any other Next development server in this checkout first.
+The local banner identifies the isolated app. The launcher overrides database, authentication and delivery settings from the shell and Next environment files. It binds only to loopback.
 
-```bash
-npm ci
-npm run seed
-npm run dev
-```
+- **Start fresh as captain** creates a new Ace Angels season relative to today. Try match history, a partially confirmed lineup and **See it as a player**. Sign out to start another season. Each session has its own team and lasts up to a week.
+- **Get local sign-in link** uses the prefilled `captain@example.com`. Follow **sign in** below the form and confirm. Riverbend Aces has a fixed winter 2027 schedule. Edits survive restarts. Use this account to test the normal captain workflow, including **Outbox**.
 
-Open [localhost:3000](http://localhost:3000) and sign in as `captain@example.com`. Follow the sign-in link shown in development. Open Riverbend Aces, send an availability request and use **Outbox** to answer as a player. Leave provider credentials unset to keep all messages local.
+The first launch seeds `.data/local-season` once. For a clean database, stop the server, rename that directory to an unused backup name and start again. This also resets the 100-team demo limit. The ordinary `npm run dev` still uses your configured environment or `.data/pglite`. It does not use this isolated season.
+
+### Before merging a change
+
+1. Run `npm run lint`, `npx tsc --noEmit` and `npm test`. Check the PR build too.
+2. Exercise the changed screen at phone and desktop widths. For roster changes, check a completed score in a player's history and check a player with no results.
+3. For messaging or lineup changes, request availability on a future match, follow a player link in Outbox, answer and verify the captain sees the response. Publish a lineup and check the player view.
+4. Record what you exercised and any gaps on the PR. Use an isolated Supabase test project for Supabase sign-in or passkeys. Local email links and simulated delivery cannot verify those integrations or real provider delivery.
 
 ## Documentation
 

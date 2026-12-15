@@ -8,7 +8,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { emailPattern, passkeyConfig } from "@/lib/auth-config";
 import { PasskeySettings, PasskeySignIn } from "@/components/passkeys";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { loginAction, saveMyNameAction } from "@/app/actions";
+import { loginAction, saveMyNameAction, startDemoAction } from "@/app/actions";
 import { hasPlaceholderName } from "@/lib/people";
 import { shortWhen } from "@/lib/time";
 import { Bone } from "@/components/skeleton";
@@ -123,6 +123,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
 
 function SignIn({ expired }: { expired: boolean }) {
   const passkeys = passkeyConfig();
+  const local = process.env.NODE_ENV === "development" && process.env.LINECALL_LOCAL === "1";
   return (
     <div className="mx-auto grid max-w-3xl gap-8 py-6 sm:grid-cols-2">
       <div className="space-y-3">
@@ -138,9 +139,17 @@ function SignIn({ expired }: { expired: boolean }) {
         </ul>
       </div>
       <div className="card">
+        {local && (
+          <ActionForm action={startDemoAction} className="group-box mb-6 space-y-2 py-4">
+            <h2 className="h2">Try a season in progress</h2>
+            <p className="muted">Start with results, availability replies and a lineup. Each run creates a separate team.</p>
+            <input type="hidden" name="code" value="local-season" />
+            <SubmitButton>Start fresh as captain</SubmitButton>
+          </ActionForm>
+        )}
         <h2 className="h2 mb-1">Captains, sign in</h2>
         {passkeys && <PasskeySignIn config={passkeys} />}
-        <p className="muted mb-4">Enter the email address you were invited with. We&apos;ll send you a sign-in link.</p>
+        <p className="muted mb-4">{local ? "Use this account to keep working with Riverbend Aces. Your link will appear here." : "Enter the email address you were invited with. We'll send you a sign-in link."}</p>
         {expired && <p className="mb-3 text-sm text-no">That link has expired or was already used. Request a new one.</p>}
         <ActionForm action={loginAction} className="space-y-3">
           <div>
@@ -150,6 +159,7 @@ function SignIn({ expired }: { expired: boolean }) {
             {/* WebKit forces autocorrection off for type="email", interfering with iOS text replacements. */}
             <input
               id="email"
+              defaultValue={local ? "captain@example.com" : undefined}
               name="email"
               type="text"
               inputMode="email"
@@ -162,7 +172,7 @@ function SignIn({ expired }: { expired: boolean }) {
               className="input"
             />
           </div>
-          <SubmitButton className={passkeys ? "btn min-h-11 w-full" : "btn-primary"}>Email me a link</SubmitButton>
+          <SubmitButton className={passkeys ? "btn min-h-11 w-full" : "btn-primary"}>{local ? "Get local sign-in link" : "Email me a link"}</SubmitButton>
         </ActionForm>
       </div>
     </div>

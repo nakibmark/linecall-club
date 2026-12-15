@@ -80,7 +80,8 @@ const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
   const r = await requestLogin(str(fd, "email"));
   if (!r.ok) return { error: r.error };
-  return { message: "If that address can sign in, a link is on its way. Check your email.", devLink: r.devLink };
+  if (r.devLink) return { devLink: r.devLink };
+  return { message: "If that address can sign in, a link is on its way. Check your email." };
 }
 
 export async function confirmSupabaseLoginAction(fd: FormData) {

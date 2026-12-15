@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import RosterLoading from "./loading";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -12,13 +14,24 @@ import { eventName } from "@/lib/events";
 import { handLabel, sideLabel } from "@/lib/play-style";
 import { shortWhen } from "@/lib/time";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { Badge, EmptyState, PageHeader, Tabs } from "@/components/kit";
+import { Badge, EmptyState, PageHeader } from "@/components/kit";
 import { addPlayerAction, addRosterAction, saveNotesAction, updateMemberAction } from "@/app/actions";
+import { ProfileNav } from "./profile-nav";
 import { RosterTable } from "./roster-table";
 import { canEditContact } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
 
-export default async function RosterPage({ params, searchParams }: PageProps<"/teams/[teamId]/roster">) {
+type RosterProps = PageProps<"/teams/[teamId]/roster">;
+
+export default function RosterPage(props: RosterProps) {
+  return (
+    <Suspense fallback={<RosterLoading />}>
+      <RosterContent {...props} />
+    </Suspense>
+  );
+}
+
+async function RosterContent({ params, searchParams }: RosterProps) {
   await io();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
@@ -51,7 +64,7 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
   const showAdd = sp.add === "1" || !members.length;
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-10 [&_.btn]:border-muted/50">
       <PageHeader
         title="Roster & Stats"
         description="Player ratings, season performance, history and private notes for each player."
@@ -104,13 +117,13 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
 
       {members.length ? (
         <div className="grid gap-10 2xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-          <section aria-labelledby="roster-h">
+          <section className="min-w-0" aria-labelledby="roster-h">
             <h2 id="roster-h" className="sr-only">Team roster</h2>
             <RosterTable rows={enriched.map((e) => e.row)} selectedId={selected?.p.id} teamId={teamId} levels={levels} />
           </section>
 
           {selected && (
-            <aside className="space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
+            <aside id="player-detail" className="min-w-0 scroll-mt-24 space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <h2 id="profile-h" className="text-2xl font-semibold tracking-tight">{selected.p.name}</h2>
@@ -128,14 +141,7 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
                 <Badge tone={selected.row.statusTone}>{selected.row.status}</Badge>
               </div>
 
-              <Tabs
-                label="Profile sections"
-                items={[
-                  { href: `/teams/${teamId}/roster?player=${selected.p.id}`, label: "Overview & stats", active: ptab === "overview" },
-                  { href: `/teams/${teamId}/roster?player=${selected.p.id}&tab=history`, label: "Match history", active: ptab === "history" },
-                  { href: `/teams/${teamId}/roster?player=${selected.p.id}&tab=contact`, label: "Contact & details", active: ptab === "contact" },
-                ]}
-              />
+              <ProfileNav playerUrl={`/teams/${teamId}/roster?player=${selected.p.id}`} active={ptab} />
 
               {ptab === "overview" && (
                 <div className="space-y-3 text-sm">
@@ -207,7 +213,7 @@ export default async function RosterPage({ params, searchParams }: PageProps<"/t
               </ActionForm>
 
               <details className="border-t border-line pt-4">
-                <summary className="cursor-pointer text-sm font-semibold">Edit profile info</summary>
+                <summary className="btn">Edit profile info</summary>
                 <ActionForm key={selected.p.id} action={updateMemberAction} className="mt-3 grid gap-3 sm:grid-cols-2">
                   <input type="hidden" name="teamId" value={teamId} />
                   <input type="hidden" name="personId" value={selected.p.id} />
