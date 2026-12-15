@@ -13,7 +13,8 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",
     "demo:wipe": "tsx scripts/demo-wipe.ts",
-    "vercel-build": "tsx scripts/migrate.ts && next build"
+    "vercel-build": "tsx scripts/migrate.ts && next build",
+    "dev:local": "tsx scripts/local.ts"
   },
   "dependencies": {
     "@date-fns/tz": "^1.5.0",

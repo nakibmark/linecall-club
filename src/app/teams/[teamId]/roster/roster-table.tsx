@@ -54,16 +54,14 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           header: "Player",
           sortFn: "alphanumeric",
           cell: ({ row: { original: r } }) => (
-            <Link href={`/teams/${teamId}/roster?player=${r.id}`} className="block font-medium whitespace-nowrap hover:underline" scroll={false}>
-              <span>
-                {r.name}
-                {(r.role !== "player" || r.plays) && (
-                  <span className="block text-xs font-normal text-muted">
-                    {[r.role !== "player" ? r.role[0].toUpperCase() + r.role.slice(1) : null, r.plays || null].filter(Boolean).join(" · ")}
-                  </span>
-                )}
-              </span>
-            </Link>
+            <span className="font-medium whitespace-nowrap">
+              {r.name}
+              {(r.role !== "player" || r.plays) && (
+                <span className="block text-xs font-normal text-muted">
+                  {[r.role !== "player" ? r.role[0].toUpperCase() + r.role.slice(1) : null, r.plays || null].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </span>
           ),
         }),
         helper.accessor((r) => r.ntrpValue ?? -1, {
@@ -111,7 +109,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           cell: ({ row: { original: r } }) => <Badge tone={r.statusTone}>{r.status}</Badge>,
         }),
       ]),
-    [teamId],
+    [],
   );
 
   const table = useTable({
@@ -165,9 +163,9 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
                 {hg.headers.map((h) => {
                   const sorted = h.column.getIsSorted();
                   return (
-                    <th key={h.id} scope="col" className="px-3 py-2 whitespace-nowrap first:pl-0 last:pr-0" aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}>
+                    <th key={h.id} scope="col" className="px-3 py-2 whitespace-nowrap" aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}>
                       {h.column.getCanSort() ? (
-                        <button type="button" onClick={h.column.getToggleSortingHandler()} className="inline-flex items-center gap-1 hover:text-foreground">
+                        <button type="button" onClick={h.column.getToggleSortingHandler()} className="btn btn-sm -mx-2 gap-1 px-2 border-muted/50">
                           <table.FlexRender header={h} />
                           {sorted === "asc" ? <ArrowUp aria-hidden className="h-3 w-3" /> : sorted === "desc" ? <ArrowDown aria-hidden className="h-3 w-3" /> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-50" />}
                         </button>
@@ -183,11 +181,27 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           <tbody className="divide-y divide-line">
             {table.getRowModel().rows.map((row) => (
               <tr key={row.id} className={cn(row.original.id === selectedId && "bg-subtle")} aria-selected={row.original.id === selectedId}>
-                {row.getAllCells().map((cell) => (
-                  <td key={cell.id} className="px-3 py-2.5 first:pl-0 last:pr-0">
-                    <table.FlexRender cell={cell} />
-                  </td>
-                ))}
+                {row.getAllCells().map((cell) => {
+                  const player = row.original;
+                  const column = cell.column.id;
+                  const history = ["record", "winPct", "form"].includes(column);
+                  const contact = column === "status" && !player.flags;
+                  const tab = history ? "&tab=history" : contact ? "&tab=contact" : "";
+                  return (
+                    <td key={cell.id} className="relative px-3 py-2.5">
+                      <Link
+                        href={`/teams/${teamId}/roster?player=${player.id}${tab}#player-detail`}
+                        prefetch={false}
+                        className="cursor-pointer after:absolute after:inset-0 hover:underline focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+                      >
+                        <table.FlexRender cell={cell} />
+                        <span className="sr-only">
+                          {" — "}{player.name}, {history ? "Match history" : contact ? "Contact & details" : "Overview & stats"}
+                        </span>
+                      </Link>
+                    </td>
+                  );
+                })}
               </tr>
             ))}
             {!table.getRowModel().rows.length && (

@@ -30,6 +30,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <a href="#main" className="sr-only z-50 rounded-md bg-card px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
           Skip to content
         </a>
+        {process.env.NODE_ENV === "development" && process.env.LINECALL_LOCAL === "1" && (
+          <div className="bg-accent py-1 text-center text-xs font-semibold text-background">
+            Local development · Messages stay in the Outbox
+          </div>
+        )}
         <Suspense>{children}</Suspense>
         {process.env.VERCEL_ENV === "production" && <WebAnalytics />}
       </body>

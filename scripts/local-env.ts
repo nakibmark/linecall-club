@@ -1,0 +1,30 @@
+// Explicit values take precedence over both the shell and Next's .env files.
+export function localEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return {
+    ...env,
+    NODE_ENV: "development",
+    APP_URL: "http://127.0.0.1:3001",
+    PGLITE_DIR: ".data/local-season",
+    POSTGRES_URL: "",
+    DATABASE_URL: "",
+    DATABASE_URL_UNPOOLED: "",
+    VERCEL: "",
+    VERCEL_ENV: "",
+    VERCEL_TARGET_ENV: "",
+    AUTH_PROVIDER: "legacy",
+    NEXT_PUBLIC_SUPABASE_URL: "",
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
+    SUPABASE_SECRET_KEY: "",
+    SUPABASE_SERVICE_ROLE_KEY: "",
+    RESEND_API_KEY: "",
+    EMAIL_FROM: "",
+    TWILIO_ACCOUNT_SID: "",
+    TWILIO_AUTH_TOKEN: "",
+    TWILIO_FROM: "",
+    TWILIO_MESSAGING_SERVICE_SID: "",
+    DEMO_CODE: "local-season",
+    DEMO_MAX_TEAMS: "100",
+    LINECALL_LOCAL: "1",
+  };
+}
