@@ -1,11 +1,17 @@
 import Link from "next/link";
-import { ArrowLeft, Check } from "lucide-react";
-import { saveThemeAction } from "@/app/actions";
+import { ArrowLeft, Check, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
+import { saveColorModeAction, saveThemeAction } from "@/app/actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { THEMES, type Theme } from "@/db/schema";
+import { COLOR_MODES, THEMES, type ColorMode, type Theme } from "@/db/schema";
 import { userOrRedirect } from "@/lib/auth";
 
 export const metadata = { title: "Preferences · Line Call Club" };
+
+const colorModes: Record<ColorMode, { label: string; Icon: LucideIcon }> = {
+  light: { label: "Light", Icon: Sun },
+  dark: { label: "Dark", Icon: Moon },
+  system: { label: "Follow system", Icon: Monitor },
+};
 
 const names: Record<Theme, string> = {
   quiet: "Quiet",
@@ -26,10 +32,43 @@ export default async function Preferences() {
         </Link>
         <h1 className="h1">Preferences</h1>
       </div>
+      <section className="card" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading" className="h2">Appearance</h2>
+        <p className="muted mt-1 mb-5">
+          Choose light or dark mode, or follow your device’s setting.
+        </p>
+        <ActionForm action={saveColorModeAction}>
+          <div role="group" aria-labelledby="appearance-heading" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
+            {COLOR_MODES.map((mode) => {
+              const selected = mode === user.colorMode;
+              const { label, Icon } = colorModes[mode];
+              return (
+                <SubmitButton
+                  key={mode}
+                  name="colorMode"
+                  value={mode}
+                  pressed={selected}
+                  className="flex min-h-12 cursor-pointer items-center justify-between gap-2 rounded-2xl border border-line px-4 py-3 text-left text-sm font-semibold hover:border-accent aria-pressed:border-accent aria-pressed:ring-1 aria-pressed:ring-accent disabled:cursor-wait"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon aria-hidden className="size-4 text-accent" />
+                    {label}
+                  </span>
+                  {selected && (
+                    <span className="rounded-full bg-accent p-0.5 text-background">
+                      <Check aria-hidden className="size-3.5" strokeWidth={3} />
+                    </span>
+                  )}
+                </SubmitButton>
+              );
+            })}
+          </div>
+        </ActionForm>
+      </section>
       <section className="card" aria-labelledby="theme-heading">
         <h2 id="theme-heading" className="h2">Theme</h2>
         <p className="muted mt-1 mb-5">
-          Your theme applies to all your teams and follows your device’s light or dark mode.
+          Your theme applies across all your teams and devices.
         </p>
         <ActionForm action={saveThemeAction}>
           <div role="group" aria-labelledby="theme-heading" className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">

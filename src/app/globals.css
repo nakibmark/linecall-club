@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+@custom-variant dark {
+  &:where([data-color-mode="dark"], [data-color-mode="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:not([data-color-mode="light"], [data-color-mode="light"] *)) {
+      @slot;
+    }
+  }
+}
+
 /*
  * Default design tokens: the "Quiet" direction (Mark picked it 2026-12-10).
  * Near-monochrome: white page, ink text, one soft grey for grouped content.
@@ -7,6 +18,18 @@
  * colour, so the yes/maybe/no tokens are ink tones. Red is kept only for
  * real errors and blocking problems. Every text pair passes WCAG 2.2 AA.
  */
+:root {
+  color-scheme: light dark;
+}
+
+:root:has([data-color-mode="light"]) {
+  color-scheme: light;
+}
+
+:root:has([data-color-mode="dark"]) {
+  color-scheme: dark;
+}
+
 :root, [data-theme="quiet"] {
   --background: #ffffff;
   --foreground: #1d1d1f;
@@ -29,8 +52,45 @@
   --sidebar: transparent;
 }
 
+/* Account layouts and the little courts in Preferences use the same palette. */
+[data-theme="grass"] { --accent: #11653e; }
+[data-theme="clay"] { --accent: #a14016; }
+[data-theme="hardcourt"] { --accent: #1855ad; }
+[data-theme="lagoon"] { --accent: #00666d; }
+[data-theme="wisteria"] { --accent: #7340a2; }
+
+:root:has([data-color-mode="dark"]),
+:root:has([data-color-mode="dark"]) [data-theme="quiet"] {
+  --background: #121212;
+  --foreground: #ececea;
+  --card: #121212;
+  --muted: #a0a09c;
+  --line: #2b2b29;
+  --subtle: #1c1c1b;
+  --accent: #ececea;
+  --accent-strong: #ffffff;
+  --accent-soft: #262625;
+  --info: #ececea;
+  --info-soft: #1c1c1b;
+  --yes: #ececea;
+  --yes-soft: #262625;
+  --maybe: #ececea;
+  --maybe-soft: #1c1c1b;
+  --no: #f2867f;
+  --no-soft: #3a1a18;
+  --ball: #ececea;
+  --sidebar: transparent;
+}
+
+:root:has([data-color-mode="dark"]) [data-theme="grass"] { --accent: #78dba2; }
+:root:has([data-color-mode="dark"]) [data-theme="clay"] { --accent: #ffa375; }
+:root:has([data-color-mode="dark"]) [data-theme="hardcourt"] { --accent: #90baff; }
+:root:has([data-color-mode="dark"]) [data-theme="lagoon"] { --accent: #5fd4d9; }
+:root:has([data-color-mode="dark"]) [data-theme="wisteria"] { --accent: #c9a5ff; }
+
 @media (prefers-color-scheme: dark) {
-  :root, [data-theme="quiet"] {
+  :root:not(:has([data-color-mode="light"])),
+  :root:not(:has([data-color-mode="light"])) [data-theme="quiet"] {
     --background: #121212;
     --foreground: #ececea;
     --card: #121212;
@@ -49,22 +109,14 @@
     --no: #f2867f;
     --no-soft: #3a1a18;
     --ball: #ececea;
+    --sidebar: transparent;
   }
-}
 
-/* Account layouts and the little courts in Preferences use the same palette. */
-[data-theme="grass"] { --accent: #11653e; }
-[data-theme="clay"] { --accent: #a14016; }
-[data-theme="hardcourt"] { --accent: #1855ad; }
-[data-theme="lagoon"] { --accent: #00666d; }
-[data-theme="wisteria"] { --accent: #7340a2; }
-
-@media (prefers-color-scheme: dark) {
-  [data-theme="grass"] { --accent: #78dba2; }
-  [data-theme="clay"] { --accent: #ffa375; }
-  [data-theme="hardcourt"] { --accent: #90baff; }
-  [data-theme="lagoon"] { --accent: #5fd4d9; }
-  [data-theme="wisteria"] { --accent: #c9a5ff; }
+  :root:not(:has([data-color-mode="light"])) [data-theme="grass"] { --accent: #78dba2; }
+  :root:not(:has([data-color-mode="light"])) [data-theme="clay"] { --accent: #ffa375; }
+  :root:not(:has([data-color-mode="light"])) [data-theme="hardcourt"] { --accent: #90baff; }
+  :root:not(:has([data-color-mode="light"])) [data-theme="lagoon"] { --accent: #5fd4d9; }
+  :root:not(:has([data-color-mode="light"])) [data-theme="wisteria"] { --accent: #c9a5ff; }
 }
 
 [data-theme]:not([data-theme="quiet"]) {

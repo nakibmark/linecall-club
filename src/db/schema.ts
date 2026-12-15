@@ -28,6 +28,8 @@ export const COURT_SIDES = ["deuce", "ad", "both"] as const;
 export type CourtSide = (typeof COURT_SIDES)[number];
 export const THEMES = ["quiet", "grass", "clay", "hardcourt", "lagoon", "wisteria"] as const;
 export type Theme = (typeof THEMES)[number];
+export const COLOR_MODES = ["light", "dark", "system"] as const;
+export type ColorMode = (typeof COLOR_MODES)[number];
 
 /** One row per human, across every team they belong to. */
 export const person = pgTable(
@@ -57,6 +59,7 @@ export const person = pgTable(
      */
     authUserId: uuid("auth_user_id"),
     theme: text("theme", { enum: THEMES }).notNull().default("quiet"),
+    colorMode: text("color_mode", { enum: COLOR_MODES }).notNull().default("system"),
     /**
      * Made-up person created by the demo (see src/lib/demo.ts). Never matched
      * to real people by phone or email, never signs in by email, and removed
@@ -70,6 +73,7 @@ export const person = pgTable(
     index("person_email_idx").on(t.email),
     uniqueIndex("person_auth_user_id_key").on(t.authUserId),
     check("person_theme_valid", sql`${t.theme} in ('quiet', 'grass', 'clay', 'hardcourt', 'lagoon', 'wisteria')`),
+    check("person_color_mode_valid", sql`${t.colorMode} in ('light', 'dark', 'system')`),
     check("person_hand_valid", sql`${t.hand} is null or ${t.hand} in ('right', 'left')`),
     check("person_court_side_valid", sql`${t.courtSide} is null or ${t.courtSide} in ('deuce', 'ad', 'both')`),
   ],

@@ -64,6 +64,13 @@
       "when": 1797302199714,
       "tag": "0008_lineup_revisions",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797303970510,
+      "tag": "0009_account_color_mode",
+      "breakpoints": true
     }
   ]
 }
