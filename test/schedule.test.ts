@@ -200,7 +200,7 @@ describe("schedule changes and cancellations", () => {
     await recordResponse(db, { matchId: m.id, personId: tom.id, response: "no", source: "web" });
 
     // Trigger captain alert before rescheduling.
-    const alertTime = new Date(m.startsAt.getTime() - 60 * HOUR);
+    const alertTime = new Date(m.startsAt.getTime() - 58 * HOUR); // 9:30am local, inside the send window
     await runScheduled(db, alertTime);
     const [alerted] = await db.select().from(match).where(eq(match.id, m.id));
     expect(alerted.captainAlertedAt).not.toBeNull();

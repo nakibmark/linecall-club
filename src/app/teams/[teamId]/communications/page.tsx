@@ -87,7 +87,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
 
       {done && (
         <p role="status" className="group-box py-3 text-sm">
-          {done.startsWith("sent-") ? `Sent to ${done.slice(5)} player${done.slice(5) === "1" ? "" : "s"}.` : done === "scheduled" ? "Scheduled. It goes out on the first scheduler run after that time (once a day on the current plan)." : "Draft saved."}
+          {done.startsWith("sent-") ? `Sent to ${done.slice(5)} player${done.slice(5) === "1" ? "" : "s"}.` : done === "scheduled" ? "Scheduled. It goes out within about half an hour of that time." : "Draft saved."}
           {showOutbox && done.startsWith("sent-") && !providers.sms && !providers.email ? " Texting and email aren't connected yet, so the messages are in the Outbox." : ""}
         </p>
       )}
