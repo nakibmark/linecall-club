@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { DB } from "@/db";
 import { delivery, team, type Person } from "@/db/schema";
+import { channelsFor, deliveryMode } from "./channels";
 import { sendEmail, sendSms, type SendResult } from "./providers";
 
 type Kind = (typeof delivery.$inferInsert)["kind"];
@@ -34,14 +35,8 @@ const SANDBOXED: SendResult = { status: "outbox", provider: "demo" };
  */
 export async function notifyPerson(db: DB, p: Person, msg: Outgoing) {
   const sandboxed = p.demo || (await isDemoTeam(db, msg.teamId));
-  const canSms = !!p.phone && !p.smsOptOut;
-  const canEmail = !!p.email;
-  const order: ("sms" | "email")[] =
-    p.channel === "email" ? ["email", "sms"] : ["sms", "email"];
-
+  const order = channelsFor(p, deliveryMode(sandboxed));
   for (const channel of order) {
-    if (channel === "sms" && !canSms) continue;
-    if (channel === "email" && !canEmail) continue;
     const to = channel === "sms" ? p.phone! : p.email!;
     const result = sandboxed
       ? SANDBOXED
@@ -57,7 +52,7 @@ export async function notifyPerson(db: DB, p: Person, msg: Outgoing) {
       channel,
       to,
       subject: channel === "email" ? msg.subject : null,
-      body: result.status === "outbox" ? body : body.replace(/\/r\/[\w-]{22}\.[\w-]{22}/g, "/r/[private]"),
+      body: result.status === "outbox" ? body : body.replace(/\/r\/[\w-]{22}(?:\.[\w-]{22})?/g, "/r/[private]"),
       kind: msg.kind,
       context: msg.context,
       status: result.status,
@@ -66,6 +61,7 @@ export async function notifyPerson(db: DB, p: Person, msg: Outgoing) {
       error: result.error,
       ...(msg.at ? { createdAt: msg.at } : {}),
     });
+    if (result.status === "unknown") return { channel, ...result };
     if (result.status !== "failed") return { channel, ...result };
   }
   return null;
@@ -96,19 +92,11 @@ export function appUrl(env: UrlEnv = process.env) {
  */
 export async function notifyOnChannels(db: DB, p: Person, msg: Outgoing, channels: ("sms" | "email")[]) {
   const used: ("sms" | "email")[] = [];
-  for (const channel of channels) {
+  for (const channel of new Set(channels)) {
     if (channel === "sms" && (!p.phone || p.smsOptOut)) continue;
     if (channel === "email" && !p.email) continue;
     const r = await notifyPerson(db, { ...p, phone: channel === "sms" ? p.phone : null, email: channel === "email" ? p.email : null }, msg);
-    if (r) used.push(channel);
+    if (r && r.status !== "unknown") used.push(channel);
   }
   return used;
-}
-
-/** Which real providers are configured (otherwise messages land in the Outbox). */
-export function providerStatus() {
-  return {
-    sms: !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && (process.env.TWILIO_MESSAGING_SERVICE_SID || process.env.TWILIO_FROM)),
-    email: !!(process.env.RESEND_API_KEY && process.env.EMAIL_FROM),
-  };
 }

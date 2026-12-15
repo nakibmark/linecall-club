@@ -40,7 +40,8 @@ import {
   sendAsks,
   setSlotConfirmation,
 } from "@/lib/availability";
-import { PUBLISHED_LINEUP_LOCKED, publishLineup, saveLineup, loadMatchContext } from "@/lib/lineup-service";
+import { PUBLISHED_LINEUP_LOCKED, publishLineup, retryLineupNotices, saveLineup, loadMatchContext } from "@/lib/lineup-service";
+import { deliverySummary } from "@/lib/messaging/outcomes";
 import { suggestLineup, type Slots } from "@/lib/lineup";
 import {
   answerBroadcast,
@@ -65,7 +66,7 @@ const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 // --- Auth -------------------------------------------------------------------
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
-  const r = await requestLogin(str(fd, "email"), str(fd, "name"));
+  const r = await requestLogin(str(fd, "email"));
   if (!r.ok) return { error: r.error };
   return { message: "If that address can sign in, a link is on its way. Check your email.", devLink: r.devLink };
 }
@@ -432,7 +433,8 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     const r = await publishLineup(db, matchId, slots);
     revalidatePath(`/teams/${teamId}`, "layout");
     if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
-    return { message: `Published version ${r.version}. Notified ${r.notified} player${r.notified === 1 ? "" : "s"}.` };
+    const summary = deliverySummary(r.outcomes);
+    return { message: `Published version ${r.version}.${summary ? ` Messages: ${summary}.` : " Nobody needed a message."}` };
   }
   const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
   if (intent === "save-as") {
@@ -453,6 +455,21 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   await saveLineup(db, matchId, slots);
   revalidatePath(path);
   return { message: "Lineup saved. Nobody has been notified." };
+}
+
+export async function retryLineupNoticesAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const matchId = str(fd, "matchId");
+  const version = Number(str(fd, "version"));
+  if (!Number.isInteger(version) || version < 1) return { error: "Reload and try again." };
+  // retryLineupNotices loads the match by both IDs, so another team's match is rejected.
+  const r = await retryLineupNotices(db, teamId, matchId, version);
+  if (!r) return { error: "This match has started or isn't scheduled, so nothing was resent." };
+  revalidatePath(`/teams/${teamId}/lineup/${matchId}`);
+  const summary = deliverySummary(r.outcomes);
+  return summary ? { message: `Resent: ${summary}.` } : { error: "Nothing to resend. The lineup may have changed; reload." };
 }
 
 export async function deleteDraftAction(fd: FormData) {

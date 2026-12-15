@@ -2,7 +2,7 @@
 
 **Target** — Invite two or three captains with USTA 18 & Over teams. Start with email and one-tap player replies. Keep captain sign-in invite-only.
 
-**Current step** — 1. Verify the deployed access controls before expanding the pilot.
+**Current step** — 2. Ship the delivery fixes, then verify Supabase SMTP and run the controlled-inbox message tests.
 
 Use this file across threads. Keep the section numbers stable. Check an item after verifying it in the environment named, and record the date and evidence in the handoff. Keep personal details, credentials, invitation links and incident reports out of this public repository.
 
@@ -13,13 +13,13 @@ Use this file across threads. Keep the section numbers stable. Check an item aft
 - [x] Protect shared phone numbers, email addresses and delivery preferences during profile edits and roster imports.
 - [x] Keep sign-in invite-only. Verify removal from the invite list takes effect for existing sessions and outstanding links.
 - [x] Review [ADR 0010](decisions/0010-pilot-access.md) and remove the production Outbox flag.
-- [ ] Confirm the release is live on the production domain.
-- [ ] Verify the deployed revision and configuration. Confirm approved accounts can sign in and ordinary captains have no Outbox access before adding pilot captains.
+- [x] Confirm the release is live on the production domain and the production Outbox flag is absent.
+- [x] Sign in with a controlled, invited captain account. Confirm the correct team opens and Outbox access stays blocked before adding pilot captains.
 
 ## 2. Email delivery
 
-- [ ] Use email when texting is unavailable, including for imports with both fields. Flag players with no usable address.
-- [ ] Distinguish queued, simulated, failed and accepted messages. Never mark a failed lineup notice as sent. Provide a safe retry.
+- [x] Use email when texting is unavailable, including for imports with both fields. Flag players with no usable address.
+- [x] Distinguish queued, simulated, failed and accepted messages. Never mark a failed lineup notice as sent. Provide a safe retry.
 - [ ] Verify sender domain, Supabase custom SMTP and the sign-in callback with a controlled mailbox outside the Supabase project.
 - [ ] Using controlled inboxes, test an ask, phone RSVP, reminder to a non-responder, lineup confirmation, change, dropout and captain alert. Check that links open on the correct host.
 
@@ -54,4 +54,8 @@ Revisit public registration after pilot feedback. Track SMS registration and con
 ## Handoff
 
 - 2026-12-14 — Baseline reviewed at `65effd9`. The hosted app deploys from `nakibmark/linecall-club`. Manual restore drills covered application data only. Production email delivery and scheduled recovery evidence remain open.
-- 2026-12-14 — Step 1 implemented locally. PGlite tests use fictional teams and mocked authentication. All 129 tests passed along with lint, Next.js type generation, TypeScript and a production build. The production Outbox flag was removed for this release. Hosted verification is pending. Keep the invite list closed until email delivery is also verified.
+- 2026-12-14 — Step 1 implemented locally. PGlite tests use fictional teams and mocked authentication. All 129 tests passed along with lint, Next.js type generation, TypeScript and a production build. The production Outbox flag was removed for this release.
+- 2026-12-14 — [PR #4](https://github.com/nakibmark/linecall-club/pull/4) merged after all checks passed. Vercel served `7b49a8d` on `linecall.club`. Signed-out checks returned HTTP 200 for the sign-in page and 404 for the Outbox. A live captain session and inbox delivery remain unverified.
+- 2026-12-14 — Live captain sign-in verified on `linecall.club` with a controlled invited mailbox and a blank name field: the link arrived, the team list opened, and `/dev/outbox` returned 404 while signed in. The account's team list shows two same-named teams with sample data; review them before outreach (step 5).
+- 2026-12-14 — Step 2 delivery fixes implemented on branch `email-delivery` (not yet merged): channel choice follows connected providers, so players with both fields get email while texting is off and unreachable players are flagged; provider responses without a receipt, 5xx and network errors are recorded as unconfirmed and never resent automatically; lineup publication commits the lineup and a per-player notice queue in one transaction, rejects a concurrent publish, records failed notices and offers a one-claim resend for failed ones. The sign-in form now asks for email only. 142 tests, lint, TypeScript and a production build passed. Migration `0006_lineup_notices` adds the `lineup_notice` table.
+- 2026-12-14 — Removed the two duplicate sample teams ("FV:ACES:Moir/Ha", non-demo) and their 26 fictional players from production in one transaction after confirming no real sends. The 9 demo sandbox teams remain. The captain account now has no teams.

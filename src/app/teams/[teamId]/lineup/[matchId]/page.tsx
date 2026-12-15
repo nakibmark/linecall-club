@@ -6,7 +6,8 @@ import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { getDb } from "@/db";
 import { lineupDraft, person } from "@/db/schema";
-import { loadMatchContext } from "@/lib/lineup-service";
+import { lineupNoticeStatus, loadMatchContext } from "@/lib/lineup-service";
+import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
 import { getEvents } from "@/lib/team-data";
 import { headToHead, matchOutcome, teamStats } from "@/lib/stats";
@@ -15,7 +16,7 @@ import { formatNtrp } from "@/lib/usta";
 import type { Slots } from "@/lib/lineup";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerBadge, cn } from "@/components/kit";
-import { deleteDraftAction, saveResultsAction } from "@/app/actions";
+import { deleteDraftAction, retryLineupNoticesAction, saveResultsAction } from "@/app/actions";
 import { LineupBuilder } from "./builder";
 import { captainOrRedirect } from "@/lib/auth";
 
@@ -35,7 +36,8 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   const s = settingsOf(t);
   const now = new Date();
 
-  const [events, drafts, stats, utrs] = await Promise.all([
+  const [notices, events, drafts, stats, utrs] = await Promise.all([
+    lineupNoticeStatus(db, m.id),
     getEvents(teamId),
     db.select().from(lineupDraft).where(eq(lineupDraft.matchId, m.id)).orderBy(asc(lineupDraft.updatedAt)),
     teamStats(db, teamId, fmt),
@@ -170,6 +172,30 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
           )}
         </nav>
       </header>
+
+      {notices && notices.rows.some((r) => r.status === "failed" || r.status === "unknown") && (
+        <section className="group-box space-y-2 py-3 text-sm" aria-label="Lineup messages">
+          <p>
+            <span className="font-medium">Lineup messages for v{notices.version}:</span> {deliverySummary(notices.rows.map((r) => r.status))}.
+          </p>
+          {notices.rows.some((r) => r.status === "failed") && (
+            <p className="text-no">Not delivered: {notices.rows.filter((r) => r.status === "failed").map((r) => r.name).join(", ")}. Check their contact details, then resend.</p>
+          )}
+          {notices.rows.some((r) => r.status === "unknown") && (
+            <p className="text-muted">
+              Unconfirmed: {notices.rows.filter((r) => r.status === "unknown").map((r) => r.name).join(", ")}. The provider may have sent these, so they aren&apos;t resent automatically. Contact these players directly if needed.
+            </p>
+          )}
+          {notices.rows.some((r) => r.status === "failed") && m.startsAt > now && m.status === "scheduled" && (
+            <ActionForm action={retryLineupNoticesAction}>
+              <input type="hidden" name="teamId" value={teamId} />
+              <input type="hidden" name="matchId" value={m.id} />
+              <input type="hidden" name="version" value={notices.version} />
+              <SubmitButton>Resend failed messages</SubmitButton>
+            </ActionForm>
+          )}
+        </section>
+      )}
 
       {drafts.length > 0 && (
         <nav aria-label="Lineup drafts" className="flex flex-wrap items-center gap-1">

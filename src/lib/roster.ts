@@ -1,4 +1,5 @@
 import type { Membership, Person, Team } from "@/db/schema";
+import { channelsFor, deliveryMode } from "./messaging/channels";
 import { formatNtrp, isRatingEligible } from "./usta";
 import { type PlayerRecord, emptyRecord, totals } from "./stats";
 import { handLabel, playStyleShort, sideLabel } from "./play-style";
@@ -8,7 +9,7 @@ export type Flag = { text: string; tone: "red" | "amber" };
 /** Eligibility and contact problems for one roster entry, shown on the roster and profile. */
 export function rosterFlags(
   t: Pick<Team, "level">,
-  p: Pick<Person, "ntrp" | "phone" | "email" | "smsOptOut">,
+  p: Pick<Person, "ntrp" | "phone" | "email" | "smsOptOut" | "demo">,
   ms: Pick<Membership, "ustaExpires" | "onTennisLink">,
   ctx: { today: string; seasonEnd: string | null; played: number; required: number; upcoming: number },
 ): Flag[] {
@@ -20,6 +21,10 @@ export function rosterFlags(
     flags.push({ text: `USTA expires ${ms.ustaExpires}, before the season ends`, tone: "amber" });
   if (!ms.onTennisLink) flags.push({ text: "Not on the league roster", tone: "red" });
   if (!p.phone && !p.email) flags.push({ text: "No phone or email", tone: "red" });
+  else if (!channelsFor(p).length) flags.push({
+    text: deliveryMode(p.demo).email ? "Needs a valid email address" : "No available message channel",
+    tone: "red",
+  });
   if (p.smsOptOut) flags.push({ text: "Opted out of texts", tone: "amber" });
   const short = Math.max(0, ctx.required - ctx.played);
   if (short > 0 && ctx.upcoming > 0 && short >= ctx.upcoming)

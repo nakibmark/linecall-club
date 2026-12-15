@@ -4,18 +4,19 @@ import {
   availability,
   lineup,
   lineupSlot,
+  lineupNotice,
   match,
   membership,
   person,
   team,
   type Match,
-  type Person,
   type Team,
 } from "@/db/schema";
 import { type Candidate, type Slots, slotKeys, validateLineup } from "./lineup";
 import { getFormat } from "./usta";
 import { issueToken, responseUrl, settingsOf } from "./availability";
 import { appUrl, notifyPerson } from "./messaging/notify";
+import type { Outcome } from "./messaging/outcomes";
 import { shortWhen, ymd } from "./time";
 import type { PlayStyle } from "./play-style";
 
@@ -86,7 +87,7 @@ function parseSlotKey(key: string) {
 }
 
 export const PUBLISHED_LINEUP_LOCKED =
-  "This lineup has been sent to players, so it only changes when you publish the changes. Save a what-if draft to try ideas without sending anything.";
+  "This lineup is published, so it only changes when you publish the changes. Save a what-if draft to try ideas without sending anything.";
 
 /**
  * Save the captain's working lineup without notifying anyone.
@@ -157,15 +158,64 @@ export async function publishLineup(db: DB, matchId: string, slots: Slots, now =
   const errors = issues.filter((i) => i.level === "error");
   if (errors.length) return { ok: false as const, errors };
 
-  const previouslyNotified = new Set(
-    before.slotRows.filter((s) => s.notifiedVersion != null).map((s) => s.personId),
-  );
-  await saveLineup(db, matchId, slots, { publishing: true });
-  const ctx = (await loadMatchContext(db, matchId))!;
-  const firstPublish = !ctx.lineup!.publishedAt;
-  const version = ctx.lineup!.version + 1;
-  await db.update(lineup).set({ version, publishedAt: now, updatedAt: now }).where(eq(lineup.id, ctx.lineup!.id));
+  // Commit the player list and notice queue together. Never hold the
+  // transaction open while waiting for a provider.
+  const version = await db.transaction(async (tx) => {
+    await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
+    const current = (await loadMatchContext(tx, matchId))!;
+    if (current.lineup?.version !== before.lineup?.version) return null;
+    const l = await saveLineup(tx, matchId, slots, { publishing: true });
+    const next = l.version + 1;
+    const rows = await tx.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id));
+    const assigned = new Set(rows.map(r => r.personId));
+    const kinds = new Map<string, typeof lineupNotice.$inferInsert.kind>();
+    for (const row of rows) if (row.notifiedVersion == null) kinds.set(row.personId, "assignment");
+    for (const row of current.slotRows) {
+      if (row.notifiedVersion != null && !assigned.has(row.personId)) kinds.set(row.personId, "removal");
+    }
+    if (!l.publishedAt) {
+      for (const c of current.candidates) if (!assigned.has(c.personId)) kinds.set(c.personId, "info");
+    }
+    await tx.update(lineup).set({ version: next, publishedAt: now, updatedAt: now }).where(eq(lineup.id, l.id));
+    if (kinds.size) await tx.insert(lineupNotice).values(
+      Array.from(kinds, ([personId, kind]) => ({ lineupId: l.id, version: next, personId, kind })),
+    );
+    return next;
+  });
+  if (!version) return { ok: false as const, errors: [{ message: "The lineup changed. Reload before publishing." }] };
+  const result = await sendLineupNotices(db, matchId, version, "queued");
+  return { ok: true as const, version, ...result, warnings: issues.filter((i) => i.level === "warning") };
+}
 
+/** Notice outcomes for the lineup's current published version. */
+export async function lineupNoticeStatus(db: DB, matchId: string) {
+  const [l] = await db.select().from(lineup).where(eq(lineup.matchId, matchId));
+  if (!l?.publishedAt) return null;
+  const rows = await db
+    .select({ status: lineupNotice.status, name: person.name })
+    .from(lineupNotice)
+    .innerJoin(person, eq(person.id, lineupNotice.personId))
+    .where(and(eq(lineupNotice.lineupId, l.id), eq(lineupNotice.version, l.version)));
+  return { version: l.version, rows };
+}
+
+export async function retryLineupNotices(db: DB, teamId: string, matchId: string, version: number, now = new Date()) {
+  const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
+  if (!m || m.kind !== "match" || m.startsAt <= now || m.status !== "scheduled") return null;
+  return sendLineupNotices(db, matchId, version, "retry");
+}
+
+async function sendLineupNotices(db: DB, matchId: string, version: number, mode: "queued" | "retry") {
+  const ctx = await loadMatchContext(db, matchId);
+  const outcomes: Outcome[] = [];
+  let notified = 0;
+  if (!ctx?.lineup?.publishedAt || ctx.lineup.version !== version) return { notified, outcomes };
+  const l = ctx.lineup;
+  const pending = await db.select().from(lineupNotice).where(and(
+    eq(lineupNotice.lineupId, l.id), eq(lineupNotice.version, version),
+    inArray(lineupNotice.status, mode === "queued" ? ["queued"] : ["failed", "queued"]),
+  ));
+  if (!pending.length) return { notified, outcomes };
   const { match: m, team: t } = ctx;
   const people = new Map(
     (
@@ -182,12 +232,34 @@ export async function publishLineup(db: DB, matchId: string, slots: Slots, now =
   const fee = s.matchFee ? ` Match fee $${s.matchFee}.` : "";
   const summary = lineupSummary(ctx.format.lines.map((l) => l.key), ctx.slots, nameOf);
 
-  let notified = 0;
-  for (const row of ctx.slotRows) {
-    const p = people.get(row.personId)!;
-    const changed = row.notifiedVersion == null; // new or moved slots are re-inserted with null
-    if (!changed) continue;
-    const partnerId = row.line.startsWith("D") ? ctx.slots[`${row.line}-${row.position === 1 ? 2 : 1}`] : undefined;
+  const { candidates, slotRows, slots } = ctx;
+  // "skip" means the notice no longer applies; null means no channel worked.
+  async function send(notice: typeof lineupNotice.$inferSelect) {
+    const p = people.get(notice.personId);
+    if (!p) return "skip" as const; // no longer an active member
+    if (notice.kind === "removal") {
+      return notifyPerson(db, p, {
+        kind: "lineup",
+        teamId: t.id,
+        sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!`,
+        subject: `Lineup change: ${when} vs ${m.opponent}`,
+        email: `The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!\n\n${summary}\n`,
+      });
+    }
+    if (notice.kind === "info") {
+      const c = candidates.find(candidate => candidate.personId === p.id)!;
+      // Information only, so prefer email to save texts.
+      return notifyPerson(db, { ...p, channel: p.email ? "email" : p.channel }, {
+        kind: "lineup",
+        teamId: t.id,
+        sms: `Line Call Club (${t.name}): lineup for ${when} vs ${m.opponent} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}. ${appUrl()}`,
+        subject: `Lineup: ${when} vs ${m.opponent}`,
+        email: `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}.\n\n${summary}\n`,
+      });
+    }
+    const row = slotRows.find(slot => slot.personId === p.id);
+    if (!row || row.notifiedVersion != null || row.confirmation === "declined") return "skip" as const;
+    const partnerId = row.line.startsWith("D") ? slots[`${row.line}-${row.position === 1 ? 2 : 1}`] : undefined;
     const partner = partnerId ? ` with ${nameOf(partnerId)}` : "";
     const token = await issueToken(db, {
       kind: "lineup",
@@ -199,7 +271,7 @@ export async function publishLineup(db: DB, matchId: string, slots: Slots, now =
     const url = responseUrl(token);
     if (row.confirmation === "confirmed") {
       // Moved after confirming: they're still playing, just on another line.
-      await notifyPerson(db, p, {
+      return notifyPerson(db, p, {
         kind: "lineup",
         teamId: t.id,
         context: { type: "lineup", matchIds: [m.id] },
@@ -207,11 +279,8 @@ export async function publishLineup(db: DB, matchId: string, slots: Slots, now =
         subject: `Lineup change: you're now playing ${row.line}`,
         email: `Lineup change for ${when} vs ${m.opponent}: you're now playing ${row.line}${partner}${where}. You're still confirmed.\n\nCan't make it after all: ${url}?a=no\n\nFull lineup:\n${summary}\n`,
       });
-      await db.update(lineupSlot).set({ notifiedVersion: version }).where(eq(lineupSlot.id, row.id));
-      notified++;
-      continue;
     }
-    await notifyPerson(db, p, {
+    return notifyPerson(db, p, {
       kind: "lineup",
       teamId: t.id,
       context: { type: "lineup", matchIds: [m.id] },
@@ -219,41 +288,30 @@ export async function publishLineup(db: DB, matchId: string, slots: Slots, now =
       subject: `You're playing ${row.line}: ${when} vs ${m.opponent}`,
       email: `You're playing ${row.line}${partner} on ${when} vs ${m.opponent}${where}.${fee}\n\nConfirm: ${url}?a=yes\nCan't make it: ${url}?a=no\n\nFull lineup:\n${summary}\n`,
     });
-    await db.update(lineupSlot).set({ notifiedVersion: version, confirmation: "pending" }).where(eq(lineupSlot.id, row.id));
-    notified++;
   }
 
-  // Players who were told they're playing but no longer are.
-  const nowIn = new Set(ctx.slotRows.map((r) => r.personId));
-  for (const pid of previouslyNotified) {
-    if (nowIn.has(pid)) continue;
-    const p = people.get(pid);
-    if (!p) continue;
-    await notifyPerson(db, p, {
-      kind: "lineup",
-      teamId: t.id,
-      sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!`,
-      subject: `Lineup change: ${when} vs ${m.opponent}`,
-      email: `The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!\n\n${summary}\n`,
+  for (const notice of pending) {
+    // Only one request can claim this version and recipient. A timeout
+    // after the claim needs reconciliation, never an automatic resend.
+    const [claim] = await db.update(lineupNotice).set({ status: "sending", updatedAt: new Date() })
+      .where(and(eq(lineupNotice.id, notice.id), eq(lineupNotice.status, notice.status),
+        eq(lineupNotice.version, db.select({ version: lineup.version }).from(lineup).where(eq(lineup.id, l.id)))))
+      .returning({ id: lineupNotice.id });
+    if (!claim) continue;
+    const result = await send(notice);
+    const status: Outcome = result === "skip" ? "skipped" : result?.status ?? "failed";
+    const accepted = status === "sent" || status === "outbox";
+    await db.transaction(async (tx) => {
+      await tx.update(lineupNotice).set({ status, updatedAt: new Date() }).where(eq(lineupNotice.id, notice.id));
+      if (accepted && notice.kind === "assignment") {
+        const row = ctx.slotRows.find(slot => slot.personId === notice.personId)!;
+        await tx.update(lineupSlot).set({ notifiedVersion: version }).where(eq(lineupSlot.id, row.id));
+      }
     });
-    notified++;
+    outcomes.push(status);
+    if (accepted && notice.kind !== "info") notified++;
   }
-
-  if (firstPublish) {
-    for (const c of ctx.candidates) {
-      if (nowIn.has(c.personId)) continue;
-      const p = people.get(c.personId)!;
-      // Information only, so prefer email to save texts.
-      await notifyPerson(db, { ...p, channel: p.email ? "email" : p.channel } as Person, {
-        kind: "lineup",
-        teamId: t.id,
-        sms: `Line Call Club (${t.name}): lineup for ${when} vs ${m.opponent} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}. ${appUrl()}`,
-        subject: `Lineup: ${when} vs ${m.opponent}`,
-        email: `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}.\n\n${summary}\n`,
-      });
-    }
-  }
-  return { ok: true as const, version, notified, warnings: issues.filter((i) => i.level === "warning") };
+  return { notified, outcomes };
 }
 
 export function lineupSummary(lines: string[], slots: Slots, nameOf: (id?: string) => string) {

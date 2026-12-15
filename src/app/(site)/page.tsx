@@ -121,7 +121,7 @@ function SignIn({ expired }: { expired: boolean }) {
       </div>
       <div className="card">
         <h2 className="h2 mb-1">Captains, sign in</h2>
-        <p className="muted mb-4">We&apos;ll email you a link. Players don&apos;t need to sign in.</p>
+        <p className="muted mb-4">Enter the email address you were invited with. We&apos;ll send you a sign-in link.</p>
         {expired && <p className="mb-3 text-sm text-no">That link has expired or was already used. Request a new one.</p>}
         <ActionForm action={loginAction} className="space-y-3">
           <div>
@@ -129,12 +129,6 @@ function SignIn({ expired }: { expired: boolean }) {
               Email
             </label>
             <input id="email" name="email" type="email" required className="input" autoComplete="email" />
-          </div>
-          <div>
-            <label className="label" htmlFor="name">
-              Your name <span className="font-normal text-muted">(first time only)</span>
-            </label>
-            <input id="name" name="name" className="input" autoComplete="name" />
           </div>
           <SubmitButton>Email me a link</SubmitButton>
         </ActionForm>

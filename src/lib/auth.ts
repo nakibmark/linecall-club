@@ -106,26 +106,26 @@ export async function requireOutboxAdmin() {
  * Email a sign-in link. Returns the link itself when email isn't configured
  * and the dev outbox is on, so local testing needs no mail server.
  */
-export async function requestLogin(emailRaw: string, name?: string): Promise<LoginRequestResult> {
+export async function requestLogin(emailRaw: string): Promise<LoginRequestResult> {
   const email = normalizeEmail(emailRaw);
   if (!email) return { ok: false, error: "Enter a valid email." };
   const cfg = supabaseAuthConfig();
-  if (cfg) return requestSupabaseLogin(cfg, email, name);
+  if (cfg) return requestSupabaseLogin(cfg, email);
   if (!signInAllowed(email)) return { ok: true };
-  await ensurePerson(email, name);
+  await ensurePerson(email);
   return requestLegacyLogin(email);
 }
 
 type LoginRequestResult = { ok: true; devLink?: string } | { ok: false; error: string };
 
-async function ensurePerson(email: string, name?: string) {
+async function ensurePerson(email: string) {
   const db = await getDb();
   const [existing] = await db
     .select({ id: person.id })
     .from(person)
     .where(and(sql`lower(${person.email}) = ${email}`, eq(person.demo, false)));
   if (!existing) {
-    await db.insert(person).values({ name: name?.trim() || email.split("@")[0], email, channel: "email" });
+    await db.insert(person).values({ name: email.split("@")[0], email, channel: "email" });
   }
 }
 
@@ -138,13 +138,12 @@ async function ensurePerson(email: string, name?: string) {
 async function requestSupabaseLogin(
   cfg: NonNullable<ReturnType<typeof supabaseAuthConfig>>,
   email: string,
-  name?: string,
 ): Promise<LoginRequestResult> {
   if (!signInAllowed(email)) return { ok: true };
   const { secretKey } = cfg;
   if (!secretKey) return { ok: false, error: "Sign-in isn't set up on this server yet." };
 
-  await ensurePerson(email, name);
+  await ensurePerson(email);
   const created = await supabaseAdmin({ ...cfg, secretKey }).auth.admin.createUser({ email, email_confirm: true });
   if (created.error && created.error.code !== "email_exists") {
     console.error("supabase createUser failed", created.error.code, created.error.status);

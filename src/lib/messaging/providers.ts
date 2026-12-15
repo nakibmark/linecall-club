@@ -1,11 +1,16 @@
-/**
- * Outbound message providers. With no credentials configured, messages go to
- * the "outbox" (stored in the delivery table and shown at /dev/outbox), which
- * is how the app runs before a texting number is registered.
- */
+import { z } from "zod";
+
+const smsReceipt = z.object({ sid: z.string().trim().min(1) });
+const emailReceipt = z.object({ id: z.string().trim().min(1) });
+
+// An interrupted request or an unrecognizable success may already have
+// reached the provider. Do not fail over or offer a blind retry.
+function rejected(provider: string, status: number): SendResult {
+  return { status: status >= 500 || status === 408 ? "unknown" : "failed", provider, error: `HTTP ${status}` };
+}
 
 export type SendResult = {
-  status: "sent" | "failed" | "outbox";
+  status: "sent" | "failed" | "outbox" | "unknown";
   provider: string;
   providerId?: string;
   error?: string;
@@ -30,12 +35,13 @@ export async function sendSms(to: string, body: string): Promise<SendResult> {
       },
       body: form,
     });
-    const json = (await res.json()) as { sid?: string; message?: string };
-    if (!res.ok) return { status: "failed", provider: "twilio", error: json.message ?? `HTTP ${res.status}` };
-    return { status: "sent", provider: "twilio", providerId: json.sid };
-  } catch (e) {
-    return { status: "failed", provider: "twilio", error: String(e) };
+    if (!res.ok) return rejected("twilio", res.status);
+    const receipt = smsReceipt.safeParse(await res.json());
+    if (receipt.success) return { status: "sent", provider: "twilio", providerId: receipt.data.sid };
+  } catch {
+    // The provider may have accepted the request before the connection closed.
   }
+  return { status: "unknown", provider: "twilio", error: "No provider receipt" };
 }
 
 export async function sendEmail(to: string, subject: string, text: string, html?: string): Promise<SendResult> {
@@ -48,10 +54,11 @@ export async function sendEmail(to: string, subject: string, text: string, html?
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({ from, to, subject, text, html }),
     });
-    const json = (await res.json()) as { id?: string; message?: string };
-    if (!res.ok) return { status: "failed", provider: "resend", error: json.message ?? `HTTP ${res.status}` };
-    return { status: "sent", provider: "resend", providerId: json.id };
-  } catch (e) {
-    return { status: "failed", provider: "resend", error: String(e) };
+    if (!res.ok) return rejected("resend", res.status);
+    const receipt = emailReceipt.safeParse(await res.json());
+    if (receipt.success) return { status: "sent", provider: "resend", providerId: receipt.data.id };
+  } catch {
+    // The provider may have accepted the request before the connection closed.
   }
+  return { status: "unknown", provider: "resend", error: "No provider receipt" };
 }
