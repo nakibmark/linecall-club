@@ -38,7 +38,7 @@ export function TeamNav({ teamId, variant }: { teamId: string; variant: "sidebar
             className={cn(
               "flex items-center gap-3 whitespace-nowrap",
               variant === "sidebar" ? "rounded-lg px-2.5 py-[7px] text-[0.95rem]" : "rounded-full px-3 py-1.5 text-sm",
-              active ? "bg-accent-soft font-semibold text-foreground" : "text-muted hover:text-foreground",
+              active ? "bg-accent-soft font-semibold text-accent" : "text-muted hover:text-foreground",
             )}
           >
             {label}

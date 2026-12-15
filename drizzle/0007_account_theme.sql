@@ -1,0 +1,2 @@
+ALTER TABLE "person" ADD COLUMN "theme" text DEFAULT 'quiet' NOT NULL;--> statement-breakpoint
+ALTER TABLE "person" ADD CONSTRAINT "person_theme_valid" CHECK ("person"."theme" in ('quiet', 'grass', 'clay', 'hardcourt', 'lagoon', 'wisteria'));

@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 /*
- * Design tokens: the "Quiet" direction (Mark picked it 2026-12-10).
+ * Default design tokens: the "Quiet" direction (Mark picked it 2026-12-10).
  * Near-monochrome: white page, ink text, one soft grey for grouped content.
  * Availability is told apart by shape (filled, half, ring, cross), not by
  * colour, so the yes/maybe/no tokens are ink tones. Red is kept only for
  * real errors and blocking problems. Every text pair passes WCAG 2.2 AA.
  */
-:root {
+:root, [data-theme="quiet"] {
   --background: #ffffff;
   --foreground: #1d1d1f;
   --card: #ffffff;
@@ -26,10 +26,11 @@
   --no: #b3261e;
   --no-soft: #fbeceb;
   --ball: #1d1d1f;
+  --sidebar: transparent;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root, [data-theme="quiet"] {
     --background: #121212;
     --foreground: #ececea;
     --card: #121212;
@@ -49,6 +50,30 @@
     --no-soft: #3a1a18;
     --ball: #ececea;
   }
+}
+
+/* Account layouts and the little courts in Preferences use the same palette. */
+[data-theme="grass"] { --accent: #11653e; }
+[data-theme="clay"] { --accent: #a14016; }
+[data-theme="hardcourt"] { --accent: #1855ad; }
+[data-theme="lagoon"] { --accent: #00666d; }
+[data-theme="wisteria"] { --accent: #7340a2; }
+
+@media (prefers-color-scheme: dark) {
+  [data-theme="grass"] { --accent: #78dba2; }
+  [data-theme="clay"] { --accent: #ffa375; }
+  [data-theme="hardcourt"] { --accent: #90baff; }
+  [data-theme="lagoon"] { --accent: #5fd4d9; }
+  [data-theme="wisteria"] { --accent: #c9a5ff; }
+}
+
+[data-theme]:not([data-theme="quiet"]) {
+  --muted: color-mix(in srgb, var(--foreground) 69%, var(--background));
+  --accent-strong: color-mix(in srgb, var(--accent) 75%, var(--foreground));
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--background));
+  --subtle: color-mix(in srgb, var(--accent) 6%, var(--background));
+  --line: color-mix(in srgb, var(--accent) 19%, var(--background));
+  --sidebar: color-mix(in srgb, var(--accent) 4%, var(--background));
 }
 
 @theme inline {
@@ -117,7 +142,7 @@ html:has(dialog:modal) {
     @apply mb-1 block text-sm font-medium;
   }
   .h1 {
-    @apply text-[1.9rem] leading-tight font-semibold tracking-[-0.03em] sm:text-[2.4rem];
+    @apply text-[1.9rem] leading-tight font-semibold tracking-[-0.03em] text-accent sm:text-[2.4rem];
   }
   .h2 {
     @apply text-[0.95rem] font-semibold;

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { and, asc, eq } from "drizzle-orm";
-import { ChevronsUpDown, Inbox, LogOut, Plus } from "lucide-react";
+import { ChevronsUpDown, Inbox, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { membership, team } from "@/db/schema";
 import { captainOrRedirect } from "@/lib/auth";
@@ -10,8 +10,8 @@ import { outboxAllowedFor } from "@/lib/outbox-access";
 import { getTeam } from "@/lib/team-data";
 import { teamStats } from "@/lib/stats";
 import { getFormat } from "@/lib/usta";
-import { demoPlayerViewAction, logoutAction } from "@/app/actions";
-import { Avatar } from "@/components/kit";
+import { demoPlayerViewAction } from "@/app/actions";
+import { AccountMenu } from "@/components/account-menu";
 import { Logo } from "@/components/logo";
 import { TeamNav } from "@/components/team-nav";
 
@@ -55,8 +55,8 @@ export default async function TeamLayout({ children, params }: LayoutProps<"/tea
   );
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line px-4 py-6 lg:flex">
+    <div data-theme={user.theme} className="flex min-h-screen">
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) px-4 py-6 lg:flex">
         <div className="px-2.5">
           <Logo href="/" />
         </div>
@@ -98,20 +98,7 @@ export default async function TeamLayout({ children, params }: LayoutProps<"/tea
                 <span className="sr-only">Outbox</span>
               </Link>
             )}
-            <details className="relative">
-              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-full px-1 py-1 hover:bg-subtle" title={`${user.name}, ${role}`}>
-                <Avatar name={user.name} />
-                <span className="sr-only">{user.name}, {role}. Account menu</span>
-              </summary>
-              <div className="absolute right-0 z-30 mt-1 w-48 rounded-xl border border-line bg-card p-1 shadow-lg">
-                <Link href="/" className="block rounded-lg px-3 py-2 text-sm hover:bg-subtle">All teams</Link>
-                <form action={logoutAction}>
-                  <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
-                    <LogOut aria-hidden className="h-4 w-4" /> Sign out
-                  </button>
-                </form>
-              </div>
-            </details>
+            <AccountMenu name={user.name} role={role} />
           </div>
           <div className="border-b border-line lg:hidden">
             <div className="px-3 pb-1">{switcher}</div>
