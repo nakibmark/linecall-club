@@ -6,7 +6,8 @@ import { getDb } from "@/db";
 import { match, membership, team } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { loginAction } from "@/app/actions";
+import { loginAction, saveMyNameAction } from "@/app/actions";
+import { hasPlaceholderName } from "@/lib/people";
 import { shortWhen } from "@/lib/time";
 import { Bone } from "@/components/skeleton";
 
@@ -65,6 +66,18 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
           New team
         </Link>
       </div>
+      {hasPlaceholderName(user) && (
+        <ActionForm action={saveMyNameAction} className="card space-y-3">
+          <div>
+            <label className="label" htmlFor="my-name">What should players call you?</label>
+            <p className="muted">Your name appears in messages to your team and in the lineup.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <input id="my-name" name="name" className="input max-w-xs" autoComplete="name" required maxLength={80} placeholder="First and last name" />
+            <SubmitButton>Save name</SubmitButton>
+          </div>
+        </ActionForm>
+      )}
       {teams.length === 0 && (
         <div className="card">
           <p>You&apos;re not on any teams yet. Create one to get started.</p>

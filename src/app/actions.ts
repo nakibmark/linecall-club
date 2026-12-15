@@ -56,7 +56,7 @@ import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
 import { fromLocalInput, ymd } from "@/lib/time";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
-import { importRoster, saveMember } from "@/lib/people";
+import { importRoster, saveMember, setOwnName } from "@/lib/people";
 import { playStyleInput } from "@/lib/play-style";
 
 export type FormState = { error?: string; message?: string; devLink?: string } | undefined;
@@ -87,6 +87,14 @@ export async function logoutAction() {
 }
 
 // --- Teams --------------------------------------------------------------------
+
+export async function saveMyNameAction(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const r = await setOwnName(await getDb(), user.id, fd.get("name"));
+  if ("error" in r) return { error: r.error };
+  revalidatePath("/", "layout");
+  return { message: `Thanks, ${r.name}.` };
+}
 
 export async function createTeamAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();

@@ -2,7 +2,7 @@
 
 **Target** — Invite two or three captains with USTA 18 & Over teams. Start with email and one-tap player replies. Keep captain sign-in invite-only.
 
-**Current step** — 2. Ship the delivery fixes, then verify Supabase SMTP and run the controlled-inbox message tests.
+**Current step** — 3. Data integrity. Fix the step 2 follow-ups listed in the handoff before inviting pilot captains.
 
 Use this file across threads. Keep the section numbers stable. Check an item after verifying it in the environment named, and record the date and evidence in the handoff. Keep personal details, credentials, invitation links and incident reports out of this public repository.
 
@@ -20,8 +20,8 @@ Use this file across threads. Keep the section numbers stable. Check an item aft
 
 - [x] Use email when texting is unavailable, including for imports with both fields. Flag players with no usable address.
 - [x] Distinguish queued, simulated, failed and accepted messages. Never mark a failed lineup notice as sent. Provide a safe retry.
-- [ ] Verify sender domain, Supabase custom SMTP and the sign-in callback with a controlled mailbox outside the Supabase project.
-- [ ] Using controlled inboxes, test an ask, phone RSVP, reminder to a non-responder, lineup confirmation, change, dropout and captain alert. Check that links open on the correct host.
+- [x] Verify sender domain, Supabase custom SMTP and the sign-in callback with a controlled mailbox outside the Supabase project.
+- [x] Using controlled inboxes, test an ask, phone RSVP, reminder to a non-responder, lineup confirmation, change, dropout and captain alert. Check that links open on the correct host.
 
 ## 3. Data integrity
 
@@ -59,3 +59,6 @@ Revisit public registration after pilot feedback. Track SMS registration and con
 - 2026-12-14 — Live captain sign-in verified on `linecall.club` with a controlled invited mailbox and a blank name field: the link arrived, the team list opened, and `/dev/outbox` returned 404 while signed in. The account's team list shows two same-named teams with sample data; review them before outreach (step 5).
 - 2026-12-14 — Step 2 delivery fixes implemented on branch `email-delivery` (not yet merged): channel choice follows connected providers, so players with both fields get email while texting is off and unreachable players are flagged; provider responses without a receipt, 5xx and network errors are recorded as unconfirmed and never resent automatically; lineup publication commits the lineup and a per-player notice queue in one transaction, rejects a concurrent publish, records failed notices and offers a one-claim resend for failed ones. The sign-in form now asks for email only. 142 tests, lint, TypeScript and a production build passed. Migration `0006_lineup_notices` adds the `lineup_notice` table.
 - 2026-12-14 — Removed the two duplicate sample teams ("FV:ACES:Moir/Ha", non-demo) and their 26 fictional players from production in one transaction after confirming no real sends. The 9 demo sandbox teams remain. The captain account now has no teams.
+- 2026-12-14 — [PR #5](https://github.com/nakibmark/linecall-club/pull/5) merged and deployed (`967121d`); migration `0006` applied in production.
+- 2026-12-14 — Step 2 verified on `linecall.club` with a test team ("ZZ Delivery Test") whose players use plus-addressed aliases of the owner's mailbox. Supabase sign-in mail goes through Resend from `login@mail.linecall.club` (custom SMTP). Asks, web RSVPs, a reminder to the one non-responder, lineup assignments, info notices, a confirmation, a dropout with captain alert, and a republish (assignment + removal) all arrived from `team@mail.linecall.club` with links on `linecall.club`. Imports with phone and email defaulted to email; the phone-only player was flagged, skipped by asks, and recorded as a failed lineup notice with a resend prompt. Follow-ups: the captain's name defaults to the email prefix since the sign-in name field was removed; reminders still offer and count players with no usable address; the lineup response page keeps "you're playing D1" after "Can't make it"; the RSVP page says answers can change "until the lineup is set" after publication.
+- 2026-12-14 — Step 2 follow-ups fixed on branch `delivery-followups`: signed-in people with an email-derived name are asked for their name on the team list; reminders skip players with no usable address and link to their contact details; the lineup page reads "you're out of D1" after a dropout; the RSVP page no longer says answers lock when the lineup is set. Open gap for step 3: a player who re-confirms after dropping out is not announced to the captain.

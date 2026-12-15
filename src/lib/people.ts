@@ -1,4 +1,5 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { DB } from "@/db";
 import { membership, person, team, type Membership, type Person } from "@/db/schema";
 import type { RosterRow } from "./parse";
@@ -17,6 +18,24 @@ function contacts(db: DB, contact: Contact, demo: boolean) {
 export async function findPersonByContact(db: DB, contact: Contact, demo: boolean) {
   const matches = await contacts(db, contact, demo);
   return matches.length === 1 ? matches[0] : null;
+}
+
+/**
+ * Sign-in creates a person named after their email address. Until they pick
+ * a name, players would see "marknakib" in greetings and captain alerts.
+ */
+export function hasPlaceholderName(p: Pick<Person, "name" | "email">) {
+  return !!p.email && p.name === p.email.split("@")[0];
+}
+
+const displayName = z.string().trim().min(1, "Enter your name.").max(80, "Keep it under 80 characters.");
+
+/** Signed-in people may rename themselves; nobody else's record is reachable here. */
+export async function setOwnName(db: DB, personId: string, raw: unknown) {
+  const name = displayName.safeParse(raw);
+  if (!name.success) return { error: name.error.issues[0].message };
+  await db.update(person).set({ name: name.data }).where(eq(person.id, personId));
+  return { name: name.data };
 }
 
 async function teamsFor(db: DB, personId: string) {

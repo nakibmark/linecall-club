@@ -5,9 +5,9 @@ import { seedNct } from "@/db/seed-data";
 import { loginToken, membership, person, session } from "@/db/schema";
 import { captainOrRedirect, confirmSupabaseLogin, consumeLoginToken, getCurrentUser, requireCaptain } from "@/lib/auth";
 import { hashToken } from "@/lib/tokens";
-import { canEditContact, importRoster } from "@/lib/people";
+import { canEditContact, hasPlaceholderName, importRoster } from "@/lib/people";
 import { personOnTeam } from "@/lib/guards";
-import { loadSampleTeamAction, runSchedulerAction, simulateSmsAction, updateMemberAction } from "@/app/actions";
+import { loadSampleTeamAction, runSchedulerAction, saveMyNameAction, simulateSmsAction, updateMemberAction } from "@/app/actions";
 import { GET as exportRoster } from "@/app/teams/[teamId]/roster/export/route";
 
 const auth = vi.hoisted(() => ({
@@ -159,5 +159,34 @@ describe("roster contacts", () => {
     await db.update(person).set({ authUserId: "22222222-2222-4222-8222-222222222222" }).where(eq(person.id, q.id));
     await edit(team.id, q.id);
     expect(await get(q.id)).toMatchObject({ phone: q.phone, email: q.email, channel: q.channel });
+  });
+});
+
+describe("own name", () => {
+  it("renames only the signed-in person, whatever IDs the form carries", async () => {
+    const { captain, players } = await seedNct(db);
+    await db.update(person).set({ name: "captain" }).where(eq(person.id, captain.id));
+    const get = async (id: string) => (await db.select().from(person).where(eq(person.id, id)))[0];
+    expect(hasPlaceholderName(await get(captain.id))).toBe(true);
+
+    const blank = new FormData();
+    blank.set("name", "   ");
+    expect(await saveMyNameAction(undefined, blank)).toEqual({ error: "Enter your name." });
+
+    const fd = new FormData();
+    fd.set("name", "  Pat Captain ");
+    fd.set("personId", players[0].id);
+    expect(await saveMyNameAction(undefined, fd)).toEqual({ message: "Thanks, Pat Captain." });
+    expect((await get(captain.id)).name).toBe("Pat Captain");
+    expect((await get(players[0].id)).name).toBe(players[0].name);
+    expect(hasPlaceholderName(await get(captain.id))).toBe(false);
+  });
+
+  it("requires a signed-in, invited user", async () => {
+    await seedNct(db);
+    vi.stubEnv("TRUSTED_LOGIN_EMAILS", "other@example.com");
+    const fd = new FormData();
+    fd.set("name", "Someone");
+    await expect(saveMyNameAction(undefined, fd)).rejects.toThrow(/sign in/);
   });
 });

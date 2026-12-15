@@ -8,6 +8,7 @@ import { getDb } from "@/db";
 import { delivery, type Response } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { settingsOf } from "@/lib/availability";
+import { channelsFor } from "@/lib/messaging/channels";
 import { inTz, shortWhen } from "@/lib/time";
 import { eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -68,6 +69,8 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
     .map((r) => ({ ...r, a: answerRow(selected.id, r.person.id), ask: askRow(selected.id, r.person.id) }))
     .filter((r) => !r.a || r.a.response === "maybe")
     .sort((x, y) => Number(!!x.a) - Number(!!y.a) || x.person.name.localeCompare(y.person.name));
+  // Players with no usable address can't be reminded; the list links to their contact details instead.
+  const reachable = needAction.filter((r) => channelsFor(r.person).length > 0);
 
   // Messages that asked about the selected event (asks, reminders, RSVP pushes).
   const db = await getDb();
@@ -132,12 +135,12 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               {view !== "matrix" && <input type="hidden" name="view" value={view} />}
               <button className="btn">Show</button>
             </form>
-            {needAction.length > 0 && (
+            {reachable.length > 0 && (
               <ActionForm action={remindAction}>
                 <input type="hidden" name="teamId" value={teamId} />
                 <input type="hidden" name="matchId" value={selected.id} />
                 <input type="hidden" name="includeMaybe" value="1" />
-                <SubmitButton>Remind all {needAction.length}</SubmitButton>
+                <SubmitButton>Remind all {reachable.length}</SubmitButton>
               </ActionForm>
             )}
           </div>
@@ -146,7 +149,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
           <ul className="group-box divide-y divide-line">
             {needAction.map(({ person: p, a }) => {
               const lc = lastContact(p.id);
-              const sms = p.channel === "sms" && p.phone && !p.smsOptOut;
+              const via = channelsFor(p)[0];
               return (
                 <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-1 py-2.5 text-sm">
                   <span className="min-w-40 flex-1 text-[0.95rem]">{p.name}</span>
@@ -155,12 +158,18 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                     {a?.note && <span className="ml-1 text-xs text-muted">“{a.note}”</span>}
                   </span>
                   <span className="w-40 text-muted">{lc ? `Asked ${format(inTz(lc.createdAt, tz), "MMM d")} by ${lc.channel === "sms" ? "text" : "email"}` : "Not contacted"}</span>
-                  <ActionForm action={remindAction}>
-                    <input type="hidden" name="teamId" value={teamId} />
-                    <input type="hidden" name="matchId" value={selected.id} />
-                    <input type="hidden" name="personId" value={p.id} />
-                    <SubmitButton className="btn btn-sm bg-card">{a ? "Follow up" : `Remind by ${sms ? "text" : "email"}`}</SubmitButton>
-                  </ActionForm>
+                  {via ? (
+                    <ActionForm action={remindAction}>
+                      <input type="hidden" name="teamId" value={teamId} />
+                      <input type="hidden" name="matchId" value={selected.id} />
+                      <input type="hidden" name="personId" value={p.id} />
+                      <SubmitButton className="btn btn-sm bg-card">{a ? "Follow up" : `Remind by ${via === "sms" ? "text" : "email"}`}</SubmitButton>
+                    </ActionForm>
+                  ) : (
+                    <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-sm text-no underline underline-offset-4">
+                      Add an email address
+                    </Link>
+                  )}
                 </li>
               );
             })}
