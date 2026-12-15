@@ -23,6 +23,7 @@ import {
 import {
   confirmSupabaseLogin,
   consumeLoginToken,
+  getCurrentUser,
   logout,
   requestLogin,
   requireCaptain,
@@ -75,6 +76,12 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
 export async function confirmSupabaseLoginAction(fd: FormData) {
   const ok = await confirmSupabaseLogin(str(fd, "token_hash"));
   redirect(ok ? "/" : "/?expired=1");
+}
+
+/** Verify the new SSR cookies before leaving the sign-in form. */
+export async function checkPasskeyLoginAction() {
+  const user = await getCurrentUser();
+  return !!user?.authUserId && !user.demo;
 }
 
 export async function confirmLoginAction(fd: FormData) {

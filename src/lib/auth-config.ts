@@ -27,6 +27,20 @@ export function supabaseAuthConfig(env: Env = process.env): SupabaseAuthConfig |
   return { url, publishableKey, secretKey: env.SUPABASE_SECRET_KEY ?? env.SUPABASE_SERVICE_ROLE_KEY ?? null };
 }
 
+/** Public browser settings only. An explicit origin keeps aliases and previews out of enrollment. */
+export function passkeyConfig(env: Env = process.env) {
+  const cfg = supabaseAuthConfig(env);
+  const origin = env.PASSKEY_ORIGIN?.trim().replace(/\/$/, "");
+  if (!cfg || !origin || !URL.canParse(origin)) return null;
+  const url = new URL(origin);
+  if (origin !== url.origin || !(url.protocol === "https:" || (url.protocol === "http:" && url.hostname === "localhost"))) {
+    return null;
+  }
+  return { origin, url: cfg.url, publishableKey: cfg.publishableKey };
+}
+
+export type PasskeyConfig = NonNullable<ReturnType<typeof passkeyConfig>>;
+
 export function normalizeEmail(raw: string): string | null {
   const email = raw.trim().toLowerCase();
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null;
