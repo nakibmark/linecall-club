@@ -48,5 +48,20 @@
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "eslint-plugin-import": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    },
+    "eslint-plugin-react": {
+      "eslint": "$eslint"
+    }
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false
   }
 }

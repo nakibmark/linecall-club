@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { saveColorModeAction, saveThemeAction } from "@/app/actions";
 import type { DB } from "@/db";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import { COLOR_MODES, person, THEMES } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { requireUser } from "@/lib/auth";
@@ -14,7 +14,7 @@ vi.mock("@/lib/auth", () => ({ requireUser: vi.fn() }));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 
 beforeEach(async () => {
-  db = await createPgliteDb("memory://");
+  db = await createTestDb();
 });
 
 const prefsOf = async (id: string) =>

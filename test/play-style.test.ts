@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { membership, person } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -13,7 +13,7 @@ import { rosterRow } from "@/lib/roster";
 let db: DB;
 
 beforeEach(async () => {
-  db = (await createPgliteDb("memory://")) as DB;
+  db = (await createTestDb()) as DB;
 });
 
 const get = async (id: string) => (await db.select().from(person).where(eq(person.id, id)))[0];

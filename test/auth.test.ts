@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { person } from "@/db/schema";
 import { normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "@/lib/auth-config";
@@ -71,7 +71,7 @@ describe("linkAuthUser", () => {
   const B = "22222222-2222-4222-8222-222222222222";
 
   beforeEach(async () => {
-    db = (await createPgliteDb("memory://")) as DB;
+    db = (await createTestDb()) as DB;
   });
 
   const add = async (name: string, email: string | null, createdAt: Date, authUserId: string | null = null) =>

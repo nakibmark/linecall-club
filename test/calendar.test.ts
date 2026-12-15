@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPgliteDb } from "@/db/pglite";
+import { createTestDb } from "./db";
 import { seedNct } from "@/db/seed-data";
 import { broadcast, calendarSubscription, delivery, match, membership, responseToken } from "@/db/schema";
 import { issueToken, recordResponse, resolveToken, setSlotConfirmation } from "@/lib/availability";
@@ -15,13 +15,13 @@ import { hashToken } from "@/lib/tokens";
 const now = new Date("2027-01-01T12:00:00Z");
 const tomorrow = new Date("2027-01-02T12:00:00Z");
 const later = new Date("2027-02-01T12:00:00Z");
-let db: Awaited<ReturnType<typeof createPgliteDb>>;
+let db: Awaited<ReturnType<typeof createTestDb>>;
 let seed: Awaited<ReturnType<typeof seedNct>>;
 let captain: { captainId: string; teamId: string };
 let player: { invitation: string };
 
 beforeEach(async () => {
-  db = await createPgliteDb("memory://");
+  db = await createTestDb();
   seed = await seedNct(db);
   captain = { captainId: seed.captain.id, teamId: seed.team.id };
   player = { invitation: await issueToken(db, {
