@@ -133,7 +133,7 @@ export function Ring({ value, size = 64, label }: { value: number | null; size?:
             cy={size / 2}
             r={r}
             fill="none"
-            stroke="var(--foreground)"
+            stroke="var(--accent)"
             strokeWidth={4}
             strokeLinecap="round"
             strokeDasharray={`${c * value} ${c}`}
@@ -210,7 +210,7 @@ export function Tabs({ items, label }: { items: { href: string; label: React.Rea
           aria-current={t.active ? "page" : undefined}
           className={cn(
             "rounded-full px-3 py-1.5 text-sm font-medium whitespace-nowrap",
-            t.active ? "bg-subtle text-foreground" : "text-muted hover:text-foreground",
+            t.active ? "bg-accent-soft text-accent" : "text-muted hover:text-foreground",
           )}
         >
           {t.label}

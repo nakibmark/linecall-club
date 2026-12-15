@@ -1,7 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
@@ -58,6 +58,7 @@ import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
 import { importRoster, saveMember, setOwnName } from "@/lib/people";
 import { playStyleInput } from "@/lib/play-style";
+import { setAccountTheme } from "@/lib/preferences";
 
 export type FormState = { error?: string; message?: string; devLink?: string } | undefined;
 
@@ -84,6 +85,13 @@ export async function confirmLoginAction(fd: FormData) {
 export async function logoutAction() {
   await logout();
   redirect("/");
+}
+
+export async function saveThemeAction(_: FormState, fd: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const result = await setAccountTheme(await getDb(), user, fd.get("theme"));
+  if (!result.error) refresh();
+  return result;
 }
 
 // --- Teams --------------------------------------------------------------------

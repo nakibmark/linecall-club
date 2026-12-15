@@ -26,7 +26,7 @@ const SESSION_DAYS = 60;
  * mapped to a person by auth user id, linking by verified email on first
  * sign-in. Legacy: the cc_session cookie.
  */
-export async function getCurrentUser() {
+export const getCurrentUser = cache(async () => {
   const cfg = supabaseAuthConfig();
   if (cfg) {
     const supabase = await supabaseForRequest(cfg);
@@ -39,7 +39,7 @@ export async function getCurrentUser() {
   }
   const p = await legacyCurrentUser();
   return p?.demo || signInAllowed(p?.email) ? p : null;
-}
+});
 
 async function legacyCurrentUser() {
   const raw = (await cookies()).get(COOKIE)?.value;
