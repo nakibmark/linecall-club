@@ -35,7 +35,7 @@ async function Demo({ params }: Pick<PageProps<"/demo/[code]">, "params">) {
   return (
     <div className="mx-auto max-w-lg space-y-6 py-6">
       <div className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tight">Try Line Call Club</h1>
+        <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">Try Line Call Club</h1>
         <p className="text-muted">
           You&apos;ll get your own copy of the Ace Angels, a USTA 3.0 women&apos;s team, mid-season, with you as captain. Click around,
           build a lineup, send an announcement. Nothing you do reaches anyone: the players are made up, and messages

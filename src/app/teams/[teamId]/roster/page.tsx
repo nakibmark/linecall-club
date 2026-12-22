@@ -133,7 +133,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
             <aside id="player-detail" className="min-w-0 scroll-mt-24 space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
-                  <h2 id="profile-h" className="text-2xl font-semibold tracking-tight">{selected.p.name}</h2>
+                  <h2 id="profile-h" className="font-display text-2xl font-medium tracking-[-0.015em]">{selected.p.name}</h2>
                   <div className="text-sm text-muted">
                     NTRP {formatNtrp(selected.p.ntrp, selected.p.ratingType)}
                     {selected.p.utr != null ? ` · UTR ${selected.p.utr.toFixed(2)}` : ""}

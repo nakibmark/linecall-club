@@ -115,7 +115,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
         {remember}
         <p className="muted">{t.name}</p>
         <div className="space-y-4">
-          <h1 className="text-3xl font-semibold tracking-tight">{b.title}</h1>
+          <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">{b.title}</h1>
           {b.body && <p className="whitespace-pre-line">{b.body}</p>}
           {b.kind === "survey" ? (
             <form action={broadcastAnswerAction} className="grid gap-2">
@@ -154,7 +154,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
         <div className="mx-auto max-w-md space-y-4">
           <p className="muted">{t.name}</p>
           <div className="space-y-2">
-            <h1 className="text-3xl font-semibold tracking-tight">{first}, this match was cancelled</h1>
+            <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">{first}, this match was cancelled</h1>
             {m && (
               <p className="text-muted">
                 {longWhen(m.startsAt, t.timezone)} vs {m.opponent}
@@ -180,7 +180,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
         {remember}
         <p className="muted">{t.name}</p>
         <div className="space-y-4">
-          <h1 className="text-3xl font-semibold tracking-tight">
+          <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">
             {!mine
               ? `${first}, you're not in this lineup now`
               : mine.confirmation === "declined"

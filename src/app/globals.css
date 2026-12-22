@@ -147,7 +147,8 @@
   --color-no: var(--no);
   --color-no-soft: var(--no-soft);
   --color-ball: var(--ball);
-  --font-sans: var(--font-hanken);
+  --font-sans: var(--font-inclusive), system-ui, sans-serif;
+  --font-display: var(--font-fraunces), Georgia, serif;
 }
 
 body {
@@ -221,8 +222,12 @@ html:has(dialog:modal) {
   .label {
     @apply mb-1 block text-sm font-medium;
   }
+  .font-display {
+    font-variation-settings: "SOFT" 45, "WONK" 1;
+  }
   .h1 {
-    @apply text-[1.9rem] leading-tight font-semibold tracking-[-0.03em] text-accent sm:text-[2.4rem];
+    @apply font-display text-[1.9rem] leading-tight font-medium tracking-[-0.015em] text-accent sm:text-[2.4rem];
+    font-variation-settings: "SOFT" 45, "WONK" 1;
   }
   .h2 {
     @apply text-[0.95rem] font-semibold;
