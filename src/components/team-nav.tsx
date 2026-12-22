@@ -11,7 +11,7 @@ export function navItems(teamId: string) {
   return [
     { href: base, label: "Overview", Icon: House, match: (p: string) => p === base },
     { href: `${base}/schedule`, label: "Schedule & Matches", Icon: CalendarDays },
-    { href: `${base}/availability`, label: "Availability & RSVPs", Icon: Clock3 },
+    { href: `${base}/availability`, label: "Availability", Icon: Clock3 },
     {
       href: `${base}/lineup`,
       label: "Lineup Builder",

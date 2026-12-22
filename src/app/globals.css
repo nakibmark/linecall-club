@@ -147,7 +147,7 @@
   --color-no: var(--no);
   --color-no-soft: var(--no-soft);
   --color-ball: var(--ball);
-  --font-sans: var(--font-inclusive), system-ui, sans-serif;
+  --font-sans: var(--font-public-sans), system-ui, sans-serif;
   --font-display: var(--font-fraunces), Georgia, serif;
 }
 

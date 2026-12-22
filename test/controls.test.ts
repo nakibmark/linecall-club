@@ -33,9 +33,10 @@ it("filters without JavaScript through a plain GET form that keeps the other fil
 it("offers a blank answer only while there is none", () => {
   const cell = (answer: "yes" | null) =>
     renderToStaticMarkup(createElement(AnswerCell, { teamId: "t", matchId: "m", personId: "p", answer, asked: true, label: "Pat, Sat" }));
-  expect(cell(null)).toContain('<option value="" selected="">○ No answer</option>');
+  expect(cell(null)).toContain('<option value="" selected="">No answer</option>');
+  expect(cell(null)).toContain("<svg ");
   expect(cell("yes")).not.toContain('value=""');
-  expect(cell("yes")).toContain('<option value="yes" selected="">');
+  expect(cell("yes")).toContain('<option value="yes" selected="">Yes</option>');
 });
 
 it("marks the saved choice as pressed, and leaves ordinary buttons unmarked", () => {
