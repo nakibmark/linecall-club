@@ -99,7 +99,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
       </p>
 
       {showAdd && (
-        <section id="add-players" className="group-box scroll-mt-24 grid gap-6 py-5 lg:grid-cols-2" aria-label="Add players">
+        <section id="add-players" className="group-box scroll-mt-44 grid gap-6 py-5 lg:scroll-mt-8 lg:grid-cols-2" aria-label="Add players">
           <ActionForm action={addPlayerAction} className="space-y-3" resetOnSuccess>
             <h2 className="h2">Add one player</h2>
             <input type="hidden" name="teamId" value={teamId} />
@@ -130,7 +130,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
           </section>
 
           {selected && (
-            <aside id="player-detail" className="min-w-0 scroll-mt-24 space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
+            <aside id="player-detail" className="min-w-0 scroll-mt-44 space-y-5 lg:scroll-mt-8 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <h2 id="profile-h" className="font-display text-2xl font-medium tracking-[-0.015em]">{selected.p.name}</h2>

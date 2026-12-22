@@ -271,7 +271,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
       </details>
 
       {m.startsAt <= now && (
-      <section id="results" className="card scroll-mt-24 space-y-3" aria-labelledby="results-h">
+      <section id="results" className="card scroll-mt-44 space-y-3 lg:scroll-mt-8" aria-labelledby="results-h">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="results-h" className="h2">Results</h2>
           {outcome.result && <span className={cn("text-sm font-semibold", outcome.result === "L" && "text-no")}>{outcome.result === "W" ? "Won" : "Lost"} {outcome.won}–{outcome.lost}</span>}

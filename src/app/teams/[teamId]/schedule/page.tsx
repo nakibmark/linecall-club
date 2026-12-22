@@ -121,7 +121,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
       </div>
 
       {addKind && (
-        <section id="add-event" className="group-box scroll-mt-24 space-y-4 py-5" aria-labelledby="add-title">
+        <section id="add-event" className="group-box scroll-mt-44 space-y-4 py-5 lg:scroll-mt-8" aria-labelledby="add-title">
           <div className="flex items-center justify-between">
             <h2 id="add-title" className="h2">Add an event</h2>
             <Link href={href({})} className="text-sm text-muted hover:underline">Close</Link>
@@ -214,7 +214,7 @@ function EventRow({
     e.kind !== "match" ? null : lineup?.publishedAt ? "Lineup set" : filled ? `Lineup ${filled} of ${needed}` : !past ? "No lineup yet" : null;
   const answerDetail = [c.none ? `${c.none} no answer` : null, c.no ? `${c.no} out` : null].filter(Boolean).join(", ");
   return (
-    <li id={`e-${e.id}`} className={cn("scroll-mt-24 border-b border-line", e.status === "cancelled" && "text-muted")}>
+    <li id={`e-${e.id}`} className={cn("scroll-mt-44 border-b border-line lg:scroll-mt-8", e.status === "cancelled" && "text-muted")}>
       <div className="flex items-start gap-4 py-4 md:grid md:grid-cols-[3.5rem_minmax(0,1fr)_11rem_7.5rem_auto] md:items-center md:gap-x-6">
         <div className="w-11 shrink-0 pt-0.5 text-center md:w-auto">
           <div className="text-[11px] font-medium text-muted">{format(start, "MMM")}</div>

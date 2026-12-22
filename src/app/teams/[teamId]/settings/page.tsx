@@ -112,7 +112,7 @@ export default async function Settings({
 
         <section className="space-y-4 border-t border-line pt-6" aria-labelledby="elig-h">
           <div>
-            <h2 id="elig-h" className="h2">Championship eligibility</h2>
+            <h2 id="elig-h" className="h2 scroll-mt-44 lg:scroll-mt-8">Championship eligibility</h2>
             <p className="muted">
               Match minimums vary by section for Districts and Sectionals and are uniform for Nationals under USTA Reg 2.03A
               {t.section ? ` (pre-filled from ${[t.section, t.district].filter(Boolean).join(" · ")})` : ""}
