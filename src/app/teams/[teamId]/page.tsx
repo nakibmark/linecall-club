@@ -15,6 +15,9 @@ import { captainActions, countAnswers } from "@/lib/dashboard";
 import { AnswerMark, CONFIRMATION, ConfirmationIcon, EmptyState } from "@/components/kit";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 export default async function Overview({ params }: PageProps<"/teams/[teamId]">) {
   await io();
   const { teamId } = await params;

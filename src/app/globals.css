@@ -204,6 +204,16 @@ html:has(dialog:modal) {
       scale: 0.97;
     }
   }
+  /* Only slow page loads show it: it stays invisible for the first 300ms. */
+  .loading-bar {
+    @apply pointer-events-none fixed inset-x-0 top-0 z-50 h-0.5 origin-left bg-accent;
+    animation: loading-bar 8s cubic-bezier(0.1, 0.7, 0.3, 1) 300ms both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .loading-bar {
+      animation-name: loading-bar-still;
+    }
+  }
   /* 16px on touch screens: iOS zooms the page into any smaller field. */
   .input {
     @apply w-full rounded-lg border border-[#d4d4d0] bg-card px-3 py-2 text-sm placeholder:text-muted pointer-coarse:text-base dark:border-line;
@@ -226,4 +236,14 @@ html:has(dialog:modal) {
   .table-head {
     @apply text-left text-xs font-medium text-muted;
   }
+}
+
+@keyframes loading-bar {
+  0% { opacity: 0; scale: 0 1; }
+  1% { opacity: 1; }
+  100% { opacity: 1; scale: 0.95 1; }
+}
+@keyframes loading-bar-still {
+  0% { opacity: 0; }
+  1%, 100% { opacity: 1; }
 }

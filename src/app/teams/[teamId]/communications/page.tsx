@@ -20,6 +20,9 @@ import { Menu } from "@/components/menu";
 import { deleteBroadcastAction, pingAction, saveBroadcastAction, sendBroadcastNowAction, updateChannelsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 const KIND_ICON: Record<BroadcastKind, typeof Megaphone> = { announcement: Megaphone, newsletter: Newspaper, survey: ClipboardCheck, rsvp: CalendarClock };
 const TABS = ["all", "scheduled", "surveys", "newsletters", "analytics"] as const;
 type Tab = (typeof TABS)[number];

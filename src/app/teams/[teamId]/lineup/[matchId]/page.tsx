@@ -22,6 +22,9 @@ import { deleteDraftAction, retryLineupNoticesAction, saveResultsAction } from "
 import { LineupBuilder } from "./builder";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 export default async function LineupPage({ params, searchParams }: PageProps<"/teams/[teamId]/lineup/[matchId]">) {
   await io();
   const { teamId, matchId } = await params;

@@ -1,5 +1,3 @@
-import { Suspense } from "react";
-import RosterLoading from "./loading";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -22,17 +20,12 @@ import { RosterTable } from "./roster-table";
 import { canEditContact } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 type RosterProps = PageProps<"/teams/[teamId]/roster">;
 
-export default function RosterPage(props: RosterProps) {
-  return (
-    <Suspense fallback={<RosterLoading />}>
-      <RosterContent {...props} />
-    </Suspense>
-  );
-}
-
-async function RosterContent({ params, searchParams }: RosterProps) {
+export default async function RosterPage({ params, searchParams }: RosterProps) {
   await io();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and

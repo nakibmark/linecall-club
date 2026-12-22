@@ -9,6 +9,9 @@ import { PageHeader } from "@/components/kit";
 import { updateTeamSettingsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 export default async function Settings({
   params,
 }: PageProps<"/teams/[teamId]/settings">) {

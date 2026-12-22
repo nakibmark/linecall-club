@@ -21,6 +21,9 @@ import { FilterForm } from "@/components/filter-form";
 import { addScheduleAction, createEventAction, deleteMatchAction, remindAction, updateMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 const FILTERS: { key: "all" | EventKind; label: string }[] = [
   { key: "all", label: "All events" },
   { key: "match", label: "Matches" },
