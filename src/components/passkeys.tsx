@@ -50,8 +50,8 @@ export function PasskeySignIn({ config }: { config: PasskeyConfig }) {
         <KeyRound aria-hidden className="size-4" />
         {pending ? "Waiting for your passkey…" : "Sign in with a passkey"}
       </button>
-      {failed && <p role="status" className="mt-2 text-sm">Sign-in didn’t finish. Try again or use an email link.</p>}
-      <p className="muted mt-2">No passkey yet? Sign in by email, then add one on the Your teams page.</p>
+      {failed && <p role="status" className="mt-2 text-sm">Sign-in didn’t finish, so try again or use an email link</p>}
+      <p className="muted mt-2">No passkey yet? Sign in by email and add one from Your teams</p>
       <div className="muted mt-4 flex items-center gap-3">
         <span className="flex-1 border-t border-line" /> or use email <span className="flex-1 border-t border-line" />
       </div>
@@ -93,7 +93,7 @@ function Settings({ config, userId }: SettingsProps) {
         else setKeys(result.keys);
       })
       .catch(() => {
-        if (current) setError("Couldn’t load passkeys. Reload this page to try again.");
+        if (current) setError("Couldn’t load passkeys, reload to try again");
       });
     return () => {
       current = false;
@@ -112,9 +112,9 @@ function Settings({ config, userId }: SettingsProps) {
         const result = await managePasskeys(config, userId, operation);
         if ("error" in result) return setError(result.error);
         setKeys(result.keys);
-        setMessage(operation.action === "add" ? "Passkey added. Use it next time you sign in." : "Passkey removed.");
+        setMessage(operation.action === "add" ? "Passkey added" : "Passkey removed");
       } catch {
-        setError("Couldn’t update passkeys. Reload this page and try again.");
+        setError("Couldn’t update passkeys, reload and try again");
       }
     });
   }
@@ -122,8 +122,8 @@ function Settings({ config, userId }: SettingsProps) {
   return (
     <div className="max-w-lg space-y-3">
       <p className="muted">
-        Skip the email link next time. Sign in with your fingerprint, face, device PIN or security key.
-        You can still use email if you lose access.
+        Sign in with Face ID, Touch ID, your device PIN, or a security key instead of waiting for an email link
+        (email still works anytime as a backup)
       </p>
       {keys?.map((key) => {
         const name = key.friendly_name || "Passkey";

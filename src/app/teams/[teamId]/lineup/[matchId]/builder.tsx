@@ -182,7 +182,7 @@ export function LineupBuilder(p: Props) {
                 onClick={() => {
                   setSlots(p.initial);
                   setEditing(false);
-                  setAnnounce("Changes discarded. The published lineup is unchanged.");
+                  setAnnounce("Changes discarded");
                 }}
               >
                 Discard changes
@@ -198,21 +198,21 @@ export function LineupBuilder(p: Props) {
       {sent && !p.locked && (
         <p className="text-sm text-muted">
           {editing
-            ? "Nothing changes for players until you publish. Players who move are told their new line; anyone who already confirmed stays confirmed."
-            : `Version ${p.published!.version} was sent to players to confirm, so it's locked. Edit it to make changes, or save a what-if draft.`}
+            ? "Nothing goes out until you publish (moved players get their new line, and anyone who already confirmed stays confirmed)"
+            : `Version ${p.published!.version} is live with players, so editing is locked until you unlock it or save a what-if draft`}
         </p>
       )}
       {p.draft && (
         <p className="text-sm text-muted">
-          You&apos;re editing the what-if draft “{p.draft.name}”. Publishing makes it the real lineup and notifies players.
+          Editing what-if draft “{p.draft.name}” (publishing makes it the live lineup and notifies players)
         </p>
       )}
 
       {availableCount < totalSlots(p.format) && (
         <div className={cn("text-sm", plan.valid ? "text-muted" : "text-no")}>
-          {availableCount} eligible player{availableCount === 1 ? "" : "s"} available.{" "}
-          {plan.defaulted.length > 0 && <>If no one else answers, {plan.defaulted.join(", ")} will be defaulted (bottom-up). </>}
-          {!plan.valid && <b>Fewer than {p.format.minPositions} positions won&apos;t count as a match.</b>}
+          {availableCount} eligible player{availableCount === 1 ? "" : "s"} available
+          {plan.defaulted.length > 0 && <> · without more replies, {plan.defaulted.join(", ")} will default bottom-up</>}
+          {!plan.valid && <> · <b>fewer than {p.format.minPositions} positions won&apos;t count as a match</b></>}
         </div>
       )}
 
@@ -235,7 +235,7 @@ export function LineupBuilder(p: Props) {
               </select>
             </div>
             <p className="text-xs text-muted">
-              Drag a player onto a court, or press a player then press a court. Eligible: NTRP {(p.teamLevel - 0.5).toFixed(1)} or {p.teamLevel.toFixed(1)}.
+              Drag a player onto a court, or tap a player then a court (eligible: NTRP {(p.teamLevel - 0.5).toFixed(1)} or {p.teamLevel.toFixed(1)})
             </p>
             <ul className="space-y-1.5">
               {visible.map((c) => (
@@ -249,10 +249,10 @@ export function LineupBuilder(p: Props) {
                   />
                 </li>
               ))}
-              {!visible.length && <li className="py-3 text-center text-sm text-muted">No players match.</li>}
+              {!visible.length && <li className="py-3 text-center text-sm text-muted">No players match</li>}
             </ul>
             {benched.length > 0 && filter !== "all" && (
-              <p className="text-xs text-muted">{benched.length} more not shown (unavailable or no answer). Switch to “Everyone” to see them.</p>
+              <p className="text-xs text-muted">{benched.length} more hidden (switch to “Everyone” to see unavailable or unanswered players)</p>
             )}
           </div>
         </section>
@@ -324,7 +324,7 @@ export function LineupBuilder(p: Props) {
       </div>
 
       <p className="text-xs text-muted">
-        Publishing texts each player their line and partner with a confirm link. After that, only players whose spot changed hear about it again.
+        Publishing sends each player their line and partner to confirm, and future updates only go to players whose spot changed
       </p>
       <ScoreSheet {...p} slots={slots} />
     </ActionForm>
@@ -496,7 +496,7 @@ function ScoreSheet(p: Props & { slots: Slots }) {
       <summary className="h2 cursor-pointer">Score sheet and desk list</summary>
       <div className="mt-2 space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <p className="muted">Enter this lineup on the official score sheet at the start of the match.</p>
+          <p className="muted">Copy this onto the official score sheet before the match</p>
           <CopyButton text={text} />
         </div>
         <pre className="overflow-x-auto rounded-lg bg-subtle p-3 text-xs">{text}</pre>

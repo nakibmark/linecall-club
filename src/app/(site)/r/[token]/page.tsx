@@ -69,8 +69,8 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     return (
       <div className="mx-auto max-w-md space-y-1 pt-6">
         <ForgetPlayerPage />
-        <p className="text-xl font-semibold">This link has expired.</p>
-        <p className="muted">Reply to the latest text from Line Call Club, or ask your captain for a new link.</p>
+        <p className="text-xl font-semibold">This link has expired</p>
+        <p className="muted">Reply to your latest text from Line Call Club, or ask your captain for a fresh link</p>
       </div>
     );
   }
@@ -132,7 +132,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                   <Tick />
                 </SubmitButton>
               ))}
-              <p className="text-sm text-muted">{mine?.answer ? "Thanks! You can change your answer." : `${first}, tap your answer.`}</p>
+              <p className="text-sm text-muted">{mine?.answer ? "Saved, and you can change your answer anytime" : `Tap your answer, ${first}`}</p>
             </form>
           ) : (
             <form action={broadcastAnswerAction}>
@@ -219,7 +219,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                   Can&apos;t make it <Tick />
                 </SubmitButton>
               </form>
-              {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain has been told and may find a sub.</p>}
+              {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain was notified and may find a sub</p>}
             </>
           )}
         </div>
@@ -262,10 +262,10 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       {remember}
       {t.demo && (
         <p className="rounded-xl bg-subtle px-4 py-3 text-sm">
-          <span className="font-medium">Demo:</span> this is what {first} sees after tapping the link in a text.
-          Answers you give here show up on your team.{" "}
+          <span className="font-medium">Demo:</span> this is what {first} sees from a text link, and answers you tap
+          here update your team.{" "}
           <Link href={`/teams/${t.id}/availability`} className="font-medium underline underline-offset-4">
-            Back to the captain view
+            Back to captain view
           </Link>
         </p>
       )}

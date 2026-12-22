@@ -35,7 +35,7 @@ export default async function Preferences() {
       <section className="card" aria-labelledby="name-heading">
         <h2 id="name-heading" className="h2">Name</h2>
         <p className="muted mt-1 mb-5">
-          Your name appears in messages to your team and in the lineup.
+          Shown in team messages and lineups
         </p>
         <ActionForm action={saveMyNameAction} keepValues>
           <label className="sr-only" htmlFor="my-name">Your name</label>
@@ -48,7 +48,7 @@ export default async function Preferences() {
       <section className="card" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading" className="h2">Appearance</h2>
         <p className="muted mt-1 mb-5">
-          Choose light or dark mode, or follow your device’s setting.
+          Pick light or dark, or match your device
         </p>
         <ActionForm action={saveColorModeAction}>
           <div role="group" aria-labelledby="appearance-heading" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
@@ -78,7 +78,7 @@ export default async function Preferences() {
       <section className="card" aria-labelledby="theme-heading">
         <h2 id="theme-heading" className="h2">Theme</h2>
         <p className="muted mt-1 mb-5">
-          Your theme applies across all your teams and devices.
+          Applies across all your teams and devices
         </p>
         <ActionForm action={saveThemeAction}>
           <div role="group" aria-labelledby="theme-heading" className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">

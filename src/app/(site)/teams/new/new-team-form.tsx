@@ -123,7 +123,7 @@ export function NewTeamForm() {
           <div>
             <h2 id="tennislink-import-heading" className="h2">Paste from TennisLink</h2>
             <p className="muted">
-              Copy one or more teams from My Teams or Team Summary to fill the form below.
+              Copy one or more teams from My Teams or Team Summary to fill the form below
             </p>
           </div>
           {pasteText && (
@@ -150,7 +150,7 @@ export function NewTeamForm() {
         {parsedTeams.length > 1 && (
           <div className="space-y-2">
             <p className="text-sm font-medium">
-              Found {parsedTeams.length} teams — pick one to fill the form:
+              Found {parsedTeams.length} teams, pick one to fill the form
             </p>
             <div className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-card">
               {parsedTeams.map((t, i) => {
@@ -185,13 +185,13 @@ export function NewTeamForm() {
 
         {pasteText.trim() && parsedTeams.length === 0 && (
           <p className="muted" role="status">
-            Couldn&apos;t read a TennisLink team from that yet — include the team name and league line.
+            Couldn&apos;t read a TennisLink team from that yet (include the team name and league line)
           </p>
         )}
 
         {importedLabel && (
           <div className="space-y-1 text-sm" role="status">
-            <p className="text-muted">Filled from {importedLabel}. Review any fields below before creating.</p>
+            <p className="text-muted">Filled from {importedLabel}, give the fields below a quick check before creating</p>
             {importNotes.map((note) => (
               <p key={note} className="text-no">{note}</p>
             ))}

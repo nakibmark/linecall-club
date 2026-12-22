@@ -7,12 +7,12 @@ import type { CalendarScope } from "@/db/schema";
 import type { SubscriptionInfo } from "@/lib/calendar/subscriptions";
 
 const options: Record<CalendarScope, [string, string]> = {
-  team: ["Team schedule", "Every match, practice, clinic and social event for this team."],
-  matches: ["Matches only", "All home and away matches for this team."],
-  other: ["Practices & other events", "Practices, clinics and social events for this team."],
-  "all-teams": ["All teams I captain", "Every event for teams you currently captain or co-captain."],
-  personal: ["My schedule", "Matches you’re listed for and other events you’ve said yes to. Declined matches drop off."],
-  "player-team": ["Team schedule", "Every team event, even when you’re not playing."],
+  team: ["Team schedule", "Every match, practice, clinic, and social event"],
+  matches: ["Matches only", "Home and away matches for this team"],
+  other: ["Practices & other events", "Practices, clinics, and social events"],
+  "all-teams": ["All teams I captain", "Every event across the teams you captain or co-captain"],
+  personal: ["My schedule", "Matches you’re listed for plus events you said yes to (declined matches drop off)"],
+  "player-team": ["Team schedule", "Every team event, even when you aren’t playing"],
 };
 
 function CalendarLink({ url }: { url: string }) {
@@ -20,21 +20,21 @@ function CalendarLink({ url }: { url: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(url);
-      setStatus("Link copied.");
+      setStatus("Link copied");
     } catch {
-      setStatus("Select and copy the link above.");
+      setStatus("Select and copy the link above");
     }
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium">Save this private link now. It’s shown only once.</p>
+      <p className="text-sm font-medium">Copy this private link now, since it’s only shown once</p>
       <input aria-label="Private calendar URL" className="input min-h-11 text-base" value={url} readOnly onFocus={e => e.target.select()} />
       <div className="flex flex-wrap items-center gap-2">
         <a className="btn-primary min-h-11" href={url.replace(/^https?:/, "webcal:")} referrerPolicy="no-referrer">Apple Calendar</a>
         <button className="btn min-h-11" type="button" onClick={copy}><Copy className="size-4" aria-hidden />Copy link</button>
         <span role="status" className="text-sm">{status}</span>
       </div>
-      <p className="muted">In Google Calendar on a computer, choose Other calendars → From URL. In Outlook, choose Add calendar → Subscribe from web. Paste the link there.</p>
+      <p className="muted">Paste it into Google Calendar (Other calendars → From URL on desktop) or Outlook (Add calendar → Subscribe from web)</p>
     </div>
   );
 }
@@ -92,7 +92,7 @@ export function CalendarSubscribe(props: Props) {
             {active ? (
               <>
                 <input type="hidden" name="id" value={active.id} />
-                <p className="muted">Link active until {active.expiresAt.toISOString().slice(0, 10)}. To replace it, revoke it first.</p>
+                <p className="muted">Active until {active.expiresAt.toISOString().slice(0, 10)} (revoke it first if you want a new one)</p>
                 <button type="submit" name="intent" value="revoke" disabled={pending} className="btn min-h-11"
                   onClick={e => { if (!window.confirm(`Stop updates for every device using this ${label} link?`)) e.preventDefault(); }}>
                   Revoke link
@@ -101,12 +101,12 @@ export function CalendarSubscribe(props: Props) {
             ) : (
               <>
                 <input type="hidden" name="scope" value={scope} />
-                <p className="muted">Anyone with the link can read this calendar. It expires in one year, and you can revoke it anytime.</p>
+                <p className="muted">Anyone with the link can view this calendar; it expires after a year and can be revoked anytime</p>
                 <button type="submit" name="intent" value="create" disabled={pending} className="btn-primary min-h-11 w-full">Create private link</button>
               </>
             )}
           </form>
-          <p className="muted border-t border-line pt-3">Your calendar refreshes automatically. Changes can take a day or more to appear.</p>
+          <p className="muted border-t border-line pt-3">Calendars refresh automatically, though updates can take up to a day to appear</p>
         </div>
       </dialog>
     </div>

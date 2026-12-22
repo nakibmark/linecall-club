@@ -132,7 +132,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
             <summary className="cursor-pointer text-sm font-medium">Paste a whole schedule instead</summary>
             <ActionForm action={addScheduleAction} className="mt-3 space-y-3" resetOnSuccess>
               <input type="hidden" name="teamId" value={teamId} />
-              <p className="muted">One match per line. &quot;vs&quot; is home, &quot;at&quot; or &quot;@ venue&quot; is away.</p>
+              <p className="muted">One match per line, using &quot;vs&quot; for home and &quot;at&quot; or &quot;@ venue&quot; for away</p>
               <textarea name="schedule" rows={6} className="input font-mono text-xs pointer-coarse:text-base" placeholder={"1/8 7:30pm vs Glastonbury @ home\nSat 1/16 3pm at Wethersfield (Wethersfield Tennis Club)"} required aria-label="Schedule to paste" />
               <SubmitButton>Add matches</SubmitButton>
             </ActionForm>
@@ -153,7 +153,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         </ul>
       ) : (
         <EmptyState title="No events match these filters" action={<Link href={href({ add: kind === "all" ? "match" : kind }) + "#add-event"} className="btn-primary">Add an event</Link>}>
-          {events.length ? "Try another type, location or time range." : "Add your league matches, practices and clinics to get started."}
+          {events.length ? "Try another type, location, or time range" : "Add your league matches, practices, and clinics to get started"}
         </EmptyState>
       )}
     </div>
@@ -297,14 +297,14 @@ function EventRow({
                 <option value="cancelled">Cancelled</option>
               </select>
             </div>
-            <p className="muted">Changing the time, location or cancelling an upcoming event notifies affected players.</p>
+            <p className="muted">Changing the time or location, or cancelling an upcoming event, notifies affected players</p>
             <SubmitButton>Save changes</SubmitButton>
           </ActionForm>
           {hasHistory ? (
             <p className="muted mt-3 text-xs">
               {e.status === "cancelled"
-                ? "This event has answers, a lineup or results, so it stays cancelled to keep its history."
-                : "This event has answers, a lineup or results, so it can\u2019t be deleted. Set Status to Cancelled instead."}
+                ? "Stays cancelled to keep its answers, lineup, or results history"
+                : "Can\u2019t delete once an event has answers, a lineup, or results (set Status to Cancelled instead)"}
             </p>
           ) : (
             <ActionForm action={deleteMatchAction} className="mt-3">

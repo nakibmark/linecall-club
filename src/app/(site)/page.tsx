@@ -77,7 +77,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
         <ActionForm action={saveMyNameAction} className="card space-y-3">
           <div>
             <label className="label" htmlFor="my-name">What should players call you?</label>
-            <p className="muted">Your name appears in messages to your team and in the lineup. You can change it later in Preferences.</p>
+            <p className="muted">Shown in team messages and lineups (change anytime in Preferences)</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <input id="my-name" name="name" className="input max-w-xs" autoComplete="name" required maxLength={80} placeholder="First and last name" />
@@ -87,7 +87,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
       )}
       {teams.length === 0 && (
         <div className="card">
-          <p>You&apos;re not on any teams yet. Create one to get started.</p>
+          <p>No teams yet — create one to get started</p>
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -133,8 +133,8 @@ function SignIn({ expired }: { expired: boolean }) {
       <div className="space-y-3">
         <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">Who can play Saturday?</h1>
         <p className="text-muted">
-          Line Call Club asks your team for you. Players answer with one tap or a Y/N text, with no app and no password.
-          Reminders go only to the people who haven&apos;t answered, and you build the lineup from a live grid.
+          Line Call Club handles the weekly availability chase for you. Players reply with one tap or a Y/N text
+          (no app, no password), reminders only nudge people who haven&apos;t answered, and you build the lineup from a live grid.
         </p>
         <ul className="space-y-1 text-sm">
           <li>✓ USTA lines: S1, S2, D1, D2, D3</li>
@@ -146,15 +146,15 @@ function SignIn({ expired }: { expired: boolean }) {
         {local && (
           <ActionForm action={startDemoAction} className="group-box mb-6 space-y-2 py-4">
             <h2 className="h2">Try a season in progress</h2>
-            <p className="muted">Start with results, availability replies and a lineup. Each run creates a separate team.</p>
+            <p className="muted">Spin up a separate sample team with results, replies, and a draft lineup</p>
             <input type="hidden" name="code" value="local-season" />
             <SubmitButton>Start fresh as captain</SubmitButton>
           </ActionForm>
         )}
         <h2 className="h2 mb-1">Captains, sign in</h2>
         {passkeys && <PasskeySignIn config={passkeys} />}
-        <p className="muted mb-4">{local ? "Use this account to keep working with Riverbend Aces. Your link will appear here." : "Enter the email address you were invited with. We'll send you a sign-in link."}</p>
-        {expired && <p className="mb-3 text-sm text-no">That link has expired or was already used. Request a new one.</p>}
+        <p className="muted mb-4">{local ? "Sign in with this account to keep working with Riverbend Aces (the link shows up right here)" : "We'll email a sign-in link to the address you were invited with"}</p>
+        {expired && <p className="mb-3 text-sm text-no">That link expired or was already used, so request a fresh one below</p>}
         <ActionForm action={loginAction} className="space-y-3">
           <div>
             <label className="label" htmlFor="email">

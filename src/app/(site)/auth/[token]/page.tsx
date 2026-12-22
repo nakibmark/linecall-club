@@ -29,7 +29,7 @@ async function ConfirmSignIn({ params }: Pick<PageProps<"/auth/[token]">, "param
   if (!row) {
     return (
       <div className="card mx-auto max-w-md">
-        <p>This sign-in link has expired or was already used.</p>
+        <p>This sign-in link has expired or was already used</p>
         <Link href="/" className="btn mt-3">
           Get a new link
         </Link>

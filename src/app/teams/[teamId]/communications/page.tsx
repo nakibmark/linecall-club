@@ -68,7 +68,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
     <div className="space-y-10">
       <PageHeader
         title="Communications"
-        description="Announcements, newsletters, surveys and RSVP pushes to the whole team, by text and email."
+        description="Announcements, newsletters, surveys, and RSVP pushes to the whole team by text and email"
         actions={
           <Menu
             triggerClassName="btn-primary list-none"
@@ -94,8 +94,8 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
 
       {done && (
         <p role="status" className="group-box py-3 text-sm">
-          {done.startsWith("sent-") ? `Sent to ${done.slice(5)} player${done.slice(5) === "1" ? "" : "s"}.` : done === "scheduled" ? "Scheduled. It goes out within about half an hour of that time." : "Draft saved."}
-          {showOutbox && done.startsWith("sent-") && !providers.sms && !providers.email ? " Texting and email aren't connected yet, so the messages are in the Outbox." : ""}
+          {done.startsWith("sent-") ? `Sent to ${done.slice(5)} player${done.slice(5) === "1" ? "" : "s"}` : done === "scheduled" ? "Scheduled to go out within about half an hour of that time" : "Draft saved"}
+          {showOutbox && done.startsWith("sent-") && !providers.sms && !providers.email ? " (stored in the Outbox while texting and email are disconnected)" : ""}
         </p>
       )}
 
@@ -148,7 +148,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                   <select id="b-event" name="matchId" defaultValue={editing?.broadcast.matchId ?? upcoming[0]?.id} className="input" required>
                     {upcoming.map((e) => <option key={e.id} value={e.id}>{shortWhen(e.startsAt, tz)} {eventName(e)}</option>)}
                   </select>
-                  <p className="mt-1 text-xs text-muted">Sends the standard “can you make it?” message with one-tap answers to everyone who hasn&apos;t answered yet.</p>
+                  <p className="mt-1 text-xs text-muted">Sends the standard “can you make it?” message with one-tap answers to everyone who hasn&apos;t answered yet</p>
                 </div>
               ) : null}
               <div>
@@ -185,7 +185,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                 <label className="label" htmlFor="b-when">Schedule for <span className="font-normal text-muted">(to schedule)</span></label>
                 <input id="b-when" type="datetime-local" name="scheduledFor" defaultValue={editing?.broadcast.scheduledFor ? toLocalInput(editing.broadcast.scheduledFor, tz) : ""} className="input" />
               </div>
-              <p className="text-xs text-muted">Goes to all {roster.length} active players{composeKind === "rsvp" ? " who haven't answered" : ""}. Each person gets it once.</p>
+              <p className="text-xs text-muted">Sends once to all {roster.length} active players{composeKind === "rsvp" ? " who haven't answered" : ""}</p>
               <div className="flex flex-wrap gap-2">
                 <SubmitButton name="intent" value="send">Send now</SubmitButton>
                 <SubmitButton className="btn" name="intent" value="schedule">Schedule</SubmitButton>
@@ -227,10 +227,10 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
               </table>
             </div>
           ) : (
-            <p className="pb-4 text-sm text-muted">Send a broadcast to see delivery and engagement here.</p>
+            <p className="pb-4 text-sm text-muted">Send a broadcast to see delivery and engagement here</p>
           )}
           <p className="border-t border-line pt-3 text-xs text-muted">
-            “Opened” means the player opened their personal link. Email open pixels and SMS delivery receipts aren&apos;t tracked yet; those need provider webhooks once texting and email are connected.
+            “Opened” counts players who opened their personal link (email open pixels and SMS delivery receipts need provider webhooks once connected)
           </p>
         </section>
       ) : (
@@ -307,7 +307,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                 title={list.length ? "Nothing in this view" : "No broadcasts yet"}
                 action={<Link href={`${base}?new=announcement#compose`} className="btn-primary">Create a broadcast</Link>}
               >
-                Announcements, newsletters, surveys and RSVP pushes go to the whole team by text and email, with response tracking.
+                Announcements, newsletters, surveys, and RSVP pushes go to the whole team by text and email with response tracking
               </EmptyState>
             )}
           </section>
@@ -349,7 +349,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                           </li>
                         ))}
                     </ul>
-                    {tracked.recipients.every((r) => r.state === "responded" || r.state === "opened") && <p className="text-sm text-muted">Everyone has responded.</p>}
+                    {tracked.recipients.every((r) => r.state === "responded" || r.state === "opened") && <p className="text-sm text-muted">Everyone has responded</p>}
                   </div>
                   {tracked.recipients.some((r) => r.state === "pending" || r.state === "unopened") && (
                     <ActionForm action={pingAction}>

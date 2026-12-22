@@ -54,7 +54,7 @@ export default async function Settings({
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        description="Team format, home courts, reminder timing, championship eligibility and fees."
+        description="Team format, home courts, reminder timing, championship eligibility, and fees"
       />
       <ActionForm
         action={updateTeamSettingsAction}
@@ -86,27 +86,27 @@ export default async function Settings({
           {num(
             "askDaysAhead",
             "Ask this many days ahead",
-            "Each match is asked automatically this far out.",
+            "Automatically asks about each match this far out",
           )}
           {num(
             "firstReminderAfterHours",
             "First reminder after (hours)",
-            "Only to players who haven't answered.",
+            "Only goes to players who haven't answered",
           )}
           {num(
             "finalReminderHoursBefore",
             "Final reminder (hours before match)",
-            "Last nudge to anyone still silent.",
+            "Last nudge to anyone still silent",
           )}
           {num(
             "captainAlertHoursBefore",
             "Alert me if lineup isn't full (hours before)",
-            "Defaulting 48+ hours ahead avoids court fees.",
+            "Defaulting 48+ hours ahead avoids court fees",
           )}
           {num(
             "matchFee",
             "Match fee per player ($)",
-            "Shown in lineup messages and the desk list.",
+            "Shown in lineup messages and the desk list",
           )}
         </div>
 
@@ -114,8 +114,8 @@ export default async function Settings({
           <div>
             <h2 id="elig-h" className="h2">Championship eligibility</h2>
             <p className="muted">
-              USTA match requirements vary by section for Districts and Sectionals and are uniform for Nationals (Reg 2.03A).
-              {t.section ? ` Pre-filled from ${[t.section, t.district].filter(Boolean).join(" · ")}.` : ""}
+              Match minimums vary by section for Districts and Sectionals and are uniform for Nationals under USTA Reg 2.03A
+              {t.section ? ` (pre-filled from ${[t.section, t.district].filter(Boolean).join(" · ")})` : ""}
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -183,7 +183,7 @@ export default async function Settings({
             </table>
           </div>
           <p className="text-xs text-muted">
-            Retired matches count for both sides. Defaults given never count. Nationals counts local, District and Sectional matches played on this team.
+            Retired matches count for both sides, defaults given never count, and Nationals counts local, District, and Sectional matches on this team
           </p>
 
           <fieldset className="space-y-2 border-t border-line pt-4">
@@ -205,7 +205,7 @@ export default async function Settings({
               </label>
             </div>
             <p className="text-xs text-muted">
-              Normally bumped players may finish local Early Start play, but cannot advance to Nationals at the lower level. Players rated clearly above level or dynamically DQ&apos;d are ineligible immediately.
+              Normally bumped players can finish local Early Start play but can&apos;t advance to Nationals at the lower level; players rated clearly above level or dynamically DQ&apos;d are ineligible right away
             </p>
           </fieldset>
         </section>

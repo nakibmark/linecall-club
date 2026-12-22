@@ -73,7 +73,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
     <div className="space-y-10 [&_.btn]:border-muted/50">
       <PageHeader
         title="Roster & Stats"
-        description="Player ratings, season performance, championship eligibility, history and private notes."
+        description="Player ratings, season stats, championship eligibility, history, and private notes"
         actions={
           <>
             <Link href={`/teams/${teamId}/roster?add=1#add-players`} className="btn-primary">
@@ -114,7 +114,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
           <ActionForm action={addRosterAction} className="space-y-3" resetOnSuccess>
             <h2 className="h2">Paste a roster</h2>
             <input type="hidden" name="teamId" value={teamId} />
-            <p className="muted">One player per line: name, mobile, email and NTRP in any order. Copy straight from TeamReach or a spreadsheet.</p>
+            <p className="muted">Paste one player per line from TeamReach or a spreadsheet (name, mobile, email, and NTRP in any order)</p>
             <textarea name="roster" rows={5} className="input font-mono text-xs pointer-coarse:text-base" aria-label="Roster to paste" placeholder={"Dan Reyes, 860-555-0101, dan@example.com, 3.0C\nKevin Liu, 860-555-0104, 2.5C"} required />
             <SubmitButton>Add players</SubmitButton>
           </ActionForm>
@@ -214,7 +214,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                     ))}
                   </ul>
                 ) : (
-                  <p className="muted">No results with {selected.p.name.split(" ")[0]} yet this season.</p>
+                  <p className="muted">No results for {selected.p.name.split(" ")[0]} yet this season</p>
                 ))}
               {ptab === "contact" && (
                 <div className="space-y-2 text-sm">
@@ -229,7 +229,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                   </div>
                   <p className="text-muted">
                     Team messages go by {selected.p.channel === "sms" ? "text" : "email"}
-                    {selected.p.smsOptOut ? " (opted out of texts)" : ""}. USTA membership expires {selected.ms.ustaExpires ?? "(not entered)"}.
+                    {selected.p.smsOptOut ? " (opted out of texts)" : ""} · USTA membership expires {selected.ms.ustaExpires ?? "not entered"}
                   </p>
                 </div>
               )}
@@ -251,7 +251,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                   <input type="hidden" name="personId" value={selected.p.id} />
                   <Field id="f-name" label="Name"><input id="f-name" name="name" defaultValue={selected.p.name} className="input" /></Field>
                   {contactLocked && (
-                    <p className="muted sm:col-span-2">Contact details and delivery preferences are read-only for shared profiles and signed-in accounts.</p>
+                    <p className="muted sm:col-span-2">Contact details and delivery preferences are read-only for shared profiles and signed-in accounts</p>
                   )}
                   <Field id="f-phone" label="Mobile"><input id="f-phone" disabled={contactLocked} name="phone" defaultValue={selected.p.phone ?? ""} className="input" /></Field>
                   <Field id="f-email" label="Email"><input id="f-email" disabled={contactLocked} name="email" defaultValue={selected.p.email ?? ""} className="input" /></Field>
@@ -381,7 +381,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
         )}
         </>
       ) : (
-        <EmptyState title="No players yet">Add players above to build your roster.</EmptyState>
+        <EmptyState title="No players yet">Add players above to build your roster</EmptyState>
       )}
     </div>
   );
