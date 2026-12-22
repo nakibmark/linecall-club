@@ -165,6 +165,32 @@ export async function recordResponse(db: DB, input: ResponseInput) {
   return result.changed ? { changed: true, previous: result.previous } : { changed: false };
 }
 
+/** An answer that can't be accepted, with a reason to show the player. Trying again won't help. */
+export class AnswerRefusedError extends Error {}
+
+/**
+ * Record an answer from a one-tap link. The link's token is the only
+ * authorization, so the match is checked against the token's team (and match,
+ * for lineup links). Safe to repeat: the same answer twice changes nothing.
+ */
+export async function answerFromLink(db: DB, input: { token: string; matchId: string; response: Response; note?: string | null }) {
+  const tok = await resolveToken(db, input.token);
+  if (!tok) throw new AnswerRefusedError("This link has expired. Ask your captain for a new one.");
+  const [m] = await db.select().from(match).where(eq(match.id, input.matchId));
+  if (!m || m.teamId !== tok.teamId) throw new AnswerRefusedError("That match isn't on this team.");
+  if (m.status === "cancelled") throw new AnswerRefusedError("This event was cancelled.");
+  if (tok.kind === "lineup") {
+    if (tok.matchId !== m.id) throw new AnswerRefusedError("Wrong match");
+    await setSlotConfirmation(db, m.id, tok.personId, input.response === "yes" ? "confirmed" : "declined", "web");
+  } else if (tok.kind === "availability") {
+    await recordResponse(db, { matchId: m.id, personId: tok.personId, response: input.response, source: "web", note: input.note ?? null });
+  } else {
+    // Broadcast links only grant reading and answering that broadcast (ADR 0006).
+    throw new AnswerRefusedError("This link can't record availability.");
+  }
+  await db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id));
+}
+
 export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: string, line: string) {
   const [m] = await db.select().from(match).where(eq(match.id, matchId));
   if (!m) return;

@@ -48,7 +48,7 @@ The first launch seeds `.data/local-season` once. For a clean database, stop the
 | USTA formats, NTRP eligibility (level or 0.5 below the team), bottom-up defaults | `src/lib/usta.ts` |
 | Lineup checks, suggestions, score sheet text | `src/lib/lineup.ts`, `src/lib/lineup-service.ts` |
 | Paste parsers for rosters, schedules and SMS replies | `src/lib/parse.ts` |
-| One-tap answer page (no login) | `src/app/r/[token]` |
+| One-tap answer page (no login) | `src/app/(site)/r/[token]`, `src/components/answer-deck.tsx`, `src/lib/answer-deck.ts` |
 | Twilio inbound webhook / scheduled cron | `src/app/api/sms/inbound`, `src/app/api/cron` |
 
 One-tap links carry a random token (only its SHA-256 is stored). Opening a link never records anything by itself: the page submits the answer from the browser, so email scanners that prefetch links can't create phantom answers.

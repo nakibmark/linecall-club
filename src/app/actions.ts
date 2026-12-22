@@ -12,7 +12,6 @@ import {
   lineupDraft,
   match,
   membership,
-  responseToken,
   team,
   type BroadcastKind,
   type EventKind,
@@ -32,13 +31,12 @@ import {
 } from "@/lib/auth";
 import { createDemoTeam, demoCodeMatches, demoPlayerLink, demoTeamCap, demoTeamCount } from "@/lib/demo";
 import {
+  answerFromLink,
   handleInboundSms,
   recordResponse,
   remindNow,
-  resolveToken,
   runScheduled,
   sendAsks,
-  setSlotConfirmation,
 } from "@/lib/availability";
 import {
   LINEUP_RESULTS_LOCKED,
@@ -453,28 +451,12 @@ export async function captainSetAnswerFormAction(_: FormState, fd: FormData): Pr
   return { message: "Saved." };
 }
 
-/** One-tap / web answer from a player, authorized by their link token. */
+/** Lineup confirmation from a player, authorized by their link token. Availability answers go to /api/answer. */
 export async function playerAnswerAction(fd: FormData) {
   const token = str(fd, "token");
-  const db = await getDb();
-  const tok = await resolveToken(db, token);
-  if (!tok) throw new Error("This link has expired. Ask your captain for a new one.");
-  const matchId = str(fd, "matchId");
   const response = str(fd, "response") as Response;
   if (!RESPONSES.includes(response)) throw new Error("Bad answer");
-  const [m] = await db.select().from(match).where(eq(match.id, matchId));
-  if (!m || m.teamId !== tok.teamId) throw new Error("That match isn't on this team.");
-  if (m.status === "cancelled") throw new Error("This event was cancelled.");
-  if (tok.kind === "lineup") {
-    if (tok.matchId !== matchId) throw new Error("Wrong match");
-    await setSlotConfirmation(db, matchId, tok.personId, response === "yes" ? "confirmed" : "declined", "web");
-  } else if (tok.kind === "availability") {
-    await recordResponse(db, { matchId, personId: tok.personId, response, source: "web", note: str(fd, "note") || null });
-  } else {
-    // Broadcast links only grant reading and answering that broadcast (ADR 0006).
-    throw new Error("This link can't record availability.");
-  }
-  await db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id));
+  await answerFromLink(await getDb(), { token, matchId: str(fd, "matchId"), response, note: str(fd, "note") || null });
   revalidatePath(`/r/${token}`);
 }
 

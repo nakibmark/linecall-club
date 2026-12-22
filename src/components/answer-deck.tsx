@@ -1,0 +1,404 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { Response } from "@/db/schema";
+import { AnswerQueue, DECK_COOKIE, deckOrder, postAnswer, type DeckState } from "@/lib/answer-deck";
+import { CHOICE, Tick } from "./choice";
+import { cn } from "./kit";
+import { MiniMonth } from "./mini-month";
+
+export type AnswerCard = {
+  id: string;
+  isMatch: boolean;
+  /** YYYY-MM-DD, "Saturday, January 9", "Sat, Jan 9" and "6:00 PM" in the team's time zone. */
+  day: string;
+  date: string;
+  shortDate: string;
+  time: string;
+  name: string;
+  place: string;
+  answer: Response | null;
+};
+
+const CHOICES = [
+  ["yes", "Yes"],
+  ["maybe", "If needed"],
+  ["no", "No"],
+] as const satisfies readonly (readonly [Response, string])[];
+const LABEL = Object.fromEntries(CHOICES) as Record<Response, string>;
+
+/** How long an answered card stays put. Short, to keep up with someone answering several in a row. */
+const HOLD_MS = 350;
+/**
+ * An answer tapped in an email shows up here for the first time, on a page the
+ * player is still taking in. Its card stays this long after the answer is saved.
+ */
+const HOLD_LINK_MS = 2000;
+/** The next card ignores taps this long as it comes up, so a double tap can't answer it too. */
+const LAND_MS = 240;
+const EASE = "cubic-bezier(0.3, 0.7, 0.2, 1)";
+
+/** Cards further back than this hide exactly behind the last visible edge. */
+const VISIBLE_BEHIND = 2;
+const stacked = (depth: number) => {
+  const d = Math.min(depth, VISIBLE_BEHIND);
+  return `translateY(${d * 14}px) scale(${1 - d * 0.05})`;
+};
+
+const cardsIn = (list: HTMLUListElement | null) => [...(list?.children ?? [])] as HTMLElement[];
+
+function mostlyBelowTop(el: HTMLElement) {
+  const { top, bottom } = el.getBoundingClientRect();
+  return top + bottom > 0;
+}
+
+function remember(state: DeckState) {
+  const secure = window.location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `${DECK_COOKIE}=${encodeURIComponent(JSON.stringify(state))}; Path=${window.location.pathname}; Max-Age=34560000; SameSite=Lax${secure}`;
+}
+
+/**
+ * The events a player still has to answer, as a stack of cards. Answering
+ * slides the card to the back and brings up the next one. Tapping the stack
+ * spreads the cards out. The page never reloads or refreshes itself, and
+ * `start` puts it back as it was if the phone does (see lib/answer-deck.ts).
+ */
+export function AnswerDeck({
+  token,
+  first,
+  cards,
+  start,
+  tap,
+  missed,
+  children,
+}: {
+  token: string;
+  first: string;
+  /** Every upcoming event, by date. */
+  cards: AnswerCard[];
+  start: DeckState;
+  /** The answer in the message link that opened this page. */
+  tap?: { id: string; to: Response };
+  /** That link was for an event that can't be answered anymore. */
+  missed?: boolean;
+  /** Shown between the stack and the events answered before. */
+  children?: React.ReactNode;
+}) {
+  const [queue] = useState(() => new AnswerQueue((id, to) => postAnswer(token, id, to), start.unsaved));
+  const { unsaved, saved, failing, refused } = useSyncExternalStore(queue.subscribe, queue.get, queue.get);
+
+  const answerOf = (c: AnswerCard) => unsaved[c.id]?.to ?? saved[c.id] ?? c.answer;
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const answered = (id: string) => !!answerOf(byId.get(id)!);
+  // An answer that was turned down (say, the match was cancelled) doesn't hold up the stack.
+  const settled = (id: string) => answered(id) || refused?.id === id;
+  const waiting = cards.map((c) => c.id).filter((id) => !settled(id));
+  const othersWait = (id: string) => waiting.some((w) => w !== id);
+
+  const [front, setFront] = useState(start.front);
+  const [done, setDone] = useState(tap ? [...start.done.filter((id) => id !== tap.id), tap.id] : start.done);
+  const [spread, setSpread] = useState(start.expanded);
+  const [last, setLast] = useState(tap?.id);
+  const [leaving, setLeaving] = useState(tap && othersWait(tap.id) ? { id: tap.id, hold: HOLD_LINK_MS, untilSaved: true } : null);
+  const [landing, setLanding] = useState(false);
+
+  const order = deckOrder(cards.map((c) => c.id), settled, { front, done }).filter((id) => byId.has(id));
+  const expanded = spread && order.length > 1;
+  const inDeck = cards.filter((c) => order.includes(c.id));
+  const rest = cards.filter((c) => !order.includes(c.id));
+  const top = byId.get(order[0]);
+
+  const list = useRef<HTMLUListElement>(null);
+  /** Where the cards were before a change, so they can glide from there. */
+  const before = useRef<{ tops: Map<string, number>; toBack?: string; focus?: boolean } | null>(null);
+
+  function answer(id: string, to: Response) {
+    queue.put(id, to, answerOf(byId.get(id)!));
+    setLast(id);
+    if (!order.includes(id)) return;
+    setDone((d) => [...d.filter((x) => x !== id), id]);
+    if (expanded) return;
+    setFront(id);
+    // With nothing left to bring up, the card stays with its answer showing.
+    setLeaving(othersWait(id) ? { id, hold: HOLD_MS, untilSaved: false } : null);
+  }
+
+  /** Leave an answered card as it is and go on to one that's waiting. */
+  function skip(id: string) {
+    setDone((d) => [...d.filter((x) => x !== id), id]);
+    setLeaving({ id, hold: 0, untilSaved: false });
+  }
+
+  function toggle() {
+    before.current = { tops: new Map(cardsIn(list.current).map((el) => [el.dataset.card!, el.getBoundingClientRect().top])) };
+    setLeaving(null);
+    if (expanded && front && answered(front) && waiting.length) setFront(null);
+    setSpread(!expanded);
+  }
+
+  // An answered card waits a moment, then goes to the back. Only time on
+  // screen counts, so it can't leave while the player is in another app.
+  const saving = !!leaving?.untilSaved && !!unsaved[leaving.id] && !failing.includes(leaving.id);
+  useEffect(() => {
+    if (!leaving || saving) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const leave = () => {
+      const card = cardsIn(list.current).find((el) => el.dataset.card === leaving.id);
+      before.current = { tops: new Map(), toBack: leaving.id, focus: card?.contains(document.activeElement) };
+      setLeaving(null);
+      setFront(null);
+      setLanding(true);
+    };
+    const wait = () => {
+      clearTimeout(t);
+      if (document.visibilityState === "visible") t = setTimeout(leave, leaving.hold);
+    };
+    wait();
+    document.addEventListener("visibilitychange", wait);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", wait);
+    };
+  }, [leaving, saving]);
+  useEffect(() => {
+    if (!landing) return;
+    const t = setTimeout(() => setLanding(false), LAND_MS);
+    return () => clearTimeout(t);
+  }, [landing]);
+
+  useLayoutEffect(() => {
+    const from = before.current;
+    before.current = null;
+    if (!from || !list.current) return;
+    const items = cardsIn(list.current);
+    if (from.focus) items.find((el) => !el.inert)?.focus({ preventScroll: true });
+    if (!from.toBack && !expanded) {
+      const { top } = list.current.getBoundingClientRect();
+      if (top < 0) window.scrollBy(0, top - 160);
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    for (const el of items) {
+      if (el.dataset.card === from.toBack) {
+        // Up and out, then down behind the others.
+        const { transform, zIndex } = el.style;
+        el.animate(
+          [
+            { transform: "none", zIndex: 50, easing: "cubic-bezier(0.3, 0, 0.5, 1)" },
+            { transform: "translateY(-42%) scale(0.92)", zIndex: 50, offset: 0.45 },
+            { transform: "translateY(-42%) scale(0.92)", zIndex, offset: 0.451, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+            { transform, zIndex },
+          ],
+          { duration: 480 },
+        );
+      } else if (!from.toBack) {
+        const dy = (from.tops.get(el.dataset.card!) ?? 0) - el.getBoundingClientRect().top;
+        el.animate([{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: 380, easing: EASE });
+      }
+    }
+  }, [front, expanded]);
+
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    // Drop ?m=&a= so loading the page again doesn't repeat the answer over a
+    // later change, or bring that card back to the top.
+    if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
+    if (tap) queue.put(tap.id, tap.to, start.unsaved[tap.id]?.to ?? cards.find((c) => c.id === tap.id)?.answer ?? null);
+    // A browser puts back the scroll position of a tab it reloads. A Home
+    // Screen app that starts again opens at the top.
+    const items = cardsIn(list.current);
+    const at = items.find((el) => el.dataset.card === start.at);
+    if (at && at !== items[0] && window.scrollY === 0) at.scrollIntoView();
+  });
+
+  // Never fetch or reset anything on return; only finish sending answers.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") queue.retry();
+    };
+    queue.retry();
+    window.addEventListener("online", queue.retry);
+    window.addEventListener("pageshow", queue.retry);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      queue.stop();
+      window.removeEventListener("online", queue.retry);
+      window.removeEventListener("pageshow", queue.retry);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [queue]);
+
+  // Write down how the stack looks after every change, and once more as the
+  // player leaves (the last moment a phone promises us before it may drop the page).
+  useEffect(() => {
+    const note = () =>
+      remember({
+        front: (leaving ? waiting.find((id) => id !== leaving.id) : top?.id) ?? null,
+        done,
+        finished: !waiting.length,
+        expanded,
+        at: expanded ? (cardsIn(list.current).find(mostlyBelowTop)?.dataset.card ?? null) : null,
+        unsaved,
+      });
+    note();
+    document.addEventListener("visibilitychange", note);
+    return () => document.removeEventListener("visibilitychange", note);
+  });
+
+  const question = (expanded ? inDeck : top ? [top] : []).every((c) => c.isMatch) ? "Can you play" : "Can you make it";
+  const count = waiting.length;
+  const noun = cards.every((c) => c.isMatch || !waiting.includes(c.id)) ? "match" : "event";
+  const said = (id: string | undefined) => {
+    const c = id ? byId.get(id) : undefined;
+    const a = c && answerOf(c);
+    return a ? { answer: LABEL[a], date: c.shortDate } : null;
+  };
+  const lastSaid = said(last);
+  const failed = said(failing[0]);
+
+  if (!top) {
+    return (
+      <>
+        <p className="text-xl font-semibold">Nothing coming up right now.</p>
+        {children}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <section aria-labelledby="ask-h" className="space-y-4">
+        <div className="space-y-1.5">
+          <h1 id="ask-h" className="text-[2rem] leading-tight font-semibold tracking-[-0.03em]">
+            {count || refused ? `${question}, ${first}?` : `You’re all set, ${first}.`}
+          </h1>
+          <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
+            <div>
+              <p className="text-muted">
+                {count === 0 ? "You can change an answer here any time." : count === 1 ? `1 ${noun} needs your answer.` : `${count} ${noun}${noun === "match" ? "es" : "s"} need your answer.`}
+              </p>
+              <div role="status">
+                {failed ? (
+                  <p>
+                    Still trying to save{" "}
+                    {failing.length > 1 ? (
+                      `${failing.length} answers.`
+                    ) : (
+                      <>
+                        <b className="font-semibold">{failed.answer}</b> for {failed.date}.
+                      </>
+                    )}
+                  </p>
+                ) : lastSaid && !refused ? (
+                  <p>
+                    {last && unsaved[last] ? "Saving" : "✓ Saved"} <b className="font-semibold">{lastSaid.answer}</b> for {lastSaid.date}.
+                  </p>
+                ) : missed ? (
+                  <p>That event was cancelled or has already started, so your answer wasn’t recorded.</p>
+                ) : null}
+              </div>
+              {refused && (
+                <p role="alert" className="text-no">
+                  Your answer for {byId.get(refused.id)?.shortDate} wasn’t saved. {refused.error}
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 gap-2">
+              {!expanded && !leaving && answered(top.id) && waiting.length > 0 && (
+                <button type="button" className="btn min-h-11" onClick={() => skip(top.id)}>
+                  Next
+                </button>
+              )}
+              {order.length > 1 && (
+                <button type="button" className="btn min-h-11" aria-expanded={expanded} aria-controls="deck" onClick={toggle}>
+                  {expanded ? "Stack them" : `See all ${order.length}`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <ul
+          id="deck"
+          ref={list}
+          onClick={(e) => {
+            if (expanded || order.length < 2) return;
+            // Anywhere on the stack opens it, except on and between the answers.
+            if (!(e.target instanceof Element && e.target.closest("[data-answers]"))) toggle();
+          }}
+          style={{ paddingBottom: expanded ? 0 : Math.min(order.length - 1, VISIBLE_BEHIND) * 14 }}
+          className={cn("relative isolate grid", expanded ? "gap-4" : order.length > 1 && "cursor-pointer")}
+        >
+          {inDeck.map((c) => {
+            const depth = order.indexOf(c.id);
+            const isFront = depth === 0;
+            const given = answerOf(c);
+            return (
+              <li
+                key={c.id}
+                data-card={c.id}
+                data-front={isFront || expanded}
+                tabIndex={-1}
+                inert={!expanded && !isFront}
+                aria-labelledby={`date-${c.id}`}
+                style={{ transform: expanded ? "none" : stacked(depth), zIndex: order.length - depth, transitionTimingFunction: EASE }}
+                className={cn(
+                  "flex origin-bottom scroll-mt-4 flex-col rounded-2xl border border-line bg-card p-5 transition-transform duration-300 outline-none motion-reduce:transition-none",
+                  !expanded && "[grid-area:1/1]",
+                  (expanded || depth <= VISIBLE_BEHIND) && "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_10px_24px_-14px_rgb(0_0_0/0.25)]",
+                )}
+              >
+                <h2 id={`date-${c.id}`} className="text-[1.4rem] leading-snug font-semibold tracking-[-0.02em]">
+                  {c.date}
+                </h2>
+                <p className="font-medium">
+                  {c.time} · {c.name}
+                </p>
+                {c.place && <p className="text-sm text-muted">{c.place}</p>}
+                <MiniMonth day={c.day} label={c.date} className="my-4" />
+                <div data-answers role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={isFront && landing && !expanded} className="mt-auto grid grid-cols-3 gap-2 pt-1">
+                  {CHOICES.map(([value, label]) => (
+                    <button key={value} type="button" aria-pressed={given === value} onClick={() => answer(c.id, value)} className={cn("min-h-14 rounded-2xl px-1 text-[0.95rem]", CHOICE)}>
+                      <Tick /> {label}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {expanded && (
+          <button type="button" className="btn min-h-11 w-full" onClick={toggle}>
+            Stack them
+          </button>
+        )}
+      </section>
+      {children}
+      {rest.length > 0 && (
+        <section aria-labelledby="answered-h">
+          <h2 id="answered-h" className="mb-1 font-semibold">Already answered</h2>
+          <ul className="divide-y divide-line border-y border-line">
+            {rest.map((c) => (
+              <li key={c.id} className="space-y-2 py-3">
+                <div>
+                  <div>
+                    {c.date}, {c.time}
+                  </div>
+                  <div className="text-sm text-muted">{[c.name, c.place].filter(Boolean).join(" · ")}</div>
+                </div>
+                <div role="group" aria-label={`Answer for ${c.date}, ${c.name}`} className="grid grid-cols-3 gap-2">
+                  {CHOICES.map(([value, label]) => (
+                    <button key={value} type="button" aria-pressed={answerOf(c) === value} onClick={() => answer(c.id, value)} className={cn("min-h-11 rounded-full px-2 text-sm", CHOICE)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}

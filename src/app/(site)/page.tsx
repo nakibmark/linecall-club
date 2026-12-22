@@ -8,6 +8,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { emailPattern, passkeyConfig } from "@/lib/auth-config";
 import { PasskeySettings, PasskeySignIn } from "@/components/passkeys";
 import { ActionForm, SubmitButton } from "@/components/forms";
+import { ResumePlayerPage } from "@/components/last-player-page";
 import { loginAction, saveMyNameAction, startDemoAction } from "@/app/actions";
 import { hasPlaceholderName } from "@/lib/people";
 import { shortWhen } from "@/lib/time";
@@ -15,9 +16,12 @@ import { Bone } from "@/components/skeleton";
 
 export default function Home({ searchParams }: PageProps<"/">) {
   return (
-    <Suspense fallback={<HomeSkeleton />}>
-      <HomeContent searchParams={searchParams} />
-    </Suspense>
+    <>
+      <ResumePlayerPage />
+      <Suspense fallback={<HomeSkeleton />}>
+        <HomeContent searchParams={searchParams} />
+      </Suspense>
+    </>
   );
 }
 

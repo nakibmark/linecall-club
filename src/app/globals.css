@@ -247,3 +247,17 @@ html:has(dialog:modal) {
   0% { opacity: 0; }
   1%, 100% { opacity: 1; }
 }
+
+/* The circle around the date on a player's card is drawn as the card comes up. */
+.pen-circle {
+  stroke-dasharray: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-front="true"] .pen-circle {
+    animation: pen-circle 450ms cubic-bezier(0.5, 0, 0.3, 1) 180ms both;
+  }
+}
+@keyframes pen-circle {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
