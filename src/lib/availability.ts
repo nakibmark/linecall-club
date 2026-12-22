@@ -24,8 +24,10 @@ import {
 import { appUrl, notifyPerson } from "./messaging/notify";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
-import { inTz, shortWhen } from "./time";
-import { getFormat, isRatingEligible, totalSlots } from "./usta";
+import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
+import { isCandidateEligible } from "./lineup";
+import { inTz, shortWhen, ymd } from "./time";
+import { getFormat, totalSlots } from "./usta";
 import { eventLine } from "./events";
 
 const HOUR = 3600_000;
@@ -171,7 +173,7 @@ export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: 
   if (!t || !p) return;
   const subs = await availableSubs(db, m);
   const when = shortWhen(m.startsAt, t.timezone);
-  const subText = subs.length ? `Available subs: ${subs.map((s) => s.name).join(", ")}.` : "No unused players have said yes.";
+  const subText = subs.length ? `Available subs: ${subs.map((s) => s.name).join(", ")}.` : "No eligible unused players have said yes.";
   const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
   for (const c of await captainsOf(db, t.id)) {
     await notifyPerson(db, c, {
@@ -203,11 +205,11 @@ export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId
   }
 }
 
-/** Players who said yes/maybe and aren't in this match's lineup. */
+/** Players who said yes/maybe, aren't in this match's lineup and could be put in it under its eligibility rules. */
 export async function availableSubs(db: DB, m: Match) {
-  const [rows, playing, [t]] = await Promise.all([
+  const [rows, playing, [t], appearances] = await Promise.all([
     db
-      .select({ person, answer: availability.response })
+      .select({ person, membership, answer: availability.response })
       .from(availability)
       .innerJoin(person, eq(person.id, availability.personId))
       .innerJoin(membership, and(eq(membership.personId, person.id), eq(membership.teamId, m.teamId)))
@@ -218,10 +220,30 @@ export async function availableSubs(db: DB, m: Match) {
       .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
       .where(eq(lineup.matchId, m.id)),
     db.select().from(team).where(eq(team.id, m.teamId)),
+    // Only championship matches have a match minimum to check.
+    m.stage !== "local" ? loadMatchAppearances(db, m.teamId, { before: m.startsAt, excludeMatchId: m.id }) : null,
   ]);
   const inLineup = new Set(playing.map((r) => r.personId));
+  const rules = resolveChampionshipRules(t);
+  const stageRule = m.stage !== "local" ? stageRuleFor(rules, m.stage) : null;
+  const matchDate = ymd(m.startsAt, t.timezone);
+  const eligible = ({ person: p, membership: ms }: (typeof rows)[number]) => {
+    const counts = stageRule ? countQualifyingMatches(appearances?.byPerson.get(p.id) ?? [], p.ratingType, stageRule) : null;
+    return isCandidateEligible(
+      {
+        ntrp: p.ntrp,
+        ratingType: p.ratingType,
+        eligibilityStatus: ms.eligibilityStatus,
+        onTennisLink: ms.onTennisLink,
+        ustaExpires: ms.ustaExpires,
+        stageQualifying: counts?.qualifying,
+        stageRequired: counts?.required,
+      },
+      { teamLevel: t.level, matchDate, matchStage: m.stage, championshipRules: rules },
+    );
+  };
   return rows
-    .filter((r) => !inLineup.has(r.person.id) && isRatingEligible(r.person.ntrp, t.level))
+    .filter((r) => !inLineup.has(r.person.id) && eligible(r))
     .sort((a, b) => (a.answer === b.answer ? a.person.name.localeCompare(b.person.name) : a.answer === "yes" ? -1 : 1))
     .map((r) => r.person);
 }

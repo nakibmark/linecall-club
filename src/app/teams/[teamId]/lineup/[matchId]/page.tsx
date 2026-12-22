@@ -5,7 +5,9 @@ import { asc, eq } from "drizzle-orm";
 import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { getDb } from "@/db";
-import { lineupDraft } from "@/db/schema";
+import { LINE_COMPLETIONS, lineupDraft } from "@/db/schema";
+import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/championship-rules";
+import { effectiveCompletion } from "@/lib/eligibility";
 import { lineupNoticeStatus, loadMatchContext } from "@/lib/lineup-service";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
@@ -71,6 +73,9 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
     matchesPlayed: c.matchesPlayed,
     ustaExpires: c.ustaExpires,
     onTennisLink: c.onTennisLink,
+    eligibilityStatus: c.eligibilityStatus,
+    stageQualifying: c.stageQualifying,
+    stageRequired: c.stageRequired,
     utr: c.utr,
     singles: rec(c.personId, "singles"),
     doubles: rec(c.personId, "doubles"),
@@ -144,7 +149,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
           </p>
           <h1 className="h1 mt-1">Lineup vs {m.opponent}</h1>
           <p className="mt-1 text-muted">
-            {[m.homeAway === "home" ? "Home" : "Away", m.venue, `${singles} singles, ${doubles} doubles`].filter(Boolean).join(" · ")}
+            {[m.stage !== "local" ? STAGE_LABEL[m.stage] : null, m.homeAway === "home" ? "Home" : "Away", m.venue, `${singles} singles, ${doubles} doubles`].filter(Boolean).join(" · ")}
           </p>
           {warn && <p className="mt-1 text-sm text-no">{warn}</p>}
         </div>
@@ -229,6 +234,8 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         when={longWhen(m.startsAt, tz)}
         venue={m.venue}
         matchDate={ymd(m.startsAt, tz)}
+        matchStage={m.stage}
+        championshipRules={ctx.rules}
         matchFee={s.matchFee}
         format={fmt}
         players={players}
@@ -280,12 +287,13 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
                     <th scope="col" className="px-3 py-2">Players</th>
                     <th scope="col" className="px-3 py-2">Outcome</th>
                     <th scope="col" className="px-3 py-2">Score</th>
-                    <th scope="col" className="px-3 py-2">By default</th>
+                    <th scope="col" className="px-3 py-2">Finish</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {fmt.lines.map((l) => {
                     const r = myResults?.results.find((x) => x.line === l.key);
+                    const comp = r ? effectiveCompletion(r) : "completed";
                     const names = ctx.slotRows.filter((x) => x.line === l.key).sort((a, b) => a.position - b.position).map((x) => ctx.candidates.find((c) => c.personId === x.personId)?.name ?? "?");
                     return (
                       <tr key={l.key}>
@@ -305,7 +313,11 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
                           <input name={`score:${l.key}`} defaultValue={r?.score ?? ""} placeholder="6-3 4-6 10-8" className="input w-40" aria-label={`${l.key} score`} />
                         </td>
                         <td className="px-3 py-2">
-                          <input type="checkbox" name={`default:${l.key}`} defaultChecked={r?.byDefault} aria-label={`${l.key} decided by default or retirement`} />
+                          <select name={`completion:${l.key}`} defaultValue={comp} className="input w-auto" aria-label={`${l.key} finish`}>
+                            {LINE_COMPLETIONS.map((c) => (
+                              <option key={c} value={c}>{LINE_COMPLETION_LABEL[c]}</option>
+                            ))}
+                          </select>
                         </td>
                       </tr>
                     );
@@ -314,7 +326,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
               </table>
             </div>
             <SubmitButton>Save results</SubmitButton>
-            <p className="text-xs text-muted">Once results are in, the lineup is locked. Corrections overwrite for now; a full correction history comes with detailed score entry.</p>
+            <p className="text-xs text-muted">Retired matches count toward championship eligibility for both players; won defaults count as a default received. Once results are in, the lineup is locked.</p>
           </ActionForm>
         )}
       </section>

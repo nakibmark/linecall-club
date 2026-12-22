@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import type { DB } from "@/db";
-import { lineResult, lineup, lineupSlot, match, type LineResult, type Match } from "@/db/schema";
+import { lineResult, lineup, lineupSlot, match, type LineCompletion, type LineResult, type Match } from "@/db/schema";
+import { effectiveCompletion } from "./eligibility";
 import type { Format } from "./usta";
 
 export type MatchOutcome = { won: number; lost: number; entered: number; result: "W" | "L" | null };
@@ -24,7 +25,14 @@ export type PlayerRecord = {
   /** Oldest first, e.g. ["W","W","L"]. */
   form: ("W" | "L")[];
   /** Line results with the match they belong to, newest first. */
-  history: { match: Match; line: string; outcome: "won" | "lost"; score: string | null; partnerId?: string }[];
+  history: {
+    match: Match;
+    line: string;
+    outcome: "won" | "lost";
+    score: string | null;
+    completion: LineCompletion;
+    partnerId?: string;
+  }[];
 };
 
 export function emptyRecord(): PlayerRecord {
@@ -71,7 +79,8 @@ export async function teamStats(db: DB, teamId: string, format: Format) {
   const players = new Map<string, PlayerRecord>();
   for (const pm of perMatch) {
     for (const r of pm.results) {
-      if (r.byDefault) continue; // nobody played a defaulted line
+      const completion = effectiveCompletion(r);
+      if (completion === "default") continue; // nobody played a defaulted line
       const onLine = slots.filter((s) => s.matchId === pm.match.id && s.line === r.line);
       for (const s of onLine) {
         const rec = players.get(s.personId) ?? emptyRecord();
@@ -84,6 +93,7 @@ export async function teamStats(db: DB, teamId: string, format: Format) {
           line: r.line,
           outcome: r.outcome,
           score: r.score,
+          completion,
           partnerId: onLine.find((o) => o.personId !== s.personId)?.personId,
         });
         players.set(s.personId, rec);

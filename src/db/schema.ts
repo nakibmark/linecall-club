@@ -16,6 +16,18 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { ELIGIBILITY_STATUSES, LINE_COMPLETIONS, MATCH_STAGES, type ChampionshipRules } from "../lib/championship-rules";
+
+// Defined outside the schema so client components can use them without
+// pulling Drizzle into the browser bundle.
+export { DEFAULT_CHAMPIONSHIP_RULES, ELIGIBILITY_STATUSES, LINE_COMPLETIONS, MATCH_STAGES } from "../lib/championship-rules";
+export type {
+  ChampionshipRules,
+  ChampionshipStageRule,
+  EligibilityStatus,
+  LineCompletion,
+  MatchStage,
+} from "../lib/championship-rules";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () =>
@@ -42,7 +54,7 @@ export const person = pgTable(
     email: text("email"),
     /** NTRP level, e.g. 3.0 */
     ntrp: real("ntrp"),
-    /** C = computer, S = self, A = appeal, M = mixed exclusive (USTA rating types) */
+    /** C = computer, S = self, A = appeal, M = mixed exclusive, T = tournament, D = disqualified (USTA rating types) */
     ratingType: text("rating_type"),
     channel: text("channel", { enum: ["sms", "email"] }).notNull().default("sms"),
     smsOptOut: boolean("sms_opt_out").notNull().default(false),
@@ -91,6 +103,8 @@ export type TeamSettings = {
   captainAlertHoursBefore: number;
   /** Matches needed on this team for playoff eligibility (NCT 2.3.7.1). */
   playoffMinMatches: number;
+  /** Configurable USTA championship and Early Start rules for this team. */
+  championshipRules?: ChampionshipRules;
   /** Match fee per player at the home club, in dollars (NCT 2.6.2). */
   matchFee?: number;
   /** Channels team broadcasts use by default. */
@@ -141,6 +155,8 @@ export const membership = pgTable(
     ustaExpires: date("usta_expires"),
     /** On the TennisLink roster (NCT 2.3.3). */
     onTennisLink: boolean("on_tennislink").notNull().default(true),
+    /** Team-specific NTRP standing for Early Start bumps and dynamic DQ (USTA 2.04B, 2.05B(3)). */
+    eligibilityStatus: text("eligibility_status", { enum: ELIGIBILITY_STATUSES }).notNull().default("normal"),
     active: boolean("active").notNull().default(true),
     /** Short status shown on the roster, e.g. "Injured (wrist)". */
     statusNote: text("status_note"),
@@ -152,6 +168,7 @@ export const membership = pgTable(
     uniqueIndex("membership_team_person").on(t.teamId, t.personId),
     // "Which teams is this person on?": every signed-in page asks.
     index("membership_person_idx").on(t.personId),
+    check("membership_eligibility_status_valid", sql`${t.eligibilityStatus} in ('normal', 'early_start_bumped', 'clearly_above', 'dynamic_dq')`),
   ],
 );
 
@@ -169,6 +186,8 @@ export const match = pgTable(
     id: id(),
     teamId: uuid("team_id").notNull().references(() => team.id, { onDelete: "cascade" }),
     kind: text("kind", { enum: EVENT_KINDS }).notNull().default("match"),
+    /** Competition stage for matches: local season vs. championship tiers. */
+    stage: text("stage", { enum: MATCH_STAGES }).notNull().default("local"),
     /** Name for non-match events, e.g. "Doubles strategy clinic". */
     title: text("title"),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -196,6 +215,7 @@ export const match = pgTable(
   (t) => [
     index("match_team_starts").on(t.teamId, t.startsAt),
     check("match_kind_valid", sql`${t.kind} in ('match', 'practice', 'clinic', 'social')`),
+    check("match_stage_valid", sql`${t.stage} in ('local', 'district', 'sectional', 'national')`),
     check("match_price_nonneg", sql`${t.priceCents} is null or ${t.priceCents} >= 0`),
     check("match_capacity_pos", sql`${t.capacity} is null or ${t.capacity} > 0`),
     check("match_ends_after_start", sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
@@ -317,13 +337,16 @@ export const lineResult = pgTable(
     outcome: text("outcome", { enum: ["won", "lost"] }).notNull(),
     /** e.g. "6-3 4-6 1-0" */
     score: text("score"),
-    /** Won or lost by default/retirement. */
+    /** Legacy boolean mirror of completion === "default". */
     byDefault: boolean("by_default").notNull().default(false),
+    /** How the line ended: played out, retired (counts for both sides), or defaulted. */
+    completion: text("completion", { enum: LINE_COMPLETIONS }).notNull().default("completed"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("line_result_match_line").on(t.matchId, t.line),
     check("line_result_outcome_valid", sql`${t.outcome} in ('won', 'lost')`),
+    check("line_result_completion_valid", sql`${t.completion} in ('completed', 'retired', 'default')`),
   ],
 );
 

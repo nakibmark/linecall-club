@@ -1,5 +1,5 @@
 {
-  "id": "c57f3ca7-664b-4f8f-90ae-eab9f4b140c9",
+  "id": "7248bdbf-efd7-4270-936e-d0d150efe1d6",
   "prevId": "a84b85d2-b035-4352-a5e9-9db79d46d11e",
   "version": "7",
   "dialect": "postgresql",
@@ -848,27 +848,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "delivery_team_idx": {
-          "name": "delivery_team_idx",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -1012,6 +991,13 @@
           "notNull": true,
           "default": false
         },
+        "completion": {
+          "name": "completion",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'completed'"
+        },
         "updated_at": {
           "name": "updated_at",
           "type": "timestamp with time zone",
@@ -1065,6 +1051,10 @@
         "line_result_outcome_valid": {
           "name": "line_result_outcome_valid",
           "value": "\"line_result\".\"outcome\" in ('won', 'lost')"
+        },
+        "line_result_completion_valid": {
+          "name": "line_result_completion_valid",
+          "value": "\"line_result\".\"completion\" in ('completed', 'retired', 'default')"
         }
       },
       "isRLSEnabled": false
@@ -1551,6 +1541,13 @@
           "notNull": true,
           "default": "'match'"
         },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'local'"
+        },
         "title": {
           "name": "title",
           "type": "text",
@@ -1692,6 +1689,10 @@
           "name": "match_kind_valid",
           "value": "\"match\".\"kind\" in ('match', 'practice', 'clinic', 'social')"
         },
+        "match_stage_valid": {
+          "name": "match_stage_valid",
+          "value": "\"match\".\"stage\" in ('local', 'district', 'sectional', 'national')"
+        },
         "match_price_nonneg": {
           "name": "match_price_nonneg",
           "value": "\"match\".\"price_cents\" is null or \"match\".\"price_cents\" >= 0"
@@ -1757,6 +1758,13 @@
           "notNull": true,
           "default": true
         },
+        "eligibility_status": {
+          "name": "eligibility_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'normal'"
+        },
         "active": {
           "name": "active",
           "type": "boolean",
@@ -1805,21 +1813,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "membership_person_idx": {
-          "name": "membership_person_idx",
-          "columns": [
-            {
-              "expression": "person_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -1853,7 +1846,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "membership_eligibility_status_valid": {
+          "name": "membership_eligibility_status_valid",
+          "value": "\"membership\".\"eligibility_status\" in ('normal', 'early_start_bumped', 'clearly_above', 'dynamic_dq')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.person": {
@@ -1980,13 +1978,13 @@
           "method": "btree",
           "with": {}
         },
-        "person_email_lower_idx": {
-          "name": "person_email_lower_idx",
+        "person_email_idx": {
+          "name": "person_email_idx",
           "columns": [
             {
-              "expression": "lower(\"email\")",
+              "expression": "email",
+              "isExpression": false,
               "asc": true,
-              "isExpression": true,
               "nulls": "last"
             }
           ],
@@ -2114,24 +2112,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "response_token_match_idx": {
-          "name": "response_token_match_idx",
-          "columns": [
-            {
-              "expression": "match_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"response_token\".\"match_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "response_token_person_id_person_id_fk": {
           "name": "response_token_person_id_person_id_fk",

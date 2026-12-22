@@ -16,6 +16,7 @@ import {
   team,
   type BroadcastKind,
   type EventKind,
+  type LineCompletion,
   type Response,
 } from "@/db/schema";
 import {
@@ -70,6 +71,15 @@ import { deleteEvent, updateEvent } from "@/lib/schedule";
 import { hasPlaceholderName, importRoster, saveMember, setOwnName } from "@/lib/people";
 import { playStyleInput } from "@/lib/play-style";
 import { setAccountColorMode, setAccountTheme } from "@/lib/preferences";
+import {
+  eligibilityStatusSchema,
+  lineCompletionSchema,
+  matchStageSchema,
+  parseChampionshipRulesForm,
+  presetChampionshipRules,
+  resolveChampionshipRules,
+  withDistrictMinimum,
+} from "@/lib/eligibility";
 
 export type FormState = { error?: string; message?: string; devLink?: string } | undefined;
 
@@ -138,14 +148,19 @@ export async function createTeamAction(_: FormState, fd: FormData): Promise<Form
   if (!name) return { error: "Give the team a name." };
   if (!(level >= 2.5 && level <= 5)) return { error: "Pick an NTRP level." };
   const db = await getDb();
+  const section = str(fd, "section") || null;
+  const district = str(fd, "district") || null;
+  const playoffMinMatches = Number(str(fd, "playoffMinMatches") || DEFAULT_TEAM_SETTINGS.playoffMinMatches);
+  const championshipRules = withDistrictMinimum(presetChampionshipRules(section, district), playoffMinMatches);
+  if (!championshipRules) return { error: "Matches for playoffs must be a whole number from 0 to 20." };
   const [t] = await db
     .insert(team)
     .values({
       name,
       gender,
       level,
-      section: str(fd, "section") || null,
-      district: str(fd, "district") || null,
+      section,
+      district,
       league: str(fd, "league") || null,
       flight: str(fd, "flight") || null,
       homeVenue: str(fd, "homeVenue") || null,
@@ -154,7 +169,8 @@ export async function createTeamAction(_: FormState, fd: FormData): Promise<Form
       demo: user.demo,
       settings: {
         ...DEFAULT_TEAM_SETTINGS,
-        playoffMinMatches: Number(str(fd, "playoffMinMatches")) || DEFAULT_TEAM_SETTINGS.playoffMinMatches,
+        playoffMinMatches,
+        championshipRules,
         matchFee: Number(str(fd, "matchFee")) || undefined,
       },
     })
@@ -173,6 +189,18 @@ export async function updateTeamSettingsAction(_: FormState, fd: FormData): Prom
     return Number.isFinite(v) && str(fd, k) !== "" ? v : d;
   };
   const s = { ...DEFAULT_TEAM_SETTINGS, ...t.settings };
+  const currentRules = resolveChampionshipRules(t);
+  let nextRules = currentRules;
+  if (fd.has("championshipRulesPresent")) {
+    const parsed = parseChampionshipRulesForm(fd, currentRules);
+    if (!parsed.ok) return { error: parsed.error };
+    nextRules = parsed.rules;
+  } else if (str(fd, "playoffMinMatches")) {
+    // A settings page opened before the rules table existed.
+    const updated = withDistrictMinimum(currentRules, Number(str(fd, "playoffMinMatches")));
+    if (!updated) return { error: "Matches for playoffs must be a whole number from 0 to 20." };
+    nextRules = updated;
+  }
   await db
     .update(team)
     .set({
@@ -183,12 +211,13 @@ export async function updateTeamSettingsAction(_: FormState, fd: FormData): Prom
         firstReminderAfterHours: num("firstReminderAfterHours", s.firstReminderAfterHours),
         finalReminderHoursBefore: num("finalReminderHoursBefore", s.finalReminderHoursBefore),
         captainAlertHoursBefore: num("captainAlertHoursBefore", s.captainAlertHoursBefore),
-        playoffMinMatches: num("playoffMinMatches", s.playoffMinMatches),
+        playoffMinMatches: nextRules.districts.minMatches,
+        championshipRules: nextRules,
         matchFee: num("matchFee", s.matchFee ?? 0) || undefined,
       },
     })
     .where(eq(team.id, teamId));
-  revalidatePath(`/teams/${teamId}`);
+  revalidatePath(`/teams/${teamId}`, "layout");
   return { message: "Saved." };
 }
 
@@ -237,6 +266,9 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
   const phoneRaw = str(fd, "phone");
   const role = str(fd, "role");
   const prefers = str(fd, "prefers");
+  const eligibilityRaw = str(fd, "eligibilityStatus");
+  const eligibilityParsed = eligibilityRaw ? eligibilityStatusSchema.safeParse(eligibilityRaw) : null;
+  if (eligibilityParsed && !eligibilityParsed.success) return { error: "Choose a valid eligibility status." };
   const result = await saveMember(await getDb(), teamId, str(fd, "personId"), {
     ...style.data,
     name: str(fd, "name") || undefined,
@@ -253,6 +285,7 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
     prefers: prefers === "singles" || prefers === "doubles" ? prefers : "either",
     ustaExpires: str(fd, "ustaExpires") || null,
     onTennisLink: fd.get("onTennisLink") === "on",
+    eligibilityStatus: eligibilityParsed ? eligibilityParsed.data : undefined,
     active: fd.get("active") === "on",
     statusNote: str(fd, "statusNote") || null,
   });
@@ -314,6 +347,9 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
 function eventFields(fd: FormData, tz: string) {
   const kindRaw = str(fd, "kind");
   const kind: EventKind = (EVENT_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as EventKind) : "match";
+  const stageRaw = str(fd, "stage");
+  const stageParsed = stageRaw ? matchStageSchema.safeParse(stageRaw) : null;
+  if (stageParsed && !stageParsed.success) return { error: "Choose a valid match stage." };
   const opponent = str(fd, "opponent");
   if (kind === "match" && !opponent) return { error: "Enter the opponent." };
   const price = str(fd, "price").replace(/[$,]/g, "");
@@ -322,6 +358,8 @@ function eventFields(fd: FormData, tz: string) {
   const endsRaw = str(fd, "endsAt");
   return {
     kind,
+    // Undefined when the form didn't send it: new matches default to local, edits keep their stage.
+    stage: kind === "match" ? stageParsed?.data : ("local" as const),
     title: kind === "match" ? null : str(fd, "title") || null,
     opponent: kind === "match" ? opponent : "",
     homeAway: (str(fd, "homeAway") === "away" ? "away" : "home") as "home" | "away",
@@ -502,7 +540,14 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
       await saveLineup(
         db,
         matchId,
-        suggestLineup({ format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates }),
+        suggestLineup({
+          format: ctx.format,
+          teamLevel: ctx.team.level,
+          matchDate: ymd(m.startsAt, ctx.team.timezone),
+          matchStage: ctx.match.stage,
+          championshipRules: ctx.rules,
+          candidates: ctx.candidates,
+        }),
         { expectedRevision, teamId },
       );
     } catch (err) {
@@ -570,6 +615,13 @@ export async function saveResultsAction(_: FormState, fd: FormData): Promise<For
   const db = await getDb();
   const matchId = str(fd, "matchId");
   const lines = fd.getAll("line").map(String);
+  const completions = new Map<string, LineCompletion>();
+  for (const line of lines) {
+    // The checkbox is from a results form opened before finish types existed.
+    const parsed = lineCompletionSchema.safeParse(str(fd, `completion:${line}`) || (fd.get(`default:${line}`) === "on" ? "default" : "completed"));
+    if (!parsed.success) return { error: `${line}: choose how the line finished.` };
+    completions.set(line, parsed.data);
+  }
   const r = await saveLineResults(
     db,
     teamId,
@@ -580,7 +632,7 @@ export async function saveResultsAction(_: FormState, fd: FormData): Promise<For
         line,
         outcome: o === "won" || o === "lost" ? o : null,
         score: str(fd, `score:${line}`) || null,
-        byDefault: fd.get(`default:${line}`) === "on",
+        completion: completions.get(line),
       };
     }),
   );

@@ -82,8 +82,15 @@
     {
       "idx": 11,
       "version": "7",
+      "when": 1797903916073,
+      "tag": "0011_skinny_eternity",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
       "when": 1797913486154,
-      "tag": "0011_hot_query_indexes",
+      "tag": "0012_hot_query_indexes",
       "breakpoints": true
     }
   ]

@@ -7,7 +7,9 @@ import { getDb } from "@/db";
 import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { inTz } from "@/lib/time";
 import { eventName, formatPrice } from "@/lib/events";
-import { getFormat, isRatingEligible } from "@/lib/usta";
+import { getFormat } from "@/lib/usta";
+import { evaluateRatingForStage } from "@/lib/championship-rules";
+import { resolveChampionshipRules } from "@/lib/eligibility";
 import { pendingBroadcasts } from "@/lib/broadcast";
 import { captainActions, countAnswers } from "@/lib/dashboard";
 import { AnswerMark, CONFIRMATION, ConfirmationIcon, EmptyState } from "@/components/kit";
@@ -28,6 +30,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
   if (!t) notFound();
   const tz = t.timezone;
   const fmt = getFormat(t.formatKey);
+  const rules = resolveChampionshipRules(t);
   const roster = members.filter((m) => m.membership.active);
   const upcoming = events.filter((e) => e.startsAt > now && e.status === "scheduled");
   const nextMatch = upcoming.find((e) => e.kind === "match");
@@ -57,7 +60,17 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
     nameOf,
     results: stats.perMatch,
     pendingBroadcasts: waiting,
-    ineligiblePlayers: roster.filter((r) => !isRatingEligible(r.person.ntrp, t.level) || !r.membership.onTennisLink).length,
+    ineligiblePlayers: roster.filter(
+      (r) =>
+        !evaluateRatingForStage({
+          ntrp: r.person.ntrp,
+          ratingType: r.person.ratingType,
+          eligibilityStatus: r.membership.eligibilityStatus,
+          teamLevel: t.level,
+          stage: "local",
+          rules,
+        }).eligible || !r.membership.onTennisLink,
+    ).length,
   });
 
   if (!roster.length || !events.length) {
