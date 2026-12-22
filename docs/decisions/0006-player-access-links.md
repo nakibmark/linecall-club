@@ -14,3 +14,7 @@ Players answer through one-tap links and SMS replies with no account. That is th
 
 ## Consequences
 Two authentication paths (account and capability) to test. Mitigated by routing both through the same domain services with an `Actor` type that carries its scope.
+
+## Notes
+- 2026-12-22: Availability answers from the page go to `POST /api/answer`, which runs the same scope checks. It is a route, not a Server Action, because players leave the page open across deploys and action IDs change with each one. Keep its request and reply shapes working for pages already open.
+- 2026-12-22: A player can add their page to a Home Screen. The installed app starts at their link, so the link is kept on that device as a bookmark would be, and it stops working when the link expires. Only an installed app remembers the last player page it showed; a browser tab does not.

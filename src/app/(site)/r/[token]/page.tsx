@@ -1,33 +1,35 @@
 import { subscriptions } from "@/lib/calendar/subscriptions";
+import { AnswerDeck, type AnswerCard } from "@/components/answer-deck";
 import { CalendarSubscribe } from "@/components/calendar-subscribe";
+import { CHOICE, Tick } from "@/components/choice";
+import type { Metadata } from "next";
 import { io } from "next/cache";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { Suspense } from "react";
+import { format } from "date-fns";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
 import { availability, broadcast, broadcastRecipient, lineup, lineupSlot, match, person, team, RESPONSES, type Response } from "@/db/schema";
 import { resolveToken } from "@/lib/availability";
-import { longWhen } from "@/lib/time";
+import { DECK_COOKIE } from "@/lib/answer-deck";
+import { restoreDeck } from "@/lib/answer-deck-restore";
+import { inTz, longWhen, ymd } from "@/lib/time";
 import { AutoSubmit, SubmitButton } from "@/components/forms";
+import { ForgetPlayerPage, RememberPlayerPage } from "@/components/last-player-page";
 import { broadcastAnswerAction, broadcastOpenedAction, playerAnswerAction } from "@/app/actions";
 import { eventName } from "@/lib/events";
 import { Bone } from "@/components/skeleton";
 
-export const metadata = { title: "Can you play? · Line Call Club", robots: { index: false } };
-
-const LABEL: Record<Response, string> = { yes: "Yes", maybe: "If needed", no: "No" };
-const LONG: Record<Response, string> = { yes: "I’m in", maybe: "If needed", no: "Can’t make it" };
-const CHOICE =
-  "touch-manipulation border border-[#d4d4d0] bg-card font-semibold text-foreground hover:border-foreground active:bg-subtle aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background dark:border-line dark:aria-pressed:border-foreground";
-
-/** Shows on the chosen answer, including one that is still saving. */
-function Tick() {
-  return (
-    <span aria-hidden className="hidden in-aria-pressed:inline">
-      ✓
-    </span>
-  );
-}
+export const metadata: Metadata = {
+  title: "Can you play? · Line Call Club",
+  robots: { index: false },
+  // The site's manifest starts at the captains' sign-in. Without one, an iPhone
+  // adds this page itself to the Home Screen. RememberPlayerPage covers Android.
+  manifest: null,
+  appleWebApp: { capable: true, title: "Line Call" },
+  other: { "apple-mobile-web-app-capable": "yes" },
+};
 
 /**
  * The page behind every one-tap link. No login: the token in the URL
@@ -44,18 +46,15 @@ export default function RespondPage({ params, searchParams }: PageProps<"/r/[tok
 
 function RespondSkeleton() {
   return (
-    <div className="mx-auto max-w-lg space-y-4" role="status" aria-label="Loading">
-      <div className="space-y-2">
-        <Bone className="h-4 w-32" />
-        <Bone className="h-8 w-56" />
+    <div className="mx-auto max-w-md space-y-4 pt-2" role="status" aria-label="Loading">
+      <Bone className="h-4 w-32" />
+      <Bone className="h-9 w-64" />
+      <div className="space-y-4 rounded-2xl border border-line p-5">
+        <Bone className="h-7 w-52" />
+        <Bone className="h-4 w-40" />
+        <Bone className="h-44 w-full" />
+        <Bone className="h-14 w-full" />
       </div>
-      {[0, 1, 2].map((i) => (
-        <div key={i} className="card space-y-3">
-          <Bone className="h-5 w-48" />
-          <Bone className="h-4 w-40" />
-          <Bone className="h-12 w-full" />
-        </div>
-      ))}
     </div>
   );
 }
@@ -69,6 +68,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
   if (!tok) {
     return (
       <div className="mx-auto max-w-md space-y-1 pt-6">
+        <ForgetPlayerPage />
         <p className="text-xl font-semibold">This link has expired.</p>
         <p className="muted">Reply to the latest text from Line Call Club, or ask your captain for a new link.</p>
       </div>
@@ -79,6 +79,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     db.select().from(team).where(eq(team.id, tok.teamId)),
   ]);
   const first = p.name.split(" ")[0];
+  const remember = <RememberPlayerPage />;
 
   const tapMatch = typeof sp.m === "string" ? sp.m : tok.matchId;
   const tapAnswer = typeof sp.a === "string" && (RESPONSES as readonly string[]).includes(sp.a) ? (sp.a as Response) : null;
@@ -111,6 +112,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     return (
       <div className="mx-auto max-w-lg space-y-4">
         {openPing}
+        {remember}
         <p className="muted">{t.name}</p>
         <div className="space-y-4">
           <h1 className="text-3xl font-semibold tracking-tight">{b.title}</h1>
@@ -175,6 +177,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     return (
       <div className="mx-auto max-w-md space-y-4">
         {oneTap}
+        {remember}
         <p className="muted">{t.name}</p>
         <div className="space-y-4">
           <h1 className="text-3xl font-semibold tracking-tight">
@@ -233,20 +236,30 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, new Date())))
       .orderBy(asc(match.startsAt)),
   ]);
-  const matches = rows.map((r) => r.match);
-  const answers = new Map(rows.map((r) => [r.match.id, r.answer]));
-  const answerFor = (id: string) => answers.get(id) ?? null;
-
-  const focus = matches.find((m) => m.id === tapMatch) ?? matches.find((m) => !answerFor(m.id)) ?? matches[0];
-  const rest = matches.filter((m) => m.id !== focus?.id);
-  const where = (m: (typeof matches)[number]) =>
-    [m.kind === "match" ? (m.homeAway === "home" ? "Home" : "Away") : null, m.venue].filter(Boolean).join(", ");
-  const focusAnswer = focus ? answerFor(focus.id) : null;
+  const cards: AnswerCard[] = rows.map(({ match: m, answer }) => {
+    const at = inTz(m.startsAt, t.timezone);
+    return {
+      id: m.id,
+      isMatch: m.kind === "match",
+      day: ymd(m.startsAt, t.timezone),
+      date: format(at, "EEEE, MMMM d"),
+      shortDate: format(at, "EEE, MMM d"),
+      time: format(at, "h:mm a"),
+      name: eventName(m),
+      place: [m.kind === "match" ? (m.homeAway === "home" ? "Home" : "Away") : null, m.venue].filter(Boolean).join(", "),
+      answer: answer?.response ?? null,
+    };
+  });
+  const tapped = cards.find((c) => c.id === tapMatch);
+  // A link to one event puts it on top. Loading the page again (the address no
+  // longer has ?m=) keeps whatever was on top.
+  const saved = (await cookies()).get(DECK_COOKIE)?.value;
+  const deck = restoreDeck(saved, cards, sp.m || !saved ? tapMatch : null);
 
   return (
-    <div className="mx-auto max-w-md space-y-10 pt-2">
-      {oneTap}
+    <div className="mx-auto max-w-md space-y-8 pt-2">
       {openPing}
+      {remember}
       {t.demo && (
         <p className="rounded-xl bg-subtle px-4 py-3 text-sm">
           <span className="font-medium">Demo:</span> this is what {first} sees after tapping the link in a text.
@@ -256,73 +269,19 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
           </Link>
         </p>
       )}
-      <p className="text-sm font-medium text-muted">{t.name}</p>
-      {!focus && <p className="text-xl font-semibold">Nothing coming up right now.</p>}
-      {focus && (
-        <section aria-labelledby="ask-h" className="space-y-5">
-          <div>
-            <p className="text-muted">{longWhen(focus.startsAt, t.timezone)}</p>
-            <h1 className="mt-1 text-[2.1rem] leading-tight font-semibold tracking-[-0.03em]">{focus.kind === "match" ? focus.opponent : eventName(focus)}</h1>
-            {where(focus) && <p className="mt-1 text-muted">{where(focus)}</p>}
-          </div>
-          <h2 id="ask-h" className="text-xl font-semibold">
-            {focus.kind === "match" ? "Can you play" : "Can you make it"}, {first}?
-          </h2>
-          <form action={playerAnswerAction} className="grid gap-2.5">
-            <input type="hidden" name="token" value={token} />
-            <input type="hidden" name="matchId" value={focus.id} />
-            {RESPONSES.map((r) => (
-              <SubmitButton
-                key={r}
-                name="response"
-                value={r}
-                pressed={focusAnswer?.response === r}
-                className={`flex min-h-14 items-center justify-between rounded-2xl px-5 text-[1.05rem] ${CHOICE}`}
-              >
-                {LONG[r]}
-                <Tick />
-              </SubmitButton>
-            ))}
-          </form>
-          <p className="text-sm text-muted">
-            {focusAnswer ? "Saved. You can change it here any time, and your captain sees the change right away." : "Your captain sees your answer right away."}
-          </p>
-        </section>
-      )}
-      {links && <CalendarSubscribe key={tok.id} invitation={token} initial={links} />}
-      {rest.length > 0 && (
-        <section aria-labelledby="next-h">
-          <h2 id="next-h" className="mb-1 font-semibold">Next up</h2>
-          <ul className="divide-y divide-line border-y border-line">
-            {rest.map((m) => {
-              const a = answerFor(m.id);
-              return (
-                <li key={m.id} className="space-y-2 py-3">
-                  <div>
-                    <div>{longWhen(m.startsAt, t.timezone)}</div>
-                    <div className="text-sm text-muted">{[eventName(m), where(m)].filter(Boolean).join(" · ")}</div>
-                  </div>
-                  <form action={playerAnswerAction} className="grid grid-cols-3 gap-2" aria-label={`Answer for ${longWhen(m.startsAt, t.timezone)}`}>
-                    <input type="hidden" name="token" value={token} />
-                    <input type="hidden" name="matchId" value={m.id} />
-                    {RESPONSES.map((r) => (
-                      <SubmitButton
-                        key={r}
-                        name="response"
-                        value={r}
-                        pressed={a?.response === r}
-                        className={`min-h-11 rounded-full px-2 text-sm ${CHOICE}`}
-                      >
-                        {LABEL[r]}
-                      </SubmitButton>
-                    ))}
-                  </form>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      <div className="space-y-8">
+        <p className="mb-1 text-sm font-medium text-muted">{t.name}</p>
+        <AnswerDeck
+          token={token}
+          first={first}
+          cards={cards}
+          start={deck}
+          tap={tapped && tapAnswer ? { id: tapped.id, to: tapAnswer } : undefined}
+          missed={!!tapAnswer && !tapped}
+        >
+          {links && <CalendarSubscribe key={tok.id} invitation={token} initial={links} />}
+        </AnswerDeck>
+      </div>
     </div>
   );
 }
