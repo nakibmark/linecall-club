@@ -239,12 +239,12 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             <table className="w-full text-sm">
               <thead className="table-head">
                 <tr>
-                  <th scope="col" className="py-2 pr-4">Player</th>
-                  <th scope="col" className="px-3 py-2">Available</th>
-                  <th scope="col" className="px-3 py-2">Maybe</th>
-                  <th scope="col" className="px-3 py-2">Unavailable</th>
-                  <th scope="col" className="px-3 py-2">Unanswered</th>
-                  <th scope="col" className="px-3 py-2">Answered</th>
+                  <th scope="col" className="sticky left-0 z-10 bg-card py-2.5 pr-4">Player</th>
+                  <th scope="col" className="px-3 py-2.5">Available</th>
+                  <th scope="col" className="px-3 py-2.5">Maybe</th>
+                  <th scope="col" className="px-3 py-2.5">Unavailable</th>
+                  <th scope="col" className="px-3 py-2.5">Unanswered</th>
+                  <th scope="col" className="px-3 py-2.5">Answered</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -253,7 +253,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                   for (const e of matrixEvents) c[(answerRow(e.id, p.id)?.response ?? "none") as Response | "none"]++;
                   return (
                     <tr key={p.id}>
-                      <th scope="row" className="py-2 pr-4 text-left font-normal">{p.name}</th>
+                      <th scope="row" className="sticky left-0 z-10 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
                       <td className="px-3 py-2">{c.yes}</td>
                       <td className="px-3 py-2">{c.maybe}</td>
                       <td className="px-3 py-2">{c.no}</td>
@@ -270,9 +270,9 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <table className="w-full text-sm">
                 <thead className="table-head">
                   <tr>
-                    <th scope="col" className="py-2 pr-4">Player</th>
+                    <th scope="col" className="sticky left-0 z-10 bg-card py-2.5 pr-4">Player</th>
                     {past.map((e) => (
-                      <th key={e.id} scope="col" className="px-3 py-2 text-center whitespace-nowrap">
+                      <th key={e.id} scope="col" className="px-3 py-2.5 text-center whitespace-nowrap">
                         <div className="font-semibold text-foreground">{format(inTz(e.startsAt, tz), "MMM d")}</div>
                         <div className="font-normal">{eventName(e)}</div>
                       </th>
@@ -282,7 +282,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                 <tbody className="divide-y divide-line">
                   {roster.map(({ person: p }) => (
                     <tr key={p.id}>
-                      <th scope="row" className="py-2 pr-4 text-left font-normal">{p.name}</th>
+                      <th scope="row" className="sticky left-0 z-10 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
                       {past.map((e) => (
                         <td key={e.id} className="px-3 py-2 text-center">
                           <AnswerDot answer={answerRow(e.id, p.id)?.response ?? null} asked={!!askRow(e.id, p.id)} />
