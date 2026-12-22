@@ -45,6 +45,14 @@ const stacked = (depth: number) => {
   return `translateY(${d * 14}px) scale(${1 - d * 0.05})`;
 };
 
+/**
+ * Spread out, the cards break out of the page's column on a wide window: as many
+ * 21rem cards across as fit with 2.5rem on each side, up to four, so the mouse
+ * never has far to go. Fewer cards than that stay in the middle.
+ */
+const SPREAD =
+  "gap-4 md:mx-[calc(50%-min(50vw-2.5rem,43.5rem))] md:grid-cols-[repeat(auto-fit,21rem)] md:justify-center";
+
 const cardsIn = (list: HTMLUListElement | null) => [...(list?.children ?? [])] as HTMLElement[];
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -113,7 +121,7 @@ export function AnswerDeck({
 
   const list = useRef<HTMLUListElement>(null);
   /** Where the cards were before a change, so they can glide from there. */
-  const before = useRef<{ tops: Map<string, number>; toBack?: string; focus?: boolean } | null>(null);
+  const before = useRef<{ rects: Map<string, DOMRect>; toBack?: string; focus?: boolean } | null>(null);
 
   function answer(id: string, to: Response) {
     queue.put(id, to, answerOf(byId.get(id)!));
@@ -137,21 +145,22 @@ export function AnswerDeck({
     if (expanded) {
       const card = cardsIn(list.current).find((el) => el.dataset.card === to);
       card?.focus({ preventScroll: true });
-      card?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth" });
+      const box = card?.getBoundingClientRect();
+      if (box && (box.top < 0 || box.bottom > window.innerHeight)) card?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth" });
       // Draw its circle again: with several cards in view, that says which one it is.
       card?.getAnimations({ subtree: true }).forEach((a) => a.play());
       return;
     }
     if (landing) return;
     if (answered(from)) setDone((d) => [...d.filter((x) => x !== from), from]);
-    before.current = { tops: new Map(), toBack: from, focus: true };
+    before.current = { rects: new Map(), toBack: from, focus: true };
     setLeaving(null);
     setFront(to);
     setLanding(true);
   }
 
   function toggle() {
-    before.current = { tops: new Map(cardsIn(list.current).map((el) => [el.dataset.card!, el.getBoundingClientRect().top])) };
+    before.current = { rects: new Map(cardsIn(list.current).map((el) => [el.dataset.card!, el.getBoundingClientRect()])) };
     setLeaving(null);
     if (expanded && front && answered(front) && waiting.length) setFront(null);
     setSpread(!expanded);
@@ -165,7 +174,7 @@ export function AnswerDeck({
     let t: ReturnType<typeof setTimeout> | undefined;
     const leave = () => {
       const card = cardsIn(list.current).find((el) => el.dataset.card === leaving.id);
-      before.current = { tops: new Map(), toBack: leaving.id, focus: card?.contains(document.activeElement) };
+      before.current = { rects: new Map(), toBack: leaving.id, focus: card?.contains(document.activeElement) };
       setLeaving(null);
       setFront(null);
       setLanding(true);
@@ -212,8 +221,18 @@ export function AnswerDeck({
           { duration: 480 },
         );
       } else if (!from.toBack) {
-        const dy = (from.tops.get(el.dataset.card!) ?? 0) - el.getBoundingClientRect().top;
-        el.animate([{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration: 380, easing: EASE });
+        const was = from.rects.get(el.dataset.card!);
+        if (!was) continue;
+        // Cards scale from the middle of their bottom edge, so line that up.
+        const now = el.getBoundingClientRect();
+        const dx = was.left + was.width / 2 - (now.left + now.width / 2);
+        el.animate(
+          [
+            { translate: `${dx}px ${was.bottom - now.bottom}px`, scale: was.width / now.width },
+            { translate: "0 0", scale: 1 },
+          ],
+          { duration: 380, easing: EASE },
+        );
       }
     }
   }, [front, expanded]);
@@ -353,7 +372,7 @@ export function AnswerDeck({
             if (!(e.target instanceof Element && e.target.closest("button, [data-answers]"))) toggle();
           }}
           style={{ paddingBottom: expanded ? 0 : Math.min(order.length - 1, VISIBLE_BEHIND) * 14 }}
-          className={cn("relative isolate grid", expanded ? "gap-4" : order.length > 1 && "cursor-pointer")}
+          className={cn("relative isolate grid", expanded ? SPREAD : order.length > 1 && "cursor-pointer")}
         >
           {inDeck.map((c, i) => {
             const depth = order.indexOf(c.id);
