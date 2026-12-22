@@ -82,11 +82,11 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Schedule & Matches"
+        title="Schedule"
         actions={links && <CalendarSubscribe key={teamId} teamId={teamId} initial={links} />}
       />
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
         <Tabs
           label="Event type"
           items={FILTERS.filter((f) => f.key === "all" || f.key === kind || events.some((e) => e.kind === f.key)).map((f) => ({
@@ -99,22 +99,24 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
             active: kind === f.key,
           }))}
         />
-        <Tabs
-          label="View"
-          items={[
-            { href: href({ view: undefined }), label: <span className="flex items-center gap-1.5"><List aria-hidden className="h-4 w-4" />List</span>, active: view === "list" },
-            { href: href({ view: "calendar" }), label: <span className="flex items-center gap-1.5"><CalendarDays aria-hidden className="h-4 w-4" />Calendar</span>, active: view === "calendar" },
-          ]}
-        />
-        <FilterForm
-          action={base}
-          keep={{ kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view }}
-          selects={[
-            { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] },
-            { name: "when", label: "Status", value: when, options: [{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "All" }] },
-          ]}
-          className="ml-auto flex min-w-0 flex-wrap items-center gap-2"
-        />
+        <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:ml-auto lg:w-auto lg:justify-end">
+          <Tabs
+            label="View"
+            items={[
+              { href: href({ view: undefined }), label: <span className="flex items-center gap-1.5"><List aria-hidden className="h-4 w-4" />List</span>, active: view === "list" },
+              { href: href({ view: "calendar" }), label: <span className="flex items-center gap-1.5"><CalendarDays aria-hidden className="h-4 w-4" />Calendar</span>, active: view === "calendar" },
+            ]}
+          />
+          <FilterForm
+            action={base}
+            keep={{ kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view }}
+            selects={[
+              { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] },
+              { name: "when", label: "Status", value: when, options: [{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "All" }] },
+            ]}
+            className="flex min-w-0 flex-wrap items-center gap-2"
+          />
+        </div>
       </div>
 
       {addKind && (
@@ -206,64 +208,79 @@ function EventRow({
   ]
     .filter(Boolean)
     .join(" · ");
+  const timeRange = `${format(start, "h:mm a")}${e.endsAt ? `–${format(inTz(e.endsAt, tz), "h:mm a")}` : ""}`;
   const lineupText =
     e.kind !== "match" ? null : lineup?.publishedAt ? "Lineup set" : filled ? `Lineup ${filled} of ${needed}` : !past ? "No lineup yet" : null;
+  const answerDetail = [c.none ? `${c.none} no answer` : null, c.no ? `${c.no} out` : null].filter(Boolean).join(", ");
   return (
     <li id={`e-${e.id}`} className={cn("scroll-mt-24 border-b border-line", e.status === "cancelled" && "text-muted")}>
-      <div className="grid gap-x-6 gap-y-2 py-3.5 md:grid-cols-[8.5rem_minmax(0,1fr)_11rem_9rem_auto] md:items-center">
-        <div>
-          <div className="font-medium">{format(start, "EEE, MMM d")}</div>
-          <div className="text-sm text-muted">
-            {format(start, "h:mm a")}
-            {e.endsAt ? `–${format(inTz(e.endsAt, tz), "h:mm a")}` : ""}
-          </div>
+      <div className="flex items-start gap-4 py-4 md:grid md:grid-cols-[3.5rem_minmax(0,1fr)_11rem_7.5rem_auto] md:items-center md:gap-x-6">
+        <div className="w-11 shrink-0 pt-0.5 text-center md:w-auto">
+          <div className="text-[11px] font-medium text-muted">{format(start, "MMM")}</div>
+          <div className="font-display text-2xl leading-none font-medium">{format(start, "d")}</div>
+          <div className="mt-0.5 text-[11px] text-muted">{format(start, "EEE")}</div>
         </div>
-        <div className="min-w-0">
-          <div className={cn("truncate font-medium", e.status === "cancelled" && "line-through")}>
-            {eventName(e)}
-            {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
-            {e.kind !== "match" && e.title && <span className="font-normal text-muted"> · {KIND_LABEL[e.kind]}</span>}
-            {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
-          </div>
-          {where && <div className="truncate text-sm text-muted">{where}</div>}
-          {warn && <div className="text-sm text-no">{warn}</div>}
-        </div>
-        <div className="text-sm">
-          {e.capacity ? (
-            <>
-              {Math.min(c.yes, e.capacity)} of {e.capacity} spots
-              <span className="block text-muted">{full ? `Full${c.yes > e.capacity ? `, ${c.yes - e.capacity} waitlisted` : ""}` : `${e.capacity - c.yes} open`}</span>
-            </>
-          ) : (
-            <>
-              {asked || c.yes || c.no ? (
-                <>
-                  {c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}
-                  {(c.none > 0 || c.no > 0) && <span className="block text-muted">{[c.none ? `${c.none} no answer` : null, c.no ? `${c.no} out` : null].filter(Boolean).join(", ")}</span>}
-                </>
-              ) : (
-                <span className="text-muted">Not asked yet</span>
+        <div className="min-w-0 flex-1 md:contents">
+          <div className="min-w-0">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className={cn("truncate font-semibold md:font-medium", e.status === "cancelled" && "line-through")}>
+                {eventName(e)}
+                {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
+                {e.kind !== "match" && e.title && <span className="font-normal text-muted"> · {KIND_LABEL[e.kind]}</span>}
+                {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
+              </div>
+              {lineupText && (
+                <span className={cn("shrink-0 text-xs md:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
+                  {lineupText}
+                </span>
               )}
-            </>
-          )}
-        </div>
-        <div className={cn("text-sm", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
-        <div className="flex flex-wrap items-center gap-2 md:justify-end">
-          {e.kind === "match" ? (
-            <Link href={`/teams/${teamId}/lineup/${e.id}`} className="btn btn-sm">{lineup?.publishedAt ? "Lineup" : "Build lineup"}</Link>
-          ) : (
-            <Link href={`/teams/${teamId}/availability?event=${e.id}`} className="btn btn-sm">RSVPs</Link>
-          )}
-          {!past && asked && e.status === "scheduled" && c.none > 0 && (
-            <ActionForm action={remindAction}>
-              <input type="hidden" name="teamId" value={teamId} />
-              <input type="hidden" name="matchId" value={e.id} />
-              <SubmitButton className="btn btn-sm">Remind</SubmitButton>
-            </ActionForm>
-          )}
-          <Link href={editing ? closeHref : editHref} className="px-1 text-sm text-muted underline-offset-4 hover:text-foreground hover:underline" aria-expanded={editing}>
-            {editing ? "Close" : "Edit"}
-          </Link>
+            </div>
+            <div className="mt-0.5 truncate text-sm text-muted">
+              {timeRange}{where ? ` · ${where}` : ""}
+            </div>
+            {warn && <div className="mt-1 text-xs text-no">{warn}</div>}
+          </div>
+          <div className="mt-1.5 text-xs md:mt-0 md:text-sm">
+            {e.capacity ? (
+              <div className="flex flex-wrap items-baseline gap-x-1.5 md:block">
+                <span className="font-medium md:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
+                <span className="text-muted md:block">
+                  <span aria-hidden className="md:hidden">· </span>
+                  {full ? `Full${c.yes > e.capacity ? `, ${c.yes - e.capacity} waitlisted` : ""}` : `${e.capacity - c.yes} open`}
+                </span>
+              </div>
+            ) : asked || c.yes || c.no ? (
+              <div className="flex flex-wrap items-baseline gap-x-1.5 md:block">
+                <span className="font-medium md:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
+                {answerDetail && (
+                  <span className="text-muted md:block">
+                    <span aria-hidden className="md:hidden">· </span>
+                    {answerDetail}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span className="text-muted">Not asked yet</span>
+            )}
+          </div>
+          <div className={cn("hidden text-sm md:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 md:mt-0 md:justify-end">
+            {e.kind === "match" ? (
+              <Link href={`/teams/${teamId}/lineup/${e.id}`} className="btn btn-sm">{lineup?.publishedAt ? "Lineup" : "Build lineup"}</Link>
+            ) : (
+              <Link href={`/teams/${teamId}/availability?event=${e.id}`} className="btn btn-sm">RSVPs</Link>
+            )}
+            {!past && asked && e.status === "scheduled" && c.none > 0 && (
+              <ActionForm action={remindAction}>
+                <input type="hidden" name="teamId" value={teamId} />
+                <input type="hidden" name="matchId" value={e.id} />
+                <SubmitButton className="btn btn-sm">Remind</SubmitButton>
+              </ActionForm>
+            )}
+            <Link href={editing ? closeHref : editHref} className="ml-auto px-1 text-sm text-muted underline-offset-4 hover:text-foreground hover:underline md:ml-1" aria-expanded={editing}>
+              {editing ? "Close" : "Edit"}
+            </Link>
+          </div>
         </div>
       </div>
       {editing && (

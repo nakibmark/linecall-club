@@ -10,7 +10,7 @@ export function navItems(teamId: string) {
   const base = `/teams/${teamId}`;
   return [
     { href: base, label: "Overview", Icon: House, match: (p: string) => p === base },
-    { href: `${base}/schedule`, label: "Schedule & Matches", Icon: CalendarDays },
+    { href: `${base}/schedule`, label: "Schedule", Icon: CalendarDays },
     { href: `${base}/availability`, label: "Availability", Icon: Clock3 },
     {
       href: `${base}/lineup`,
