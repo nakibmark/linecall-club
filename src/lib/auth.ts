@@ -11,8 +11,9 @@ import { sendEmail } from "./messaging/providers";
 import { delivery } from "@/db/schema";
 import { isCaptainOf } from "./guards";
 import { outboxAllowedFor } from "./outbox-access";
-import { normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "./auth-config";
+import { isDemoLoginEmail, normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "./auth-config";
 import { linkAuthUser } from "./auth-link";
+import { createDemoTeam, demoTeamCap, demoTeamCount } from "./demo";
 import { supabaseAdmin, supabaseForRequest, supabaseMailer } from "./supabase/server";
 
 const COOKIE = "cc_session";
@@ -100,6 +101,36 @@ export async function requireOutboxAdmin() {
   const u = await requireUser();
   if (!outboxAllowedFor(u.email)) throw new Error("Not available");
   return u;
+}
+
+type DemoEmailLoginResult = { ok: true; teamId: string } | { ok: false; error: string };
+
+/**
+ * Outside production, signing in with an `@example.com` address starts a fresh
+ * isolated demo session instead of emailing a login link. In `LINECALL_LOCAL=1`,
+ * an already-seeded local account (like Riverbend Aces' captain@example.com)
+ * still uses normal local sign-in.
+ */
+export async function loginWithDemoEmail(
+  emailRaw: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<DemoEmailLoginResult | null> {
+  if (!isDemoLoginEmail(emailRaw, env)) return null;
+  const email = normalizeEmail(emailRaw)!;
+  const db = await getDb();
+  if (env.LINECALL_LOCAL === "1") {
+    const [existing] = await db
+      .select({ id: person.id })
+      .from(person)
+      .where(and(sql`lower(${person.email}) = ${email}`, eq(person.demo, false)));
+    if (existing) return null;
+  }
+  if ((await demoTeamCount(db)) >= demoTeamCap(env)) {
+    return { ok: false, error: "The demo is full right now, ask Mark to clear it" };
+  }
+  const { team: t, captain } = await createDemoTeam(db);
+  await startDemoSession(captain.id);
+  return { ok: true, teamId: t.id };
 }
 
 /**

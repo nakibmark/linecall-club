@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { person } from "@/db/schema";
-import { normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "@/lib/auth-config";
+import { isDemoLoginEmail, isNonProdEnv, normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "@/lib/auth-config";
 import { linkAuthUser } from "@/lib/auth-link";
 
 const SUPA = {
@@ -134,5 +134,39 @@ describe("showLocalLoginLink", () => {
   it("supports local sign-in without an email provider", () => {
     expect(showLocalLoginLink({ NODE_ENV: "development" })).toBe(true);
     expect(showLocalLoginLink({ NODE_ENV: "test" })).toBe(true);
+  });
+});
+
+describe("isNonProdEnv and isDemoLoginEmail", () => {
+  it("allows local dev, test, and Vercel preview/development environments only", () => {
+    expect(isNonProdEnv({ NODE_ENV: "development" })).toBe(true);
+    expect(isNonProdEnv({ NODE_ENV: "test" })).toBe(true);
+    expect(isNonProdEnv({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview" })).toBe(true);
+    expect(isNonProdEnv({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "development" })).toBe(true);
+
+    expect(isNonProdEnv({ NODE_ENV: "production" })).toBe(false);
+    expect(isNonProdEnv({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production" })).toBe(false);
+    expect(isNonProdEnv({ NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview", VERCEL_TARGET_ENV: "production" })).toBe(false);
+    expect(isNonProdEnv({ NODE_ENV: "production", VERCEL: "1" })).toBe(false);
+    expect(isNonProdEnv({})).toBe(false);
+  });
+
+  it("matches only exact @example.com emails outside production", () => {
+    const preview = { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "preview" };
+    const prod = { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production" };
+
+    expect(isDemoLoginEmail("mark@example.com", preview)).toBe(true);
+    expect(isDemoLoginEmail("  MARK+preview@EXAMPLE.COM ", preview)).toBe(true);
+    expect(isDemoLoginEmail("mark@example.com", { NODE_ENV: "development" })).toBe(true);
+
+    expect(isDemoLoginEmail("mark@example.com", prod)).toBe(false);
+    expect(isDemoLoginEmail("mark@example.com", { NODE_ENV: "production" })).toBe(false);
+    expect(isDemoLoginEmail("mark@sub.example.com", preview)).toBe(false);
+    expect(isDemoLoginEmail("mark@notexample.com", preview)).toBe(false);
+    expect(isDemoLoginEmail("mark@example.com.evil.org", preview)).toBe(false);
+    expect(isDemoLoginEmail("mark@gmail.com", preview)).toBe(false);
+    expect(isDemoLoginEmail("@example.com", preview)).toBe(false);
+    expect(isDemoLoginEmail("", preview)).toBe(false);
+    expect(isDemoLoginEmail(null, preview)).toBe(false);
   });
 });
