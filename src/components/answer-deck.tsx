@@ -47,6 +47,8 @@ const stacked = (depth: number) => {
 
 const cardsIn = (list: HTMLUListElement | null) => [...(list?.children ?? [])] as HTMLElement[];
 
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 function mostlyBelowTop(el: HTMLElement) {
   const { top, bottom } = el.getBoundingClientRect();
   return top + bottom > 0;
@@ -60,7 +62,8 @@ function remember(state: DeckState) {
 /**
  * The events a player still has to answer, as a stack of cards. Answering
  * slides the card to the back and brings up the next one. Tapping the stack
- * spreads the cards out. The page never reloads or refreshes itself, and
+ * spreads the cards out, and tapping a shaded day on a card's calendar goes to
+ * that day's card. The page never reloads or refreshes itself, and
  * `start` puts it back as it was if the phone does (see lib/answer-deck.ts).
  */
 export function AnswerDeck({
@@ -129,6 +132,24 @@ export function AnswerDeck({
     setLeaving({ id, hold: 0, untilSaved: false });
   }
 
+  /** Go from one card to another, picked on the calendar. */
+  function show(from: string, to: string) {
+    if (expanded) {
+      const card = cardsIn(list.current).find((el) => el.dataset.card === to);
+      card?.focus({ preventScroll: true });
+      card?.scrollIntoView({ behavior: reducedMotion() ? "auto" : "smooth" });
+      // Draw its circle again: with several cards in view, that says which one it is.
+      card?.getAnimations({ subtree: true }).forEach((a) => a.play());
+      return;
+    }
+    if (landing) return;
+    if (answered(from)) setDone((d) => [...d.filter((x) => x !== from), from]);
+    before.current = { tops: new Map(), toBack: from, focus: true };
+    setLeaving(null);
+    setFront(to);
+    setLanding(true);
+  }
+
   function toggle() {
     before.current = { tops: new Map(cardsIn(list.current).map((el) => [el.dataset.card!, el.getBoundingClientRect().top])) };
     setLeaving(null);
@@ -176,7 +197,7 @@ export function AnswerDeck({
       const { top } = list.current.getBoundingClientRect();
       if (top < 0) window.scrollBy(0, top - 160);
     }
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reducedMotion()) return;
     for (const el of items) {
       if (el.dataset.card === from.toBack) {
         // Up and out, then down behind the others.
@@ -229,8 +250,8 @@ export function AnswerDeck({
     };
   }, [queue]);
 
-  // Write down how the stack looks after every change, and once more as the
-  // player leaves (the last moment a phone promises us before it may drop the page).
+  // Write down how the stack looks after every change or scroll, and once more as
+  // the player leaves (the last moment a phone promises us before it may drop the page).
   useEffect(() => {
     const note = () =>
       remember({
@@ -242,8 +263,12 @@ export function AnswerDeck({
         unsaved,
       });
     note();
+    document.addEventListener("scrollend", note);
     document.addEventListener("visibilitychange", note);
-    return () => document.removeEventListener("visibilitychange", note);
+    return () => {
+      document.removeEventListener("scrollend", note);
+      document.removeEventListener("visibilitychange", note);
+    };
   });
 
   const question = (expanded ? inDeck : top ? [top] : []).every((c) => c.isMatch) ? "Can you play" : "Can you make it";
@@ -323,14 +348,14 @@ export function AnswerDeck({
           id="deck"
           ref={list}
           onClick={(e) => {
-            if (expanded || order.length < 2) return;
-            // Anywhere on the stack opens it, except on and between the answers.
-            if (!(e.target instanceof Element && e.target.closest("[data-answers]"))) toggle();
+            if (expanded || landing || order.length < 2) return;
+            // Anywhere on the stack opens it, except a day on the calendar and on and between the answers.
+            if (!(e.target instanceof Element && e.target.closest("button, [data-answers]"))) toggle();
           }}
           style={{ paddingBottom: expanded ? 0 : Math.min(order.length - 1, VISIBLE_BEHIND) * 14 }}
           className={cn("relative isolate grid", expanded ? "gap-4" : order.length > 1 && "cursor-pointer")}
         >
-          {inDeck.map((c) => {
+          {inDeck.map((c, i) => {
             const depth = order.indexOf(c.id);
             const isFront = depth === 0;
             const given = answerOf(c);
@@ -356,7 +381,14 @@ export function AnswerDeck({
                   {c.time} · {c.name}
                 </p>
                 {c.place && <p className="text-sm text-muted">{c.place}</p>}
-                <MiniMonth day={c.day} label={c.date} className="my-4" />
+                <MiniMonth
+                  day={c.day}
+                  label={c.date}
+                  // From this one on, so events on the same day take turns.
+                  others={[...inDeck.slice(i + 1), ...inDeck.slice(0, i)].map((o) => ({ id: o.id, day: o.day, label: `${o.date}, ${o.name}` }))}
+                  onPick={(id) => show(c.id, id)}
+                  className="mt-3 mb-1"
+                />
                 <div data-answers role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={isFront && landing && !expanded} className="mt-auto grid grid-cols-3 gap-2 pt-1">
                   {CHOICES.map(([value, label]) => (
                     <button key={value} type="button" aria-pressed={given === value} onClick={() => answer(c.id, value)} className={cn("min-h-14 rounded-2xl px-1 text-[0.95rem]", CHOICE)}>

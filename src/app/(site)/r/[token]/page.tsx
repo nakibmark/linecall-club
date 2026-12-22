@@ -52,7 +52,7 @@ function RespondSkeleton() {
       <div className="space-y-4 rounded-2xl border border-line p-5">
         <Bone className="h-7 w-52" />
         <Bone className="h-4 w-40" />
-        <Bone className="h-44 w-full" />
+        <Bone className="h-52 w-full" />
         <Bone className="h-14 w-full" />
       </div>
     </div>
