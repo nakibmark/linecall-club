@@ -22,6 +22,7 @@ import {
   confirmSupabaseLogin,
   consumeLoginToken,
   getCurrentUser,
+  loginWithDemoEmail,
   logout,
   requestLogin,
   requireCaptain,
@@ -86,7 +87,13 @@ const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 // --- Auth -------------------------------------------------------------------
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
-  const r = await requestLogin(str(fd, "email"));
+  const email = str(fd, "email");
+  const demo = await loginWithDemoEmail(email);
+  if (demo) {
+    if (!demo.ok) return { error: demo.error };
+    redirect(`/teams/${demo.teamId}`);
+  }
+  const r = await requestLogin(email);
   if (!r.ok) return { error: r.error };
   if (r.devLink) return { devLink: r.devLink };
   return { message: "If that address has an account, a sign-in link is on its way" };

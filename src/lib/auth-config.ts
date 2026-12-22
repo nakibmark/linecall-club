@@ -68,3 +68,24 @@ export function signInAllowed(email: string | null | undefined, env: Env = proce
 export function showLocalLoginLink(env: Env = process.env): boolean {
   return env.NODE_ENV === "development" || env.NODE_ENV === "test";
 }
+
+/**
+ * Non-production environments (local dev, tests, Vercel previews).
+ * Fails closed in production and when a Vercel deployment omits VERCEL_ENV.
+ */
+export function isNonProdEnv(env: Env = process.env): boolean {
+  if (env.VERCEL_ENV === "production" || env.VERCEL_TARGET_ENV === "production") return false;
+  if (env.VERCEL && !env.VERCEL_ENV) return false;
+  if (env.VERCEL_ENV === "preview" || env.VERCEL_ENV === "development") return true;
+  return env.NODE_ENV === "development" || env.NODE_ENV === "test";
+}
+
+/**
+ * Outside production, `@example.com` addresses sign directly into demo mode
+ * so previews and local environments don't need real email delivery or a demo code.
+ */
+export function isDemoLoginEmail(emailRaw: string | null | undefined, env: Env = process.env): boolean {
+  if (!isNonProdEnv(env) || !emailRaw) return false;
+  const email = normalizeEmail(emailRaw);
+  return email !== null && email.endsWith("@example.com");
+}

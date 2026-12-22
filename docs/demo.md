@@ -45,6 +45,15 @@ Each visitor gets their own team, so friends don't step on each other.
   keep working until wiped or expired.
 - Optional: `DEMO_MAX_TEAMS` to change the cap.
 
+## Non-production `@example.com` sign-in
+
+Outside production (local development, tests, and Vercel preview/development
+deployments), submitting any `@example.com` address on the sign-in form skips
+email delivery and starts a fresh demo session directly (still subject to
+`DEMO_MAX_TEAMS`, and never enabled in production). When `LINECALL_LOCAL=1`,
+already-seeded local accounts such as `captain@example.com` still use local
+sign-in.
+
 ## Wiping demo data
 
 Deletes every demo team and demo person; foreign-key cascades remove their
