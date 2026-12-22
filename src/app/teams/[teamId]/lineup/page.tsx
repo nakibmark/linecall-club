@@ -5,6 +5,9 @@ import { getEvents, getTeam } from "@/lib/team-data";
 import { EmptyState, PageHeader } from "@/components/kit";
 import { captainOrRedirect } from "@/lib/auth";
 
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
+
 /** Lineup Builder opens on the next match (or the most recent one). */
 export default async function LineupIndex({ params }: PageProps<"/teams/[teamId]/lineup">) {
   await io();

@@ -17,9 +17,17 @@ export const metadata = { title: "Can you play? · Line Call Club", robots: { in
 
 const LABEL: Record<Response, string> = { yes: "Yes", maybe: "If needed", no: "No" };
 const LONG: Record<Response, string> = { yes: "I’m in", maybe: "If needed", no: "Can’t make it" };
-const SELECTED = "border-foreground bg-foreground text-background";
-const ON: Record<Response, string> = { yes: SELECTED, maybe: SELECTED, no: SELECTED };
-const OFF = "border-[#d4d4d0] bg-card text-foreground hover:border-foreground dark:border-line";
+const CHOICE =
+  "touch-manipulation border border-[#d4d4d0] bg-card font-semibold text-foreground hover:border-foreground active:bg-subtle aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background dark:border-line dark:aria-pressed:border-foreground";
+
+/** Shows on the chosen answer, including one that is still saving. */
+function Tick() {
+  return (
+    <span aria-hidden className="hidden in-aria-pressed:inline">
+      ✓
+    </span>
+  );
+}
 
 /**
  * The page behind every one-tap link. No login: the token in the URL
@@ -66,8 +74,10 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       </div>
     );
   }
-  const [p] = await db.select().from(person).where(eq(person.id, tok.personId));
-  const [t] = await db.select().from(team).where(eq(team.id, tok.teamId));
+  const [[p], [t]] = await Promise.all([
+    db.select().from(person).where(eq(person.id, tok.personId)),
+    db.select().from(team).where(eq(team.id, tok.teamId)),
+  ]);
   const first = p.name.split(" ")[0];
 
   const tapMatch = typeof sp.m === "string" ? sp.m : tok.matchId;
@@ -91,11 +101,13 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
   ) : null;
 
   if (tok.kind === "broadcast" && tok.broadcastId) {
-    const [b] = await db.select().from(broadcast).where(eq(broadcast.id, tok.broadcastId));
-    const [mine] = await db
-      .select()
-      .from(broadcastRecipient)
-      .where(and(eq(broadcastRecipient.broadcastId, b.id), eq(broadcastRecipient.personId, p.id)));
+    const [[b], [mine]] = await Promise.all([
+      db.select().from(broadcast).where(eq(broadcast.id, tok.broadcastId)),
+      db
+        .select()
+        .from(broadcastRecipient)
+        .where(and(eq(broadcastRecipient.broadcastId, tok.broadcastId), eq(broadcastRecipient.personId, p.id))),
+    ]);
     return (
       <div className="mx-auto max-w-lg space-y-4">
         {openPing}
@@ -111,10 +123,11 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                   key={o}
                   name="answer"
                   value={o}
-                  className={`min-h-14 rounded-2xl border px-5 py-3 text-left font-semibold ${mine?.answer === o ? SELECTED : OFF}`}
+                  pressed={mine?.answer === o}
+                  className={`flex min-h-14 items-center justify-between gap-3 rounded-2xl px-5 py-3 text-left ${CHOICE}`}
                 >
                   {o}
-                  {mine?.answer === o ? " ✓" : ""}
+                  <Tick />
                 </SubmitButton>
               ))}
               <p className="text-sm text-muted">{mine?.answer ? "Thanks! You can change your answer." : `${first}, tap your answer.`}</p>
@@ -122,8 +135,8 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
           ) : (
             <form action={broadcastAnswerAction}>
               <input type="hidden" name="token" value={token} />
-              <SubmitButton name="answer" value="ack" className={`min-h-14 w-full rounded-2xl border px-5 py-3 font-semibold ${mine?.answer ? SELECTED : OFF}`}>
-                {mine?.answer ? "Got it ✓" : "Got it"}
+              <SubmitButton name="answer" value="ack" pressed={!!mine?.answer} className={`min-h-14 w-full rounded-2xl px-5 py-3 ${CHOICE}`}>
+                Got it <Tick />
               </SubmitButton>
             </form>
           )}
@@ -189,16 +202,18 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                 <SubmitButton
                   name="response"
                   value="yes"
-                  className={`min-h-14 flex-1 rounded-2xl border px-4 py-3 font-semibold ${mine.confirmation === "confirmed" ? SELECTED : OFF}`}
+                  pressed={mine.confirmation === "confirmed"}
+                  className={`min-h-14 flex-1 rounded-2xl px-4 py-3 ${CHOICE}`}
                 >
-                  {mine.confirmation === "confirmed" ? "Confirmed ✓" : "Confirm"}
+                  {mine.confirmation === "confirmed" ? "Confirmed" : "Confirm"} <Tick />
                 </SubmitButton>
                 <SubmitButton
                   name="response"
                   value="no"
-                  className={`min-h-14 flex-1 rounded-2xl border px-4 py-3 font-semibold ${mine.confirmation === "declined" ? SELECTED : OFF}`}
+                  pressed={mine.confirmation === "declined"}
+                  className={`min-h-14 flex-1 rounded-2xl px-4 py-3 ${CHOICE}`}
                 >
-                  {mine.confirmation === "declined" ? "Can't make it ✓" : "Can't make it"}
+                  Can&apos;t make it <Tick />
                 </SubmitButton>
               </form>
               {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain has been told and may find a sub.</p>}
@@ -209,14 +224,18 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     );
   }
 
-  const links = tok.calendarAccessHash ? await subscriptions(db, { invitation: token }) : null;
-  const matches = await db
-    .select()
-    .from(match)
-    .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, new Date())))
-    .orderBy(asc(match.startsAt));
-  const answers = await db.select().from(availability).where(eq(availability.personId, p.id));
-  const answerFor = (id: string) => answers.find((a) => a.matchId === id) ?? null;
+  const [links, rows] = await Promise.all([
+    tok.calendarAccessHash ? subscriptions(db, { invitation: token }) : null,
+    db
+      .select({ match, answer: availability })
+      .from(match)
+      .leftJoin(availability, and(eq(availability.matchId, match.id), eq(availability.personId, p.id)))
+      .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, new Date())))
+      .orderBy(asc(match.startsAt)),
+  ]);
+  const matches = rows.map((r) => r.match);
+  const answers = new Map(rows.map((r) => [r.match.id, r.answer]));
+  const answerFor = (id: string) => answers.get(id) ?? null;
 
   const focus = matches.find((m) => m.id === tapMatch) ?? matches.find((m) => !answerFor(m.id)) ?? matches[0];
   const rest = matches.filter((m) => m.id !== focus?.id);
@@ -258,10 +277,10 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                 name="response"
                 value={r}
                 pressed={focusAnswer?.response === r}
-                className={`flex min-h-14 items-center justify-between rounded-2xl border px-5 text-[1.05rem] font-semibold ${focusAnswer?.response === r ? SELECTED : OFF}`}
+                className={`flex min-h-14 items-center justify-between rounded-2xl px-5 text-[1.05rem] ${CHOICE}`}
               >
                 {LONG[r]}
-                {focusAnswer?.response === r && <span aria-hidden>✓</span>}
+                <Tick />
               </SubmitButton>
             ))}
           </form>
@@ -292,7 +311,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                         name="response"
                         value={r}
                         pressed={a?.response === r}
-                        className={`min-h-11 rounded-full border px-2 text-sm font-semibold ${a?.response === r ? ON[r] : OFF}`}
+                        className={`min-h-11 rounded-full px-2 text-sm ${CHOICE}`}
                       >
                         {LABEL[r]}
                       </SubmitButton>

@@ -53,25 +53,22 @@ export default async function Preferences() {
         <ActionForm action={saveColorModeAction}>
           <div role="group" aria-labelledby="appearance-heading" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
             {COLOR_MODES.map((mode) => {
-              const selected = mode === user.colorMode;
               const { label, Icon } = colorModes[mode];
               return (
                 <SubmitButton
                   key={mode}
                   name="colorMode"
                   value={mode}
-                  pressed={selected}
+                  pressed={mode === user.colorMode}
                   className="flex min-h-12 cursor-pointer items-center justify-between gap-2 rounded-2xl border border-line px-4 py-3 text-left text-sm font-semibold hover:border-accent aria-pressed:border-accent aria-pressed:ring-1 aria-pressed:ring-accent disabled:cursor-wait"
                 >
                   <span className="flex items-center gap-2.5">
                     <Icon aria-hidden className="size-4 text-accent" />
                     {label}
                   </span>
-                  {selected && (
-                    <span className="rounded-full bg-accent p-0.5 text-background">
-                      <Check aria-hidden className="size-3.5" strokeWidth={3} />
-                    </span>
-                  )}
+                  <span className="hidden rounded-full bg-accent p-0.5 text-background in-aria-pressed:block">
+                    <Check aria-hidden className="size-3.5" strokeWidth={3} />
+                  </span>
                 </SubmitButton>
               );
             })}
@@ -86,23 +83,20 @@ export default async function Preferences() {
         <ActionForm action={saveThemeAction}>
           <div role="group" aria-labelledby="theme-heading" className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
             {THEMES.map((theme) => {
-              const selected = theme === user.theme;
               return (
                 <SubmitButton
                   key={theme}
                   name="theme"
                   value={theme}
-                  pressed={selected}
+                  pressed={theme === user.theme}
                   className="cursor-pointer rounded-2xl border border-line p-2 text-left hover:border-accent aria-pressed:border-accent aria-pressed:ring-1 aria-pressed:ring-accent disabled:cursor-wait"
                 >
                   <CourtPreview theme={theme} />
                   <span className="flex items-center justify-between gap-1 px-1.5 pt-2.5 pb-1 text-sm font-semibold">
                     {names[theme]}
-                    {selected && (
-                      <span className="rounded-full bg-accent p-0.5 text-background">
-                        <Check aria-hidden className="size-3.5" strokeWidth={3} />
-                      </span>
-                    )}
+                    <span className="hidden rounded-full bg-accent p-0.5 text-background in-aria-pressed:block">
+                      <Check aria-hidden className="size-3.5" strokeWidth={3} />
+                    </span>
                   </span>
                 </SubmitButton>
               );

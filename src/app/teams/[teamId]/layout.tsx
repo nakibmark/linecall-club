@@ -7,51 +7,65 @@ import { getDb } from "@/db";
 import { membership, team } from "@/db/schema";
 import { captainOrRedirect } from "@/lib/auth";
 import { outboxAllowedFor } from "@/lib/outbox-access";
-import { getTeam } from "@/lib/team-data";
-import { teamStats } from "@/lib/stats";
-import { getFormat } from "@/lib/usta";
+import { getTeam, getTeamStats } from "@/lib/team-data";
 import { demoPlayerViewAction } from "@/app/actions";
 import { AccountMenu } from "@/components/account-menu";
 import { Logo } from "@/components/logo";
+import { Menu } from "@/components/menu";
+import { TeamFrameSkeleton } from "@/components/skeleton";
 import { TeamNav } from "@/components/team-nav";
 
-export default async function TeamLayout({ children, params }: LayoutProps<"/teams/[teamId]">) {
+/** The frame needs the signed-in captain and the team, so a cold open shows its outline first. */
+export default function TeamLayout(props: LayoutProps<"/teams/[teamId]">) {
+  return (
+    <Suspense fallback={<TeamFrameSkeleton />}>
+      <TeamFrame {...props} />
+    </Suspense>
+  );
+}
+
+async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   const { teamId } = await params;
   const user = await captainOrRedirect(teamId);
-  const t = await getTeam(teamId);
-  if (!t) notFound();
   const db = await getDb();
-  const myTeams = await db
-    .select({ team, role: membership.role })
-    .from(membership)
-    .innerJoin(team, eq(team.id, membership.teamId))
-    .where(and(eq(membership.personId, user.id), eq(membership.active, true)))
-    .orderBy(asc(team.name));
+  const [t, myTeams] = await Promise.all([
+    getTeam(teamId),
+    db
+      .select({ team: { id: team.id, name: team.name, league: team.league, flight: team.flight }, role: membership.role })
+      .from(membership)
+      .innerJoin(team, eq(team.id, membership.teamId))
+      .where(and(eq(membership.personId, user.id), eq(membership.active, true)))
+      .orderBy(asc(team.name)),
+  ]);
+  if (!t) notFound();
   const subtitle = `USTA ${t.level.toFixed(1)} ${t.gender === "men" ? "Men" : "Women"}`;
   const role = myTeams.find((x) => x.team.id === t.id)?.role ?? "captain";
 
   const switcher = (
-    <details className="group relative">
-      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-subtle">
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold">{t.name}</span>
-          <span className="block truncate text-xs text-muted">{subtitle}</span>
-        </span>
-        <ChevronsUpDown aria-hidden className="h-4 w-4 text-muted" />
-        <span className="sr-only">Switch team</span>
-      </summary>
-      <div className="absolute inset-x-0 z-30 mt-1 min-w-56 rounded-xl border border-line bg-card p-1 shadow-lg">
-        {myTeams.map(({ team: x }) => (
-          <Link key={x.id} href={`/teams/${x.id}`} className="block rounded-lg px-3 py-2 text-sm hover:bg-subtle" aria-current={x.id === t.id ? "true" : undefined}>
-            <span className="font-medium">{x.name}</span>
-            <span className="block text-xs text-muted">{[x.league, x.flight].filter(Boolean).join(" · ")}</span>
-          </Link>
-        ))}
-        <Link href="/teams/new" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-subtle">
-          <Plus aria-hidden className="h-4 w-4" /> New team
+    <Menu
+      triggerClassName="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-subtle"
+      trigger={
+        <>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold">{t.name}</span>
+            <span className="block truncate text-xs text-muted">{subtitle}</span>
+          </span>
+          <ChevronsUpDown aria-hidden className="h-4 w-4 text-muted" />
+          <span className="sr-only">Switch team</span>
+        </>
+      }
+      panelClassName="absolute inset-x-0 z-30 mt-1 min-w-56 rounded-xl border border-line bg-card p-1 shadow-lg"
+    >
+      {myTeams.map(({ team: x }) => (
+        <Link key={x.id} href={`/teams/${x.id}`} className="block rounded-lg px-3 py-2 text-sm hover:bg-subtle" aria-current={x.id === t.id ? "true" : undefined}>
+          <span className="font-medium">{x.name}</span>
+          <span className="block text-xs text-muted">{[x.league, x.flight].filter(Boolean).join(" · ")}</span>
         </Link>
-      </div>
-    </details>
+      ))}
+      <Link href="/teams/new" className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium hover:bg-subtle">
+        <Plus aria-hidden className="h-4 w-4" /> New team
+      </Link>
+    </Menu>
   );
 
   return (
@@ -63,7 +77,7 @@ export default async function TeamLayout({ children, params }: LayoutProps<"/tea
         {switcher}
         <TeamNav teamId={t.id} variant="sidebar" />
         <Suspense>
-          <SeasonRecord teamId={t.id} formatKey={t.formatKey} />
+          <SeasonRecord teamId={t.id} />
         </Suspense>
       </aside>
 
@@ -113,9 +127,8 @@ export default async function TeamLayout({ children, params }: LayoutProps<"/tea
   );
 }
 
-async function SeasonRecord({ teamId, formatKey }: { teamId: string; formatKey: string }) {
-  const db = await getDb();
-  const { record, perMatch } = await teamStats(db, teamId, getFormat(formatKey));
+async function SeasonRecord({ teamId }: { teamId: string }) {
+  const { record, perMatch } = await getTeamStats(teamId);
   const played = record.w + record.l;
   const total = perMatch.length;
   return (

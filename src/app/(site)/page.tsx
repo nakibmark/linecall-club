@@ -53,12 +53,12 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
     .where(and(eq(membership.personId, user.id), eq(membership.active, true)))
     .orderBy(asc(team.name));
   const ids = teams.map((t) => t.team.id);
-  const upcoming = ids.length
+  const nextUp = ids.length
     ? await db
-        .select()
+        .selectDistinctOn([match.teamId], { teamId: match.teamId, startsAt: match.startsAt, opponent: match.opponent })
         .from(match)
         .where(and(inArray(match.teamId, ids), gt(match.startsAt, new Date()), eq(match.status, "scheduled")))
-        .orderBy(asc(match.startsAt))
+        .orderBy(match.teamId, asc(match.startsAt))
     : [];
 
   return (
@@ -88,7 +88,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
       )}
       <div className="grid gap-3 sm:grid-cols-2">
         {teams.map(({ team: t, role }) => {
-          const next = upcoming.find((m) => m.teamId === t.id);
+          const next = nextUp.find((m) => m.teamId === t.id);
           return (
             <Link key={t.id} href={`/teams/${t.id}`} className="card block hover:border-accent">
               <div className="flex items-start justify-between gap-2">

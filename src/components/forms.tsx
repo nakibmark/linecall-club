@@ -73,12 +73,17 @@ export function SubmitButton({
   className?: string;
   name?: string;
   value?: string;
-  /** For answer choices: marks the current answer for screen readers. */
+  /**
+   * For choices: whether this is the saved one. While the form saves, the choice
+   * just tapped shows as pressed, so style it with `aria-pressed:` (and its
+   * contents with `in-aria-pressed:`) and it responds without waiting.
+   */
   pressed?: boolean;
 }) {
-  const { pending } = useFormStatus();
+  const { pending, data } = useFormStatus();
+  const chosen = pressed !== undefined && name && data ? data.get(name) === value : pressed;
   return (
-    <button className={className} disabled={pending} name={name} value={value} aria-pressed={pressed}>
+    <button className={className} disabled={pending} name={name} value={value} aria-pressed={chosen}>
       {children}
     </button>
   );

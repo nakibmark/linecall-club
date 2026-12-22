@@ -207,30 +207,28 @@ export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId
 
 /** Players who said yes/maybe, aren't in this match's lineup and could be put in it under its eligibility rules. */
 export async function availableSubs(db: DB, m: Match) {
-  const rows = await db
-    .select({ person, membership, answer: availability.response })
-    .from(availability)
-    .innerJoin(person, eq(person.id, availability.personId))
-    .innerJoin(membership, and(eq(membership.personId, person.id), eq(membership.teamId, m.teamId)))
-    .where(and(eq(availability.matchId, m.id), inArray(availability.response, ["yes", "maybe"]), eq(membership.active, true)));
-  const inLineup = new Set(
-    (
-      await db
-        .select({ personId: lineupSlot.personId })
-        .from(lineupSlot)
-        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-        .where(eq(lineup.matchId, m.id))
-    ).map((r) => r.personId),
-  );
-  const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
+  const [rows, playing, [t], appearances] = await Promise.all([
+    db
+      .select({ person, membership, answer: availability.response })
+      .from(availability)
+      .innerJoin(person, eq(person.id, availability.personId))
+      .innerJoin(membership, and(eq(membership.personId, person.id), eq(membership.teamId, m.teamId)))
+      .where(and(eq(availability.matchId, m.id), inArray(availability.response, ["yes", "maybe"]), eq(membership.active, true))),
+    db
+      .select({ personId: lineupSlot.personId })
+      .from(lineupSlot)
+      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+      .where(eq(lineup.matchId, m.id)),
+    db.select().from(team).where(eq(team.id, m.teamId)),
+    // Only championship matches have a match minimum to check.
+    m.stage !== "local" ? loadMatchAppearances(db, m.teamId, { before: m.startsAt, excludeMatchId: m.id }) : null,
+  ]);
+  const inLineup = new Set(playing.map((r) => r.personId));
   const rules = resolveChampionshipRules(t);
   const stageRule = m.stage !== "local" ? stageRuleFor(rules, m.stage) : null;
-  const appearances = stageRule
-    ? (await loadMatchAppearances(db, t.id, { before: m.startsAt, excludeMatchId: m.id })).byPerson
-    : null;
   const matchDate = ymd(m.startsAt, t.timezone);
   const eligible = ({ person: p, membership: ms }: (typeof rows)[number]) => {
-    const counts = stageRule ? countQualifyingMatches(appearances?.get(p.id) ?? [], p.ratingType, stageRule) : null;
+    const counts = stageRule ? countQualifyingMatches(appearances?.byPerson.get(p.id) ?? [], p.ratingType, stageRule) : null;
     return isCandidateEligible(
       {
         ntrp: p.ntrp,

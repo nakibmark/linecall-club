@@ -1,11 +1,9 @@
 import { getDb } from "@/db";
 import { getCurrentUser } from "@/lib/auth";
-import { getRoster, getTeam } from "@/lib/team-data";
+import { getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { isCaptainOf } from "@/lib/guards";
-import { teamStats } from "@/lib/stats";
 import { teamChampionshipEligibility } from "@/lib/eligibility";
 import { rosterCsv, rosterFlags, rosterRow } from "@/lib/roster";
-import { getFormat } from "@/lib/usta";
 import { ymd } from "@/lib/time";
 
 /** Roster and season stats as CSV, for the team's captains only. */
@@ -19,7 +17,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/teams/[teamId]/rost
   const now = new Date();
   const [members, stats, champ] = await Promise.all([
     getRoster(teamId),
-    teamStats(db, teamId, getFormat(t.formatKey)),
+    getTeamStats(teamId),
     teamChampionshipEligibility(db, t, now),
   ]);
   const today = ymd(now, t.timezone);

@@ -3,6 +3,8 @@ import { cache } from "react";
 import { and, asc, eq, gte, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
 import { availability, availabilityRequest, lineup, lineupSlot, match, membership, person, team } from "@/db/schema";
+import { teamStats } from "./stats";
+import { getFormat } from "./usta";
 
 /** Deduped per request (React `cache`), so the team layout and its pages share one query. */
 export const getTeam = cache(async (teamId: string) => {
@@ -11,7 +13,7 @@ export const getTeam = cache(async (teamId: string) => {
   return t ?? null;
 });
 
-export async function getRoster(teamId: string) {
+export const getRoster = cache(async (teamId: string) => {
   const db = await getDb();
   return db
     .select({ person, membership })
@@ -19,7 +21,13 @@ export async function getRoster(teamId: string) {
     .innerJoin(person, eq(person.id, membership.personId))
     .where(eq(membership.teamId, teamId))
     .orderBy(asc(person.name));
-}
+});
+
+/** Season results. The layout's season record and most pages both need them. */
+export const getTeamStats = cache(async (teamId: string) => {
+  const t = await getTeam(teamId);
+  return teamStats(await getDb(), teamId, getFormat(t?.formatKey ?? ""));
+});
 
 /** Upcoming (and last week's) matches with every answer, ask and lineup status. */
 export async function getSeasonGrid(teamId: string, now = new Date()) {

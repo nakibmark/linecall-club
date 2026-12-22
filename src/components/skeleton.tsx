@@ -1,3 +1,5 @@
+import { Logo } from "./logo";
+
 /** Grey placeholder block for loading states. Sized by the caller. */
 export function Bone({ className = "" }: { className?: string }) {
   return <div aria-hidden className={`animate-pulse rounded-md bg-line ${className}`} />;
@@ -24,6 +26,40 @@ export function TeamBodySkeleton() {
         {Array.from({ length: 8 }, (_, i) => (
           <Bone key={i} className="h-7 w-full" />
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** Outline of the team frame (sidebar on desktop, header on phones) around a loading body. */
+export function TeamFrameSkeleton() {
+  return (
+    <div className="flex min-h-screen" role="status" aria-label="Loading">
+      <div className="hidden h-screen w-60 shrink-0 flex-col gap-6 border-r border-line px-4 py-6 lg:flex">
+        <div className="px-2.5">
+          <Logo />
+        </div>
+        <div className="space-y-5 px-2.5">
+          <Bone className="h-9 w-full" />
+          {Array.from({ length: 7 }, (_, i) => (
+            <Bone key={i} className="h-4 w-32" />
+          ))}
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center justify-between px-4 py-3 sm:px-6 lg:justify-end lg:px-16 lg:pt-6 lg:pb-0">
+          <div className="lg:hidden">
+            <Logo />
+          </div>
+          <Bone className="h-9 w-28" />
+        </div>
+        <div className="space-y-3 border-b border-line px-5 pb-4 lg:hidden">
+          <Bone className="h-9 w-48" />
+          <Bone className="h-6 w-full" />
+        </div>
+        <div className="w-full max-w-[1240px] px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
+          <TeamBodySkeleton />
+        </div>
       </div>
     </div>
   );

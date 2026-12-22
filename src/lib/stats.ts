@@ -53,14 +53,16 @@ export async function teamStats(db: DB, teamId: string, format: Format) {
     .where(and(eq(match.teamId, teamId), eq(match.kind, "match"), ne(match.status, "cancelled")))
     .orderBy(asc(match.startsAt));
   const ids = matches.map((m) => m.id);
-  const results = ids.length ? await db.select().from(lineResult).where(inArray(lineResult.matchId, ids)) : [];
-  const slots = ids.length
-    ? await db
-        .select({ matchId: lineup.matchId, line: lineupSlot.line, position: lineupSlot.position, personId: lineupSlot.personId })
-        .from(lineupSlot)
-        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-        .where(and(inArray(lineup.matchId, ids), isNotNull(lineup.publishedAt), ne(lineupSlot.confirmation, "declined")))
-    : [];
+  const [results, slots] = ids.length
+    ? await Promise.all([
+        db.select().from(lineResult).where(inArray(lineResult.matchId, ids)),
+        db
+          .select({ matchId: lineup.matchId, line: lineupSlot.line, position: lineupSlot.position, personId: lineupSlot.personId })
+          .from(lineupSlot)
+          .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+          .where(and(inArray(lineup.matchId, ids), isNotNull(lineup.publishedAt), ne(lineupSlot.confirmation, "declined"))),
+      ])
+    : [[], []];
 
   const perMatch = matches.map((m) => {
     const res = results.filter((r) => r.matchId === m.id);

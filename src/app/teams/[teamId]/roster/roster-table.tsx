@@ -15,6 +15,7 @@ import {
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import type { RosterRow } from "@/lib/roster";
 import { Badge, cn } from "@/components/kit";
+import { LinkPending } from "@/components/link-pending";
 
 const formTone = (c: string) => (c === "W" ? "" : "text-muted");
 
@@ -180,7 +181,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           </thead>
           <tbody className="divide-y divide-line">
             {table.getRowModel().rows.map((row) => (
-              <tr key={row.id} className={cn(row.original.id === selectedId && "bg-subtle")} aria-selected={row.original.id === selectedId}>
+              <tr key={row.id} className={cn("has-data-pending:bg-subtle", row.original.id === selectedId && "bg-subtle")} aria-selected={row.original.id === selectedId}>
                 {row.getAllCells().map((cell) => {
                   const player = row.original;
                   const column = cell.column.id;
@@ -198,6 +199,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
                         <span className="sr-only">
                           {" — "}{player.name}, {history ? "Match history" : contact ? "Contact & details" : "Overview & stats"}
                         </span>
+                        <LinkPending />
                       </Link>
                     </td>
                   );

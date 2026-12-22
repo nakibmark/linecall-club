@@ -16,8 +16,12 @@ import { inTz, shortWhen, toLocalInput } from "@/lib/time";
 import { eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, Tabs, pct } from "@/components/kit";
+import { Menu } from "@/components/menu";
 import { deleteBroadcastAction, pingAction, saveBroadcastAction, sendBroadcastNowAction, updateChannelsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
+
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
 
 const KIND_ICON: Record<BroadcastKind, typeof Megaphone> = { announcement: Megaphone, newsletter: Newspaper, survey: ClipboardCheck, rsvp: CalendarClock };
 const TABS = ["all", "scheduled", "surveys", "newsletters", "analytics"] as const;
@@ -66,22 +70,25 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
         title="Communications"
         description="Announcements, newsletters, surveys and RSVP pushes to the whole team, by text and email."
         actions={
-          <details className="relative">
-            <summary className="btn-primary list-none">
-              <Plus aria-hidden className="h-4 w-4" /> Create broadcast <ChevronDown aria-hidden className="h-4 w-4" />
-            </summary>
-            <div className="absolute right-0 z-30 mt-1 w-60 rounded-xl border border-line bg-card p-1 shadow-lg">
-              {(["announcement", "newsletter", "survey", "rsvp"] as const).map((k) => {
-                const Icon = KIND_ICON[k];
-                return (
-                  <Link key={k} href={`${base}?new=${k}#compose`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-subtle">
-                    <Icon aria-hidden className="h-4 w-4 text-muted" />
-                    {k === "newsletter" ? "Scheduled newsletter" : k === "survey" ? "Survey / poll" : k === "rsvp" ? "RSVP push" : "Announcement"}
-                  </Link>
-                );
-              })}
-            </div>
-          </details>
+          <Menu
+            triggerClassName="btn-primary list-none"
+            trigger={
+              <>
+                <Plus aria-hidden className="h-4 w-4" /> Create broadcast <ChevronDown aria-hidden className="h-4 w-4" />
+              </>
+            }
+            panelClassName="absolute right-0 z-30 mt-1 w-60 rounded-xl border border-line bg-card p-1 shadow-lg"
+          >
+            {(["announcement", "newsletter", "survey", "rsvp"] as const).map((k) => {
+              const Icon = KIND_ICON[k];
+              return (
+                <Link key={k} href={`${base}?new=${k}#compose`} className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:bg-subtle">
+                  <Icon aria-hidden className="h-4 w-4 text-muted" />
+                  {k === "newsletter" ? "Scheduled newsletter" : k === "survey" ? "Survey / poll" : k === "rsvp" ? "RSVP push" : "Announcement"}
+                </Link>
+              );
+            })}
+          </Menu>
         }
       />
 

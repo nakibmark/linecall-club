@@ -7,7 +7,9 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { Check, Clock, X } from "lucide-react";
+import Link from "next/link";
 import type { Response } from "@/db/schema";
+import { LinkPending } from "./link-pending";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -204,17 +206,19 @@ export function Tabs({ items, label }: { items: { href: string; label: React.Rea
   return (
     <nav aria-label={label} className="inline-flex max-w-full gap-1 overflow-x-auto">
       {items.map((t) => (
-        <a
+        <Link
           key={t.href}
           href={t.href}
+          scroll={false}
           aria-current={t.active ? "page" : undefined}
           className={cn(
             "rounded-full px-3 py-1.5 text-sm font-medium whitespace-nowrap",
-            t.active ? "bg-accent-soft text-accent" : "text-muted hover:text-foreground",
+            t.active ? "bg-accent-soft text-accent" : "text-muted hover:text-foreground has-data-pending:bg-accent-soft has-data-pending:text-accent",
           )}
         >
           {t.label}
-        </a>
+          <LinkPending />
+        </Link>
       ))}
     </nav>
   );

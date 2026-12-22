@@ -284,21 +284,14 @@ export async function answerBroadcast(db: DB, token: string, answer: string, now
 
 export type RecipientState = "responded" | "pending" | "opened" | "unopened" | "unreachable";
 
-/** One broadcast with every recipient's current state. RSVP answers come from availability. */
-export async function broadcastDetail(db: DB, broadcastId: string) {
-  const [b] = await db.select().from(broadcast).where(eq(broadcast.id, broadcastId));
-  if (!b) return null;
-  const rows = await db
-    .select({ r: broadcastRecipient, person })
-    .from(broadcastRecipient)
-    .innerJoin(person, eq(person.id, broadcastRecipient.personId))
-    .where(eq(broadcastRecipient.broadcastId, b.id))
-    .orderBy(asc(person.name));
-  const rsvp = b.matchId
-    ? await db.select().from(availability).where(eq(availability.matchId, b.matchId))
-    : [];
+type RecipientRow = { r: typeof broadcastRecipient.$inferSelect; person: Person };
+type RsvpRow = typeof availability.$inferSelect;
+
+/** Every recipient's current state for one broadcast. RSVP answers come from availability. */
+function detailOf(b: Broadcast, rows: RecipientRow[], rsvp: RsvpRow[]) {
+  const answers = new Map(b.kind === "rsvp" ? rsvp.map((a) => [a.personId, a]) : []);
   const recipients = rows.map(({ r, person: p }) => {
-    const rsvpAnswer = b.kind === "rsvp" ? rsvp.find((a) => a.personId === p.id) : undefined;
+    const rsvpAnswer = answers.get(p.id);
     const answer = b.kind === "rsvp" ? rsvpAnswer?.response ?? null : r.answer;
     const answeredAt = b.kind === "rsvp" ? rsvpAnswer?.respondedAt ?? null : r.answeredAt;
     const expectsAnswer = b.kind === "survey" || b.kind === "rsvp";
@@ -309,6 +302,31 @@ export async function broadcastDetail(db: DB, broadcastId: string) {
     return { ...r, person: p, answer, answeredAt, state };
   });
   return { broadcast: b, recipients, summary: summarize(b, recipients) };
+}
+
+/** Recipients and RSVP answers for any number of broadcasts, in two queries. */
+async function detailsOf(db: DB, list: Broadcast[]) {
+  if (!list.length) return [];
+  const eventIds = [...new Set(list.filter((b) => b.kind === "rsvp" && b.matchId).map((b) => b.matchId!))];
+  const [rows, rsvp] = await Promise.all([
+    db
+      .select({ r: broadcastRecipient, person })
+      .from(broadcastRecipient)
+      .innerJoin(person, eq(person.id, broadcastRecipient.personId))
+      .where(inArray(broadcastRecipient.broadcastId, list.map((b) => b.id)))
+      .orderBy(asc(person.name)),
+    eventIds.length ? db.select().from(availability).where(inArray(availability.matchId, eventIds)) : [],
+  ]);
+  const rowsBy = Map.groupBy(rows, (x) => x.r.broadcastId);
+  const rsvpBy = Map.groupBy(rsvp, (a) => a.matchId);
+  return list.map((b) => detailOf(b, rowsBy.get(b.id) ?? [], (b.matchId && rsvpBy.get(b.matchId)) || []));
+}
+
+/** One broadcast with every recipient's current state. */
+export async function broadcastDetail(db: DB, broadcastId: string) {
+  const list = await db.select().from(broadcast).where(eq(broadcast.id, broadcastId));
+  const [detail] = await detailsOf(db, list);
+  return detail ?? null;
 }
 
 export function summarize(
@@ -333,10 +351,21 @@ export function summarize(
   };
 }
 
+/** Every broadcast for a team, newest first, with recipients. Three queries however many there are. */
 export async function teamBroadcasts(db: DB, teamId: string) {
-  const list = await db.select().from(broadcast).where(eq(broadcast.teamId, teamId)).orderBy(desc(broadcast.createdAt));
-  const details = await Promise.all(list.map((b) => broadcastDetail(db, b.id)));
-  return details.filter((d): d is NonNullable<typeof d> => !!d);
+  return detailsOf(db, await db.select().from(broadcast).where(eq(broadcast.teamId, teamId)).orderBy(desc(broadcast.createdAt)));
+}
+
+/** Sent surveys and RSVP pushes still waiting on someone, newest first. For the Overview's to-do list. */
+export async function pendingBroadcasts(db: DB, teamId: string) {
+  const list = await db
+    .select()
+    .from(broadcast)
+    .where(and(eq(broadcast.teamId, teamId), eq(broadcast.status, "sent"), inArray(broadcast.kind, ["survey", "rsvp"])))
+    .orderBy(desc(broadcast.createdAt));
+  return (await detailsOf(db, list))
+    .map((d) => ({ title: d.broadcast.title, pending: d.recipients.filter((r) => r.state === "pending").length }))
+    .filter((b) => b.pending > 0);
 }
 
 /** Only drafts and scheduled broadcasts can be deleted; sent ones are the record. */

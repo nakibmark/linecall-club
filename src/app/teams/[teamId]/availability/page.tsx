@@ -15,8 +15,12 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerBadge, AnswerDot, AnswerMark, EmptyState, PageHeader, Tabs, pct } from "@/components/kit";
 import { Counts } from "@/components/ui";
 import { AnswerCell } from "@/components/answer-cell";
+import { FilterForm } from "@/components/filter-form";
 import { askNowAction, remindAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
+
+// Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
+export const instant = false;
 
 export default async function AvailabilityPage({ params, searchParams }: PageProps<"/teams/[teamId]/availability">) {
   await io();
@@ -37,10 +41,25 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   const selected = upcoming.find((e) => e.id === sp.event) ?? upcoming[0];
   const view = sp.view === "players" || sp.view === "past" ? sp.view : "matrix";
   const matrixEvents = upcoming.slice(0, 6);
-  const data = await getEventData([...new Set([...matrixEvents, ...past, ...(selected ? [selected] : [])].map((e) => e.id))]);
+  const db = await getDb();
+  const [data, log] = await Promise.all([
+    getEventData([...new Set([...matrixEvents, ...past, ...(selected ? [selected] : [])].map((e) => e.id))]),
+    // Messages that asked about the selected event (asks, reminders, RSVP pushes).
+    selected
+      ? db
+          .select({ personId: delivery.personId, channel: delivery.channel, kind: delivery.kind, createdAt: delivery.createdAt })
+          .from(delivery)
+          .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
+          .orderBy(desc(delivery.createdAt))
+      : [],
+  ]);
 
-  const answerRow = (eventId: string, personId: string) => data.answers.find((a) => a.matchId === eventId && a.personId === personId);
-  const askRow = (eventId: string, personId: string) => data.asks.find((a) => a.matchId === eventId && a.personId === personId);
+  // The grid looks up every player for every event, so index the rows once.
+  const key = (r: { matchId: string; personId: string }) => `${r.matchId}:${r.personId}`;
+  const answersBy = new Map(data.answers.map((a) => [key(a), a]));
+  const asksBy = new Map(data.asks.map((a) => [key(a), a]));
+  const answerRow = (matchId: string, personId: string) => answersBy.get(key({ matchId, personId }));
+  const askRow = (matchId: string, personId: string) => asksBy.get(key({ matchId, personId }));
   const base = `/teams/${teamId}/availability`;
   const qs = (o: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -72,14 +91,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   // Players with no usable address can't be reminded; the list links to their contact details instead.
   const reachable = needAction.filter((r) => channelsFor(r.person).length > 0);
 
-  // Messages that asked about the selected event (asks, reminders, RSVP pushes).
-  const db = await getDb();
-  const log = await db
-    .select({ personId: delivery.personId, channel: delivery.channel, kind: delivery.kind, createdAt: delivery.createdAt })
-    .from(delivery)
-    .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
-    .orderBy(desc(delivery.createdAt));
-  const lastContact = (personId: string) => log.find((l) => l.personId === personId);
+  const lastContact = (personId: string) => log.find((l) => l.personId === personId); // newest first
   const lastBroadcastAt = log[0]?.createdAt;
   const lastBroadcastCount = lastBroadcastAt ? log.filter((l) => Math.abs(l.createdAt.getTime() - lastBroadcastAt.getTime()) < 5 * 60_000).length : 0;
   const askedIds = new Set(data.asks.filter((a) => a.matchId === selected.id).map((a) => a.personId));
@@ -125,16 +137,12 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <form method="get" className="flex items-center gap-2">
-              <label className="sr-only" htmlFor="event">Event</label>
-              <select id="event" name="event" defaultValue={selected.id} className="input w-auto py-1.5">
-                {upcoming.map((e) => (
-                  <option key={e.id} value={e.id}>{shortWhen(e.startsAt, tz)} {eventName(e)}</option>
-                ))}
-              </select>
-              {view !== "matrix" && <input type="hidden" name="view" value={view} />}
-              <button className="btn">Show</button>
-            </form>
+            <FilterForm
+              action={base}
+              keep={{ view: view === "matrix" ? undefined : view }}
+              selects={[{ name: "event", label: "Event", value: selected.id, options: upcoming.map((e) => ({ value: e.id, label: `${shortWhen(e.startsAt, tz)} ${eventName(e)}` })) }]}
+              className="flex min-w-0 items-center gap-2"
+            />
             {reachable.length > 0 && (
               <ActionForm action={remindAction}>
                 <input type="hidden" name="teamId" value={teamId} />
@@ -216,7 +224,6 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                       return (
                         <td key={e.id} className="px-1.5 py-1">
                           <AnswerCell
-                            key={a?.response ?? "none"}
                             teamId={teamId}
                             matchId={e.id}
                             personId={p.id}
