@@ -178,6 +178,7 @@ export async function updateTeamSettingsAction(_: FormState, fd: FormData): Prom
     .set({
       homeVenue: str(fd, "homeVenue") || null,
       settings: {
+        ...s, // keep what this form doesn't show, such as broadcastChannels
         askDaysAhead: num("askDaysAhead", s.askDaysAhead),
         firstReminderAfterHours: num("firstReminderAfterHours", s.firstReminderAfterHours),
         finalReminderHoursBefore: num("finalReminderHoursBefore", s.finalReminderHoursBefore),
