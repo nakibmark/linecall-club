@@ -5,11 +5,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Download, Mail, MessageSquare, Phone, Plus } from "lucide-react";
 import { getDb } from "@/db";
-import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { playoffTracker } from "@/lib/lineup-service";
-import { teamStats } from "@/lib/stats";
 import { rosterFlags, rosterRow } from "@/lib/roster";
-import { getFormat, formatNtrp } from "@/lib/usta";
+import { formatNtrp } from "@/lib/usta";
 import { eventName } from "@/lib/events";
 import { handLabel, sideLabel } from "@/lib/play-style";
 import { shortWhen } from "@/lib/time";
@@ -43,11 +42,15 @@ async function RosterContent({ params, searchParams }: RosterProps) {
   const db = await getDb();
   const [t, members, events] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId)]);
   if (!t) notFound();
-  const fmt = getFormat(t.formatKey);
-  const [stats, tracker] = await Promise.all([teamStats(db, teamId, fmt), playoffTracker(db, t, now)]);
   const today = now.toISOString().slice(0, 10);
   const nextMatch = events.find((e) => e.kind === "match" && e.startsAt > now && e.status === "scheduled");
-  const nextData = await getEventData(nextMatch ? [nextMatch.id] : []);
+  const shown = (members.find((m) => m.person.id === sp.player) ?? members.find((m) => m.membership.active) ?? members[0])?.person;
+  const [stats, tracker, nextData, contactEditable] = await Promise.all([
+    getTeamStats(teamId),
+    playoffTracker(db, t, now),
+    getEventData(nextMatch ? [nextMatch.id] : []),
+    shown ? canEditContact(db, teamId, shown) : true,
+  ]);
 
   const enriched = members.map(({ person: p, membership: ms }) => {
     const flags = rosterFlags(t, p, ms, { today, seasonEnd: tracker.seasonEnd, played: tracker.played.get(p.id) ?? 0, required: tracker.required, upcoming: tracker.upcoming });
@@ -55,8 +58,8 @@ async function RosterContent({ params, searchParams }: RosterProps) {
   });
   const active = enriched.filter((e) => e.ms.active);
   const levels = [...new Set(members.map((m) => (m.person.ntrp != null ? m.person.ntrp.toFixed(1) : null)).filter((x): x is string => !!x))].sort();
-  const selected = enriched.find((e) => e.p.id === sp.player) ?? active[0] ?? enriched[0];
-  const contactLocked = selected && !(await canEditContact(db, teamId, selected.p));
+  const selected = enriched.find((e) => e.p.id === shown?.id);
+  const contactLocked = !contactEditable;
   const ptab = sp.tab === "history" || sp.tab === "contact" ? sp.tab : "overview";
   const ntrps = active.map((e) => e.p.ntrp).filter((x): x is number => x != null);
   const utrs = active.map((e) => e.p.utr).filter((x): x is number => x != null);
@@ -109,7 +112,7 @@ async function RosterContent({ params, searchParams }: RosterProps) {
             <h2 className="h2">Paste a roster</h2>
             <input type="hidden" name="teamId" value={teamId} />
             <p className="muted">One player per line: name, mobile, email and NTRP in any order. Copy straight from TeamReach or a spreadsheet.</p>
-            <textarea name="roster" rows={5} className="input font-mono text-xs" aria-label="Roster to paste" placeholder={"Dan Reyes, 860-555-0101, dan@example.com, 3.0C\nKevin Liu, 860-555-0104, 2.5C"} required />
+            <textarea name="roster" rows={5} className="input font-mono text-xs pointer-coarse:text-base" aria-label="Roster to paste" placeholder={"Dan Reyes, 860-555-0101, dan@example.com, 3.0C\nKevin Liu, 860-555-0104, 2.5C"} required />
             <SubmitButton>Add players</SubmitButton>
           </ActionForm>
         </section>

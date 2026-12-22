@@ -16,6 +16,7 @@ import { getFormat, totalSlots } from "@/lib/usta";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { EmptyState, PageHeader, Tabs, cn } from "@/components/kit";
 import { EventFields } from "@/components/event-fields";
+import { FilterForm } from "@/components/filter-form";
 import { addScheduleAction, createEventAction, deleteMatchAction, remindAction, updateMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
@@ -58,8 +59,12 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
       (when === "all" || (when === "upcoming" ? e.startsAt > now || (e.endsAt && e.endsAt > now) : e.startsAt <= now)),
   );
   if (when === "past") filtered.reverse();
-  const data = await getEventData(events.map((e) => e.id));
-  const counts = (id: string) => countAnswers(rosterIds, data.answers.filter((a) => a.matchId === id));
+  // The calendar shows names and times only, so it doesn't need the answers.
+  const data = await getEventData(view === "calendar" ? [] : filtered.map((e) => e.id));
+  const answers = Map.groupBy(data.answers, (a) => a.matchId);
+  const asked = new Set(data.asks.map((a) => a.matchId));
+  const lineups = new Map(data.lineups.map((l) => [l.matchId, l]));
+  const filled = Map.groupBy(data.slots, (s) => s.lineupId);
   const base = `/teams/${teamId}/schedule`;
   const href = (o: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -97,22 +102,15 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
             { href: href({ view: "calendar" }), label: <span className="flex items-center gap-1.5"><CalendarDays aria-hidden className="h-4 w-4" />Calendar</span>, active: view === "calendar" },
           ]}
         />
-        <form method="get" className="ml-auto flex flex-wrap items-center gap-2">
-          {kind !== "all" && <input type="hidden" name="kind" value={kind} />}
-          {view !== "list" && <input type="hidden" name="view" value={view} />}
-          <label className="sr-only" htmlFor="location">Location</label>
-          <select id="location" name="location" defaultValue={location} className="input w-auto">
-            <option value="">All locations</option>
-            {locations.map((l) => <option key={l} value={l}>{l}</option>)}
-          </select>
-          <label className="sr-only" htmlFor="when">Status</label>
-          <select id="when" name="when" defaultValue={when} className="input w-auto">
-            <option value="upcoming">Upcoming</option>
-            <option value="past">Past</option>
-            <option value="all">All</option>
-          </select>
-          <button className="btn">Apply</button>
-        </form>
+        <FilterForm
+          action={base}
+          keep={{ kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view }}
+          selects={[
+            { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] },
+            { name: "when", label: "Status", value: when, options: [{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "All" }] },
+          ]}
+          className="ml-auto flex min-w-0 flex-wrap items-center gap-2"
+        />
       </div>
 
       {addKind && (
@@ -131,7 +129,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
             <ActionForm action={addScheduleAction} className="mt-3 space-y-3" resetOnSuccess>
               <input type="hidden" name="teamId" value={teamId} />
               <p className="muted">One match per line. &quot;vs&quot; is home, &quot;at&quot; or &quot;@ venue&quot; is away.</p>
-              <textarea name="schedule" rows={6} className="input font-mono text-xs" placeholder={"1/8 7:30pm vs Glastonbury @ home\nSat 1/16 3pm at Wethersfield (Wethersfield Tennis Club)"} required aria-label="Schedule to paste" />
+              <textarea name="schedule" rows={6} className="input font-mono text-xs pointer-coarse:text-base" placeholder={"1/8 7:30pm vs Glastonbury @ home\nSat 1/16 3pm at Wethersfield (Wethersfield Tennis Club)"} required aria-label="Schedule to paste" />
               <SubmitButton>Add matches</SubmitButton>
             </ActionForm>
           </details>
@@ -142,9 +140,12 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         <Calendar events={filtered.length || when !== "upcoming" ? filtered : events} tz={tz} month={typeof sp.month === "string" ? sp.month : undefined} teamId={teamId} href={href} />
       ) : filtered.length ? (
         <ul className="border-t border-line">
-          {filtered.map((e) => (
-            <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={counts(e.id)} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={data.lineups.find((l) => l.matchId === e.id)} slots={data.slots} now={now} asked={data.asks.some((a) => a.matchId === e.id)} hasAnswers={data.answers.some((a) => a.matchId === e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
-          ))}
+          {filtered.map((e) => {
+            const lineup = lineups.get(e.id);
+            return (
+              <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={countAnswers(rosterIds, answers.get(e.id) ?? [])} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={lineup} filled={(lineup && filled.get(lineup.id)?.length) ?? 0} now={now} asked={asked.has(e.id)} hasAnswers={answers.has(e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
+            );
+          })}
         </ul>
       ) : (
         <EmptyState title="No events match these filters" action={<Link href={href({ add: kind === "all" ? "match" : kind }) + "#add-event"} className="btn-primary">Add an event</Link>}>
@@ -163,7 +164,7 @@ function EventRow({
   rosterSize,
   needed,
   lineup,
-  slots,
+  filled,
   now,
   asked,
   hasAnswers,
@@ -178,7 +179,8 @@ function EventRow({
   rosterSize: number;
   needed: number;
   lineup?: { id: string; publishedAt: Date | null };
-  slots: { lineupId: string }[];
+  /** Lineup spots with a player in them. */
+  filled: number;
   now: Date;
   asked: boolean;
   hasAnswers: boolean;
@@ -188,7 +190,6 @@ function EventRow({
 }) {
   const start = inTz(e.startsAt, tz);
   const warn = e.kind === "match" ? scheduleWindowWarning(e.startsAt, tz) : null;
-  const filled = lineup ? slots.filter((s) => s.lineupId === lineup.id).length : 0;
   const hasHistory = hasAnswers || !!lineup?.publishedAt || filled > 0;
   const price = formatPrice(e.priceCents);
   const past = e.startsAt <= now;

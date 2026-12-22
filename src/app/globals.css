@@ -160,6 +160,11 @@ html:has(dialog:modal) {
   overflow: hidden;
 }
 
+/* Quick repeated taps on a control shouldn't zoom the page. */
+:where(a, button, select, summary, label) {
+  touch-action: manipulation;
+}
+
 /* Visible keyboard focus everywhere (WCAG 2.4.7 / 2.4.11). */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
@@ -187,8 +192,21 @@ html:has(dialog:modal) {
   .btn-sm {
     @apply min-h-7 px-3 py-1 text-xs;
   }
+  /* Buttons give a little when pressed, so a tap registers before the page does. */
+  .btn,
+  .btn-primary,
+  .btn-soft {
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color 120ms, border-color 120ms, opacity 120ms, scale 120ms;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :is(.btn, .btn-primary, .btn-soft):active:not(:disabled, [aria-disabled]) {
+      scale: 0.97;
+    }
+  }
+  /* 16px on touch screens: iOS zooms the page into any smaller field. */
   .input {
-    @apply w-full rounded-lg border border-[#d4d4d0] bg-card px-3 py-2 text-sm placeholder:text-muted dark:border-line;
+    @apply w-full rounded-lg border border-[#d4d4d0] bg-card px-3 py-2 text-sm placeholder:text-muted pointer-coarse:text-base dark:border-line;
   }
   .label {
     @apply mb-1 block text-sm font-medium;

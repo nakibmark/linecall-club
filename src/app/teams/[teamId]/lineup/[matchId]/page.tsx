@@ -1,16 +1,16 @@
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { getDb } from "@/db";
-import { lineupDraft, person } from "@/db/schema";
+import { lineupDraft } from "@/db/schema";
 import { lineupNoticeStatus, loadMatchContext } from "@/lib/lineup-service";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
-import { getEvents } from "@/lib/team-data";
-import { headToHead, matchOutcome, teamStats } from "@/lib/stats";
+import { getEvents, getTeamStats } from "@/lib/team-data";
+import { headToHead, matchOutcome } from "@/lib/stats";
 import { inTz, longWhen, scheduleWindowWarning, shortWhen, ymd } from "@/lib/time";
 import { formatNtrp } from "@/lib/usta";
 import type { Slots } from "@/lib/lineup";
@@ -36,14 +36,12 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   const s = settingsOf(t);
   const now = new Date();
 
-  const [notices, events, drafts, stats, utrs] = await Promise.all([
+  const [notices, events, drafts, stats, subs] = await Promise.all([
     lineupNoticeStatus(db, m.id),
     getEvents(teamId),
     db.select().from(lineupDraft).where(eq(lineupDraft.matchId, m.id)).orderBy(asc(lineupDraft.updatedAt)),
-    teamStats(db, teamId, fmt),
-    ctx.candidates.length
-      ? db.select({ id: person.id, utr: person.utr }).from(person).where(inArray(person.id, ctx.candidates.map((c) => c.personId)))
-      : Promise.resolve([]),
+    getTeamStats(teamId),
+    ctx.lineup?.publishedAt ? availableSubs(db, m) : [],
   ]);
   const matches = events.filter((e) => e.kind === "match" && e.status !== "cancelled");
   const idx = matches.findIndex((x) => x.id === m.id);
@@ -56,7 +54,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   const myResults = stats.perMatch.find((x) => x.match.id === m.id);
   const outcome = myResults?.outcome ?? matchOutcome(fmt, []);
   const locked = outcome.entered > 0;
-  const utrOf = new Map(utrs.map((u) => [u.id, u.utr]));
+  const utrOf = new Map(ctx.candidates.map((c) => [c.personId, c.utr]));
   const rec = (pid: string, kind: "singles" | "doubles") => {
     const r = stats.players.get(pid)?.[kind];
     return r ? `${r.w}-${r.l}` : "0-0";
@@ -73,14 +71,13 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
     matchesPlayed: c.matchesPlayed,
     ustaExpires: c.ustaExpires,
     onTennisLink: c.onTennisLink,
-    utr: utrOf.get(c.personId) ?? null,
+    utr: c.utr,
     singles: rec(c.personId, "singles"),
     doubles: rec(c.personId, "doubles"),
     note: c.note,
   }));
   const singles = fmt.lines.filter((l) => l.type === "singles").length;
   const doubles = fmt.lines.length - singles;
-  const subs = ctx.lineup?.publishedAt ? await availableSubs(db, m) : [];
   const h2h = headToHead(stats.perMatch, m.opponent, m.startsAt);
   const lineupAvg = (() => {
     const ids = Object.values(initial).filter((x): x is string => !!x);

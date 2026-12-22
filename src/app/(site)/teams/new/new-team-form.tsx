@@ -142,7 +142,7 @@ export function NewTeamForm() {
           rows={4}
           value={pasteText}
           onChange={(e) => handlePasteChange(e.target.value)}
-          className="input font-mono text-xs"
+          className="input font-mono text-xs pointer-coarse:text-base"
           placeholder={PASTE_PLACEHOLDER}
           aria-label="Paste TennisLink team details"
         />

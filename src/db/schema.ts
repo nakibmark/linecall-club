@@ -70,7 +70,8 @@ export const person = pgTable(
   },
   (t) => [
     index("person_phone_idx").on(t.phone),
-    index("person_email_idx").on(t.email),
+    // Sign-in and contact matching compare lower(email), so index that.
+    index("person_email_lower_idx").on(sql`lower(${t.email})`),
     uniqueIndex("person_auth_user_id_key").on(t.authUserId),
     check("person_theme_valid", sql`${t.theme} in ('quiet', 'grass', 'clay', 'hardcourt', 'lagoon', 'wisteria')`),
     check("person_color_mode_valid", sql`${t.colorMode} in ('light', 'dark', 'system')`),
@@ -147,7 +148,11 @@ export const membership = pgTable(
     notes: text("notes"),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("membership_team_person").on(t.teamId, t.personId)],
+  (t) => [
+    uniqueIndex("membership_team_person").on(t.teamId, t.personId),
+    // "Which teams is this person on?": every signed-in page asks.
+    index("membership_person_idx").on(t.personId),
+  ],
 );
 
 export const EVENT_KINDS = ["match", "practice", "clinic", "social"] as const;
@@ -401,21 +406,26 @@ export const broadcastRecipient = pgTable(
  * kind=lineup: personId + matchId (confirm / can't make it)
  * kind=broadcast: personId + broadcastId (read, answer a survey, acknowledge)
  */
-export const responseToken = pgTable("response_token", {
-  id: id(),
-  tokenHash: text("token_hash").notNull().unique(),
-  calendarAccessHash: text("calendar_access_hash"),
-  kind: text("kind", { enum: ["availability", "lineup", "broadcast"] }).notNull(),
-  personId: uuid("person_id").notNull().references(() => person.id, { onDelete: "cascade" }),
-  teamId: uuid("team_id").notNull().references(() => team.id, { onDelete: "cascade" }),
-  matchId: uuid("match_id").references(() => match.id, { onDelete: "cascade" }),
-  /** Set when the link was sent as part of a broadcast, to track opens. */
-  broadcastId: uuid("broadcast_id").references(() => broadcast.id, { onDelete: "cascade" }),
-  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-  revokedAt: timestamp("revoked_at", { withTimezone: true }),
-  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
-  createdAt: createdAt(),
-});
+export const responseToken = pgTable(
+  "response_token",
+  {
+    id: id(),
+    tokenHash: text("token_hash").notNull().unique(),
+    calendarAccessHash: text("calendar_access_hash"),
+    kind: text("kind", { enum: ["availability", "lineup", "broadcast"] }).notNull(),
+    personId: uuid("person_id").notNull().references(() => person.id, { onDelete: "cascade" }),
+    teamId: uuid("team_id").notNull().references(() => team.id, { onDelete: "cascade" }),
+    matchId: uuid("match_id").references(() => match.id, { onDelete: "cascade" }),
+    /** Set when the link was sent as part of a broadcast, to track opens. */
+    broadcastId: uuid("broadcast_id").references(() => broadcast.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  // Changing an event revokes its lineup links. Other tokens have no match.
+  (t) => [index("response_token_match_idx").on(t.matchId).where(sql`${t.matchId} is not null`)],
+);
 
 export const CALENDAR_SCOPES = ["team", "matches", "other", "all-teams", "player-team", "personal"] as const;
 export type CalendarScope = (typeof CALENDAR_SCOPES)[number];
@@ -466,7 +476,7 @@ export const delivery = pgTable(
     error: text("error"),
     createdAt: createdAt(),
   },
-  (t) => [index("delivery_to_idx").on(t.to, t.createdAt)],
+  (t) => [index("delivery_to_idx").on(t.to, t.createdAt), index("delivery_team_idx").on(t.teamId, t.createdAt)],
 );
 
 /** Inbound SMS log. */

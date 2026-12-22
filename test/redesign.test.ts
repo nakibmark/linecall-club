@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
@@ -9,10 +9,12 @@ import {
   answerBroadcast,
   broadcastDetail,
   markBroadcastOpened,
+  pendingBroadcasts,
   pingNonResponders,
   saveBroadcast,
   sendBroadcast,
   sendDueBroadcasts,
+  teamBroadcasts,
 } from "@/lib/broadcast";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
@@ -183,6 +185,29 @@ describe("broadcasts", () => {
     expect(r.sent).toBe(14); // every sample player has a phone
     const d = (await broadcastDetail(db, r.broadcast.id))!;
     expect(d.summary.responded).toBe(0);
+  });
+
+  it("lists a team's broadcasts in a fixed number of queries, each matching its detail", async () => {
+    const rsvp = { kind: "rsvp" as const, title: "Practice?", body: "", channels: ["sms" as const], matchId: a.matches[0].id };
+    const sent = await saveBroadcast(db, a.team.id, survey, { intent: "send" });
+    await answerBroadcast(db, await lastToken(a.players[0].phone!), "Tue");
+    await saveBroadcast(db, a.team.id, rsvp, { intent: "send", now: new Date(a.matches[0].startsAt.getTime() - 5 * DAY) });
+    await saveBroadcast(db, a.team.id, { ...survey, title: "Unsent" }, { intent: "draft" });
+    await saveBroadcast(db, b.team.id, { ...survey, title: "Other team" }, { intent: "send" });
+
+    const { $client } = db as Awaited<ReturnType<typeof createTestDb>>;
+    const query = vi.spyOn($client, "query");
+    const list = await teamBroadcasts(db, a.team.id);
+    expect(query).toHaveBeenCalledTimes(3);
+    query.mockRestore();
+
+    expect(list.map((d) => d.broadcast.title).sort()).toEqual(["Practice night?", "Practice?", "Unsent"]);
+    for (const d of list) expect(d).toEqual(await broadcastDetail(db, d.broadcast.id));
+
+    // The Overview's to-do list: sent, still waiting, and only this team's.
+    const waiting = await pendingBroadcasts(db, a.team.id);
+    expect(waiting.map((w) => w.title).sort()).toEqual(["Practice night?", "Practice?"]);
+    expect(waiting.find((w) => w.title === survey.title)!.pending).toBe(sent.sent - 1);
   });
 });
 

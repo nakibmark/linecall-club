@@ -50,22 +50,26 @@ export async function matchesPlayed(db: DB, teamId: string, before: Date) {
 export async function loadMatchContext(db: DB, matchId: string) {
   const [m] = await db.select().from(match).where(eq(match.id, matchId));
   if (!m) return null;
-  const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
-  const roster = await db
-    .select({ person, membership })
-    .from(membership)
-    .innerJoin(person, eq(person.id, membership.personId))
-    .where(and(eq(membership.teamId, t.id), eq(membership.active, true)))
-    .orderBy(asc(person.name));
-  const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
+  const [[t], roster, answers, played, [l]] = await Promise.all([
+    db.select().from(team).where(eq(team.id, m.teamId)),
+    db
+      .select({ person, membership })
+      .from(membership)
+      .innerJoin(person, eq(person.id, membership.personId))
+      .where(and(eq(membership.teamId, m.teamId), eq(membership.active, true)))
+      .orderBy(asc(person.name)),
+    db.select().from(availability).where(eq(availability.matchId, m.id)),
+    matchesPlayed(db, m.teamId, m.startsAt),
+    db.select().from(lineup).where(eq(lineup.matchId, m.id)),
+  ]);
   const answerBy = new Map(answers.map((a) => [a.personId, a]));
-  const played = await matchesPlayed(db, t.id, m.startsAt);
-  const candidates: (Candidate & PlayStyle & { note: string | null; answeredAt: Date | null; source: string | null })[] =
+  const candidates: (Candidate & PlayStyle & { utr: number | null; note: string | null; answeredAt: Date | null; source: string | null })[] =
     roster.map(({ person: p, membership: ms }) => ({
       personId: p.id,
       name: p.name,
       ntrp: p.ntrp,
       ratingType: p.ratingType,
+      utr: p.utr,
       prefers: ms.prefers,
       hand: p.hand,
       courtSide: p.courtSide,
@@ -77,7 +81,6 @@ export async function loadMatchContext(db: DB, matchId: string) {
       ustaExpires: ms.ustaExpires,
       onTennisLink: ms.onTennisLink,
     }));
-  const [l] = await db.select().from(lineup).where(eq(lineup.matchId, m.id));
   const slotRows = l ? await db.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id)) : [];
   const slots: Slots = {};
   for (const s of slotRows) slots[`${s.line}-${s.position}`] = s.personId;
@@ -469,10 +472,11 @@ export function lineupSummary(lines: string[], slots: Slots, nameOf: (id?: strin
 /** Per-player playoff eligibility (NCT 2.3.7.1) for the roster page. */
 export async function playoffTracker(db: DB, t: Team, now = new Date()) {
   const s = settingsOf(t);
-  const played = await matchesPlayed(db, t.id, now);
-  const all = (await db.select().from(match).where(eq(match.teamId, t.id))).filter(
-    (m: Match) => m.status !== "cancelled" && m.kind === "match",
-  );
+  const [played, events] = await Promise.all([
+    matchesPlayed(db, t.id, now),
+    db.select().from(match).where(eq(match.teamId, t.id)),
+  ]);
+  const all = events.filter((m: Match) => m.status !== "cancelled" && m.kind === "match");
   const upcoming = all.filter((m) => m.startsAt > now && m.status === "scheduled").length;
   const last = all.reduce<Date | null>((d, m) => (!d || m.startsAt > d ? m.startsAt : d), null);
   return {

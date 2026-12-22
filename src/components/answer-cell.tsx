@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useTransition } from "react";
+import { useOptimistic, useState, useTransition } from "react";
 import type { Response } from "@/db/schema";
 import { captainSetAnswerAction } from "@/app/actions";
 import { cn } from "./kit";
@@ -13,7 +13,9 @@ const TONE: Record<Response | "none", string> = {
 
 /**
  * Captain records an answer for a player (told in person, by phone...).
- * A native select, so it works with keyboard and screen readers; it saves on change.
+ * A native select, so it works with keyboard and screen readers. It shows the
+ * new answer straight away and saves in the background; if the save fails, it
+ * goes back to the saved answer.
  */
 export function AnswerCell({
   teamId,
@@ -30,26 +32,47 @@ export function AnswerCell({
   asked: boolean;
   label: string;
 }) {
-  const ref = useRef<HTMLFormElement>(null);
+  const [shown, setShown] = useOptimistic(answer);
   const [pending, start] = useTransition();
+  const [failed, setFailed] = useState(false);
+
+  function save(response: Response) {
+    setFailed(false);
+    start(async () => {
+      setShown(response);
+      const fd = new FormData();
+      for (const [k, v] of Object.entries({ teamId, matchId, personId, response })) fd.set(k, v);
+      try {
+        await captainSetAnswerAction(fd);
+      } catch {
+        // Offline or signed out: keep the grid on screen instead of the error page.
+        setFailed(true);
+      }
+    });
+  }
+
   return (
-    <form ref={ref} action={(fd) => start(() => captainSetAnswerAction(fd))}>
-      <input type="hidden" name="teamId" value={teamId} />
-      <input type="hidden" name="matchId" value={matchId} />
-      <input type="hidden" name="personId" value={personId} />
+    <>
       <select
-        name="response"
         aria-label={label}
-        defaultValue={answer ?? ""}
-        disabled={pending}
-        onChange={() => ref.current?.requestSubmit()}
-        className={cn("w-[7rem] cursor-pointer appearance-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs hover:border-line hover:bg-subtle focus:border-line", TONE[answer ?? "none"], pending && "opacity-60")}
+        aria-busy={pending}
+        value={shown ?? ""}
+        onChange={(e) => save(e.target.value as Response)}
+        className={cn(
+          "w-[7rem] cursor-pointer appearance-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs hover:border-line hover:bg-subtle focus:border-line pointer-coarse:w-[8.5rem] pointer-coarse:text-base",
+          TONE[shown ?? "none"],
+        )}
       >
-        {!answer && <option value="">{asked ? "○ No answer" : "– Not asked"}</option>}
+        {!shown && <option value="">{asked ? "○ No answer" : "– Not asked"}</option>}
         <option value="yes">● Yes</option>
         <option value="maybe">◐ Maybe</option>
         <option value="no">✕ No</option>
       </select>
-    </form>
+      {failed && (
+        <span role="alert" className="block px-1.5 text-xs text-no">
+          Not saved. Try again.
+        </span>
+      )}
+    </>
   );
 }

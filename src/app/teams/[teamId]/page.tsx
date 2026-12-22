@@ -4,12 +4,11 @@ import { notFound } from "next/navigation";
 import { differenceInCalendarDays, format } from "date-fns";
 import { CircleCheck } from "lucide-react";
 import { getDb } from "@/db";
-import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { inTz } from "@/lib/time";
 import { eventName, formatPrice } from "@/lib/events";
 import { getFormat, isRatingEligible } from "@/lib/usta";
-import { teamBroadcasts } from "@/lib/broadcast";
-import { teamStats } from "@/lib/stats";
+import { pendingBroadcasts } from "@/lib/broadcast";
 import { captainActions, countAnswers } from "@/lib/dashboard";
 import { AnswerMark, CONFIRMATION, ConfirmationIcon, EmptyState } from "@/components/kit";
 import { captainOrRedirect } from "@/lib/auth";
@@ -23,7 +22,9 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
   await captainOrRedirect(teamId);
   const db = await getDb();
   const now = new Date();
-  const [t, members, events] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId)]);
+  const [t, members, events, stats, waiting] = await Promise.all([
+    getTeam(teamId), getRoster(teamId), getEvents(teamId), getTeamStats(teamId), pendingBroadcasts(db, teamId),
+  ]);
   if (!t) notFound();
   const tz = t.timezone;
   const fmt = getFormat(t.formatKey);
@@ -32,7 +33,6 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
   const nextMatch = upcoming.find((e) => e.kind === "match");
   const shown = upcoming.slice(0, 4);
   const data = await getEventData([...new Set([...shown, ...(nextMatch ? [nextMatch] : [])].map((e) => e.id))]);
-  const [stats, broadcasts] = await Promise.all([teamStats(db, teamId, fmt), teamBroadcasts(db, teamId)]);
 
   const rosterIds = roster.map((r) => r.person.id);
   const countsFor = (eventId: string) => countAnswers(rosterIds, data.answers.filter((a) => a.matchId === eventId));
@@ -56,10 +56,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
     nextMatchSlots: nmSlots,
     nameOf,
     results: stats.perMatch,
-    pendingBroadcasts: broadcasts
-      .filter((b) => b.broadcast.status === "sent" && (b.broadcast.kind === "survey" || b.broadcast.kind === "rsvp"))
-      .map((b) => ({ title: b.broadcast.title, pending: b.recipients.filter((r) => r.state === "pending").length }))
-      .filter((b) => b.pending > 0),
+    pendingBroadcasts: waiting,
     ineligiblePlayers: roster.filter((r) => !isRatingEligible(r.person.ntrp, t.level) || !r.membership.onTennisLink).length,
   });
 

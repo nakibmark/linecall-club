@@ -205,22 +205,21 @@ export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId
 
 /** Players who said yes/maybe and aren't in this match's lineup. */
 export async function availableSubs(db: DB, m: Match) {
-  const rows = await db
-    .select({ person, answer: availability.response })
-    .from(availability)
-    .innerJoin(person, eq(person.id, availability.personId))
-    .innerJoin(membership, and(eq(membership.personId, person.id), eq(membership.teamId, m.teamId)))
-    .where(and(eq(availability.matchId, m.id), inArray(availability.response, ["yes", "maybe"]), eq(membership.active, true)));
-  const inLineup = new Set(
-    (
-      await db
-        .select({ personId: lineupSlot.personId })
-        .from(lineupSlot)
-        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-        .where(eq(lineup.matchId, m.id))
-    ).map((r) => r.personId),
-  );
-  const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
+  const [rows, playing, [t]] = await Promise.all([
+    db
+      .select({ person, answer: availability.response })
+      .from(availability)
+      .innerJoin(person, eq(person.id, availability.personId))
+      .innerJoin(membership, and(eq(membership.personId, person.id), eq(membership.teamId, m.teamId)))
+      .where(and(eq(availability.matchId, m.id), inArray(availability.response, ["yes", "maybe"]), eq(membership.active, true))),
+    db
+      .select({ personId: lineupSlot.personId })
+      .from(lineupSlot)
+      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+      .where(eq(lineup.matchId, m.id)),
+    db.select().from(team).where(eq(team.id, m.teamId)),
+  ]);
+  const inLineup = new Set(playing.map((r) => r.personId));
   return rows
     .filter((r) => !inLineup.has(r.person.id) && isRatingEligible(r.person.ntrp, t.level))
     .sort((a, b) => (a.answer === b.answer ? a.person.name.localeCompare(b.person.name) : a.answer === "yes" ? -1 : 1))

@@ -6,8 +6,9 @@ import { type Candidate, type Slots, type Strategy, scoreSheetText, slotKeys, su
 import { type Format, formatNtrp, isRatingEligible, playableLines, playersPerLine, totalSlots } from "@/lib/usta";
 import { ActionForm, CopyButton, SubmitButton } from "@/components/forms";
 import { AnswerBadge, AnswerMark, Badge, ConfirmationBadge, cn } from "@/components/kit";
+import { Menu } from "@/components/menu";
 import { saveLineupAction } from "@/app/actions";
-import { type PlayStyle, pairSideNote, playStyleShort } from "@/lib/play-style";
+import { type PlayStyle, pairSideNote, playStyleShort } from "@/lib/play-style-labels";
 
 export type BuilderPlayer = Candidate & PlayStyle & { utr: number | null; singles: string; doubles: string; note: string | null };
 
@@ -109,21 +110,24 @@ export function LineupBuilder(p: Props) {
 
       <div className="flex flex-wrap items-center gap-2">
         {!frozen && (
-          <details className="relative">
-            <summary className="btn list-none" aria-disabled={frozen}>
-              <Sparkles aria-hidden className="h-4 w-4" /> Suggest lineup
-            </summary>
-            <div className="absolute z-20 mt-1 w-72 rounded-xl border border-line bg-card p-1 shadow-lg">
-              <button type="button" disabled={frozen} onClick={() => suggest("rotation")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
-                <span className="font-medium">Fair rotation</span>
-                <span className="block text-xs text-muted">Available players who&apos;ve played least go first</span>
-              </button>
-              <button type="button" disabled={frozen} onClick={() => suggest("strongest")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
-                <span className="font-medium">Strongest available</span>
-                <span className="block text-xs text-muted">Highest rated available players first</span>
-              </button>
-            </div>
-          </details>
+          <Menu
+            triggerClassName="btn list-none"
+            trigger={
+              <>
+                <Sparkles aria-hidden className="h-4 w-4" /> Suggest lineup
+              </>
+            }
+            panelClassName="absolute z-20 mt-1 w-72 rounded-xl border border-line bg-card p-1 shadow-lg"
+          >
+            <button type="button" onClick={() => suggest("rotation")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
+              <span className="font-medium">Fair rotation</span>
+              <span className="block text-xs text-muted">Available players who&apos;ve played least go first</span>
+            </button>
+            <button type="button" onClick={() => suggest("strongest")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
+              <span className="font-medium">Strongest available</span>
+              <span className="block text-xs text-muted">Highest rated available players first</span>
+            </button>
+          </Menu>
         )}
         {/* A sent lineup only changes by publishing, so no plain save. */}
         {!sent && (
@@ -131,14 +135,11 @@ export function LineupBuilder(p: Props) {
             <Save aria-hidden className="h-4 w-4" /> {p.draft ? `Save “${p.draft.name}”` : "Save draft"}
           </SubmitButton>
         )}
-        <details className="relative">
-          <summary className="btn list-none">Save as new draft</summary>
-          <div className="absolute z-20 mt-1 flex w-72 gap-2 rounded-xl border border-line bg-card p-2 shadow-lg">
-            <label className="sr-only" htmlFor="draftName">Draft name</label>
-            <input id="draftName" name="draftName" placeholder="Draft B – Doubles focus" className="input" />
-            <SubmitButton className="btn-primary" name="intent" value="save-as">Save</SubmitButton>
-          </div>
-        </details>
+        <Menu triggerClassName="btn list-none" trigger="Save as new draft" panelClassName="absolute z-20 mt-1 flex w-72 gap-2 rounded-xl border border-line bg-card p-2 shadow-lg">
+          <label className="sr-only" htmlFor="draftName">Draft name</label>
+          <input id="draftName" name="draftName" placeholder="Draft B – Doubles focus" className="input" />
+          <SubmitButton className="btn-primary" name="intent" value="save-as">Save</SubmitButton>
+        </Menu>
         <span className="grow" />
         {dirty && <span className="text-sm text-muted">Unsaved changes</span>}
         {sent && !p.locked && !editing ? (
