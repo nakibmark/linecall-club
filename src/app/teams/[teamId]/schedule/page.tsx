@@ -20,6 +20,7 @@ import { EventFields } from "@/components/event-fields";
 import { FilterForm } from "@/components/filter-form";
 import { addScheduleAction, createEventAction, deleteMatchAction, remindAction, updateMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
+import { ScheduleCalendar, type CalendarDay, type CalendarEvent } from "./schedule-calendar";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
@@ -353,51 +354,55 @@ function Calendar({
   const first = m ? new TZDate(+m[1], +m[2] - 1, 1, tz) : startOfMonth(inTz(new Date(), tz));
   const gridStart = startOfWeek(startOfMonth(first));
   const gridEnd = endOfWeek(endOfMonth(first));
-  const days: Date[] = [];
-  for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) days.push(d);
-  const key = (d: Date) => format(d, "yyyy-MM-dd");
-  const byDay = new Map<string, Match[]>();
-  for (const e of events) {
-    const k = key(inTz(e.startsAt, tz));
-    byDay.set(k, [...(byDay.get(k) ?? []), e]);
+  const days: CalendarDay[] = [];
+  for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
+    days.push({
+      key: format(d, "yyyy-MM-dd"),
+      num: format(d, "d"),
+      inMonth: isSameMonth(d, first),
+    });
   }
+  const visibleKeys = new Set(days.map((d) => d.key));
+  const monthLabel = format(first, "MMMM yyyy");
+  const calendarEvents: CalendarEvent[] = events
+    .map((e) => {
+      const start = inTz(e.startsAt, tz);
+      const day = format(start, "yyyy-MM-dd");
+      const meta = [
+        e.kind === "match" ? (e.homeAway === "home" ? "Home" : "Away") : KIND_LABEL[e.kind],
+        e.venue,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return {
+        id: e.id,
+        day,
+        month: format(start, "MMM"),
+        dayNum: format(start, "d"),
+        weekday: format(start, "EEE"),
+        time: `${format(start, "h:mm a")}${e.endsAt ? `–${format(inTz(e.endsAt, tz), "h:mm a")}` : ""}`,
+        chipTime: format(start, "h:mma").toLowerCase(),
+        name: eventName(e),
+        meta,
+        href: e.kind === "match" ? `/teams/${teamId}/lineup/${e.id}` : `/teams/${teamId}/availability?event=${e.id}`,
+        isMatch: e.kind === "match",
+        cancelled: e.status === "cancelled",
+      };
+    })
+    .filter((e) => visibleKeys.has(e.day));
+
   return (
-    <section aria-label={`Calendar for ${format(first, "MMMM yyyy")}`}>
+    <section aria-label={`Calendar for ${monthLabel}`}>
       <div className="mb-3 flex items-center justify-between">
         <Link className="btn" href={href({ view: "calendar", month: format(addMonths(first, -1), "yyyy-MM") })} aria-label="Previous month">
           <ChevronLeft aria-hidden className="h-4 w-4" />
         </Link>
-        <h2 className="h2">{format(first, "MMMM yyyy")}</h2>
+        <h2 className="h2">{monthLabel}</h2>
         <Link className="btn" href={href({ view: "calendar", month: format(addMonths(first, 1), "yyyy-MM") })} aria-label="Next month">
           <ChevronRight aria-hidden className="h-4 w-4" />
         </Link>
       </div>
-      <div className="grid grid-cols-7 gap-px overflow-hidden rounded-lg border border-line bg-line text-sm">
-        {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-          <div key={d} className="bg-card px-2 py-1.5 text-xs font-medium text-muted">{d}</div>
-        ))}
-        {days.map((d) => (
-          <div key={key(d)} className={cn("min-h-24 bg-card p-1.5", !isSameMonth(d, first) && "text-muted/60")}>
-            <div className="text-xs">{format(d, "d")}</div>
-            <ul className="mt-1 space-y-1">
-              {(byDay.get(key(d)) ?? []).map((e) => (
-                <li key={e.id}>
-                  <Link
-                    href={e.kind === "match" ? `/teams/${teamId}/lineup/${e.id}` : `/teams/${teamId}/availability?event=${e.id}`}
-                    className={cn(
-                      "block truncate rounded px-1.5 py-0.5 text-xs font-medium",
-                      e.kind === "match" ? "bg-foreground text-background" : "bg-subtle text-foreground",
-                      e.status === "cancelled" && "line-through",
-                    )}
-                  >
-                    {format(inTz(e.startsAt, tz), "h:mma").toLowerCase()} {eventName(e)}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
+      <ScheduleCalendar key={monthLabel} monthLabel={monthLabel} days={days} events={calendarEvents} />
     </section>
   );
 }
