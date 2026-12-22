@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, lt, ne } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -15,6 +15,7 @@ import {
   type Team,
 } from "@/db/schema";
 import { type Candidate, type Slots, slotKeys, validateLineup } from "./lineup";
+import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
 import { getFormat } from "./usta";
 import { issueToken, responseUrl, settingsOf } from "./availability";
 import { NotOnTeamError } from "./guards";
@@ -23,34 +24,22 @@ import type { Outcome } from "./messaging/outcomes";
 import { shortWhen, ymd } from "./time";
 import type { PlayStyle } from "./play-style";
 
-/** Matches each player has played (in a published lineup, not declined) before `before`. */
+/** Matches each player has played (in a published lineup, not declined, excluding defaults given) before `before`. */
 export async function matchesPlayed(db: DB, teamId: string, before: Date) {
-  const rows = await db
-    .select({ personId: lineupSlot.personId, matchId: match.id })
-    .from(lineupSlot)
-    .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-    .innerJoin(match, eq(match.id, lineup.matchId))
-    .where(
-      and(
-        eq(match.teamId, teamId),
-        lt(match.startsAt, before),
-        ne(match.status, "cancelled"),
-        isNotNull(lineup.publishedAt),
-        ne(lineupSlot.confirmation, "declined"),
-      ),
-    );
-  const counts = new Map<string, Set<string>>();
-  for (const r of rows) {
-    if (!counts.has(r.personId)) counts.set(r.personId, new Set());
-    counts.get(r.personId)!.add(r.matchId);
+  const { byPerson } = await loadMatchAppearances(db, teamId, { before });
+  const counts = new Map<string, number>();
+  for (const [personId, apps] of byPerson) {
+    const ids = new Set(apps.filter((a) => a.outcome !== "default_given").map((a) => a.matchId));
+    if (ids.size) counts.set(personId, ids.size);
   }
-  return new Map([...counts].map(([k, v]) => [k, v.size]));
+  return counts;
 }
 
 export async function loadMatchContext(db: DB, matchId: string) {
   const [m] = await db.select().from(match).where(eq(match.id, matchId));
   if (!m) return null;
   const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
+  const rules = resolveChampionshipRules(t);
   const roster = await db
     .select({ person, membership })
     .from(membership)
@@ -59,29 +48,38 @@ export async function loadMatchContext(db: DB, matchId: string) {
     .orderBy(asc(person.name));
   const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
   const answerBy = new Map(answers.map((a) => [a.personId, a]));
-  const played = await matchesPlayed(db, t.id, m.startsAt);
+  const { byPerson } = await loadMatchAppearances(db, t.id, { before: m.startsAt, excludeMatchId: m.id });
+  const stageRule = m.stage !== "local" ? stageRuleFor(rules, m.stage) : null;
   const candidates: (Candidate & PlayStyle & { note: string | null; answeredAt: Date | null; source: string | null })[] =
-    roster.map(({ person: p, membership: ms }) => ({
-      personId: p.id,
-      name: p.name,
-      ntrp: p.ntrp,
-      ratingType: p.ratingType,
-      prefers: ms.prefers,
-      hand: p.hand,
-      courtSide: p.courtSide,
-      answer: answerBy.get(p.id)?.response ?? null,
-      note: answerBy.get(p.id)?.note ?? null,
-      answeredAt: answerBy.get(p.id)?.respondedAt ?? null,
-      source: answerBy.get(p.id)?.source ?? null,
-      matchesPlayed: played.get(p.id) ?? 0,
-      ustaExpires: ms.ustaExpires,
-      onTennisLink: ms.onTennisLink,
-    }));
+    roster.map(({ person: p, membership: ms }) => {
+      const apps = byPerson.get(p.id) ?? [];
+      const playedIds = new Set(apps.filter((a) => a.outcome !== "default_given").map((a) => a.matchId));
+      const stageCounts = stageRule ? countQualifyingMatches(apps, p.ratingType, stageRule) : null;
+      return {
+        personId: p.id,
+        name: p.name,
+        ntrp: p.ntrp,
+        ratingType: p.ratingType,
+        prefers: ms.prefers,
+        hand: p.hand,
+        courtSide: p.courtSide,
+        answer: answerBy.get(p.id)?.response ?? null,
+        note: answerBy.get(p.id)?.note ?? null,
+        answeredAt: answerBy.get(p.id)?.respondedAt ?? null,
+        source: answerBy.get(p.id)?.source ?? null,
+        matchesPlayed: playedIds.size,
+        ustaExpires: ms.ustaExpires,
+        onTennisLink: ms.onTennisLink,
+        eligibilityStatus: ms.eligibilityStatus,
+        stageQualifying: stageCounts?.qualifying,
+        stageRequired: stageCounts?.required,
+      };
+    });
   const [l] = await db.select().from(lineup).where(eq(lineup.matchId, m.id));
   const slotRows = l ? await db.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id)) : [];
   const slots: Slots = {};
   for (const s of slotRows) slots[`${s.line}-${s.position}`] = s.personId;
-  return { match: m, team: t, format: getFormat(t.formatKey), candidates, lineup: l ?? null, slotRows, slots };
+  return { match: m, team: t, format: getFormat(t.formatKey), rules, candidates, lineup: l ?? null, slotRows, slots };
 }
 
 function parseSlotKey(key: string) {
@@ -289,6 +287,8 @@ export async function publishLineup(
       format: current.format,
       teamLevel: current.team.level,
       matchDate: ymd(current.match.startsAt, current.team.timezone),
+      matchStage: current.match.stage,
+      championshipRules: current.rules,
       candidates: current.candidates,
       slots,
     });

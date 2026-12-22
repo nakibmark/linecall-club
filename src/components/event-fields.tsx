@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import type { EventKind } from "@/db/schema";
+import type { EventKind, MatchStage } from "@/db/schema";
 
 const KINDS: { value: EventKind; label: string }[] = [
   { value: "match", label: "Match" },
@@ -11,6 +11,7 @@ const KINDS: { value: EventKind; label: string }[] = [
 
 export type EventDefaults = {
   kind: EventKind;
+  stage?: MatchStage;
   title?: string | null;
   startsAt?: string;
   endsAt?: string;
@@ -52,6 +53,15 @@ export function EventFields({ d, idPrefix }: { d: EventDefaults; idPrefix: strin
             <select id={id("homeAway")} name="homeAway" defaultValue={d.homeAway ?? "home"} className="input">
               <option value="home">Home</option>
               <option value="away">Away</option>
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor={id("stage")}>Stage</label>
+            <select id={id("stage")} name="stage" defaultValue={d.stage ?? "local"} className="input">
+              <option value="local">Local season</option>
+              <option value="district">Districts</option>
+              <option value="sectional">Sectionals</option>
+              <option value="national">Nationals</option>
             </select>
           </div>
         </>

@@ -16,14 +16,14 @@ Terms, entities and invariants. This is the target model; section 5 lists how to
 | **Team** | A durable group of people (e.g. "Riverbend Aces") that persists across seasons. |
 | **Team season** | A team's entry in one division of one season, with its own roster and schedule. |
 | **Membership** | A person's role on a team (captain, co-captain, player). Team-scoped. |
-| **Roster entry** | A player's participation in a team season, with eligibility facts (rating, membership expiry). |
+| **Roster entry** | A player's participation in a team season, with eligibility facts (rating, membership expiry, Early Start / dynamic DQ standing). |
 | **Calendar subscription** | A private, read-only view of one person’s schedule, a team schedule or the teams they captain. A feed link expires independently of the invitation used to create it. See [calendar subscriptions](calendar.md). |
 | **Event** | Anything scheduled: match, practice, clinic, social. Has a local start, an IANA zone, a location. |
-| **Match** | An event of type match against an opponent team, played under a format. |
+| **Match** | An event of type match against an opponent team, played under a format, tagged by stage (`local`, `district`, `sectional`, `national`). |
 | **Line** | One contest within a match (S1, D2). Has a type (singles/doubles) and 1 or 2 slots per side. |
 | **Availability / RSVP** | A player's answer (yes, maybe, no) for an event. Append-only history plus current answer. |
 | **Lineup** | Assignment of players to lines for a match. Draft, then published as numbered immutable revisions. |
-| **Result** | Official outcome of a line and match, entered by authorized users, with corrections kept as revisions. |
+| **Result** | Official outcome of a line and match, including finish type (`completed`, `retired`, `default`), entered by authorized users, with corrections kept as revisions. |
 | **Rating** | A player's rating in a system (NTRP, UTR, ...), with type (computer, self-rated, appeal) and source. Official and unofficial ratings are never mixed. |
 | **Play style** | A player's dominant hand (right, left) and preferred doubles side (deuce, ad, both). Stored on the player, so it follows them across teams. Each is optional: unknown (null) is not the same as any value. Captains and co-captains of a team the player is on can edit it; player links can't (ADR 0006). Shown on the roster and in the Lineup Builder, where a doubles pair that both prefer the same side gets a note. Advice only, never a lineup rule. |
 | **Demo team / demo person** | Sandbox data created by the shared demo link (`team.demo`, `person.demo`). Never messaged, never matched to real people, wiped with `npm run demo:wipe`. See [demo.md](demo.md). |

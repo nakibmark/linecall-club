@@ -30,6 +30,19 @@ export const THEMES = ["quiet", "grass", "clay", "hardcourt", "lagoon", "wisteri
 export type Theme = (typeof THEMES)[number];
 export const COLOR_MODES = ["light", "dark", "system"] as const;
 export type ColorMode = (typeof COLOR_MODES)[number];
+export const MATCH_STAGES = ["local", "district", "sectional", "national"] as const;
+export type MatchStage = (typeof MATCH_STAGES)[number];
+export const LINE_COMPLETIONS = ["completed", "retired", "default"] as const;
+export type LineCompletion = (typeof LINE_COMPLETIONS)[number];
+/**
+ * Per-team NTRP standing for championship and Early Start rules (USTA 2.04B, 2.05B(3)):
+ * - normal: standard rating check against team level
+ * - early_start_bumped: bumped up at year-end (not "clearly above") in an Early Start League
+ * - clearly_above: year-end rating is clearly above level (must move up immediately)
+ * - dynamic_dq: dynamically disqualified / NTRP grievance DQ (ineligible immediately)
+ */
+export const ELIGIBILITY_STATUSES = ["normal", "early_start_bumped", "clearly_above", "dynamic_dq"] as const;
+export type EligibilityStatus = (typeof ELIGIBILITY_STATUSES)[number];
 
 /** One row per human, across every team they belong to. */
 export const person = pgTable(
@@ -79,6 +92,58 @@ export const person = pgTable(
   ],
 );
 
+export type ChampionshipStageRule = {
+  /** Minimum qualifying matches for Computer (C), Mixed (M), Tournament (T) players. */
+  minMatches: number;
+  /** Max defaults received that count for C/M/T players. */
+  maxDefaultsReceived: number;
+  /** Minimum qualifying matches for Self-Rated (S) and Appealed (A) players. */
+  selfRatedMinMatches: number;
+  /** Max defaults received that count for S/A players. */
+  selfRatedMaxDefaultsReceived: number;
+  /** Match stages that count toward this championship's minimum. */
+  countsStages: MatchStage[];
+};
+
+export type ChampionshipRules = {
+  /** Early Start League starting before Jan 1 year-end ratings (USTA 2.05B(3)). */
+  earlyStart: boolean;
+  /** Whether normally bumped Early Start players may play Districts at the lower level. */
+  earlyStartAllowsDistricts: boolean;
+  /** Whether normally bumped Early Start players may play Sectionals at the lower level. */
+  earlyStartAllowsSectionals: boolean;
+  districts: ChampionshipStageRule;
+  sectionals: ChampionshipStageRule;
+  nationals: ChampionshipStageRule;
+};
+
+export const DEFAULT_CHAMPIONSHIP_RULES: ChampionshipRules = {
+  earlyStart: false,
+  earlyStartAllowsDistricts: false,
+  earlyStartAllowsSectionals: false,
+  districts: {
+    minMatches: 2,
+    maxDefaultsReceived: 1,
+    selfRatedMinMatches: 2,
+    selfRatedMaxDefaultsReceived: 0,
+    countsStages: ["local"],
+  },
+  sectionals: {
+    minMatches: 2,
+    maxDefaultsReceived: 1,
+    selfRatedMinMatches: 3,
+    selfRatedMaxDefaultsReceived: 0,
+    countsStages: ["local"],
+  },
+  nationals: {
+    minMatches: 3,
+    maxDefaultsReceived: 1,
+    selfRatedMinMatches: 4,
+    selfRatedMaxDefaultsReceived: 0,
+    countsStages: ["local", "district", "sectional"],
+  },
+};
+
 export type TeamSettings = {
   /** Ask each match this many days ahead (default 10). */
   askDaysAhead: number;
@@ -90,6 +155,8 @@ export type TeamSettings = {
   captainAlertHoursBefore: number;
   /** Matches needed on this team for playoff eligibility (NCT 2.3.7.1). */
   playoffMinMatches: number;
+  /** Configurable USTA championship and Early Start rules for this team. */
+  championshipRules?: ChampionshipRules;
   /** Match fee per player at the home club, in dollars (NCT 2.6.2). */
   matchFee?: number;
   /** Channels team broadcasts use by default. */
@@ -140,6 +207,8 @@ export const membership = pgTable(
     ustaExpires: date("usta_expires"),
     /** On the TennisLink roster (NCT 2.3.3). */
     onTennisLink: boolean("on_tennislink").notNull().default(true),
+    /** Team-specific NTRP standing for Early Start bumps and dynamic DQ (USTA 2.04B, 2.05B(3)). */
+    eligibilityStatus: text("eligibility_status", { enum: ELIGIBILITY_STATUSES }).notNull().default("normal"),
     active: boolean("active").notNull().default(true),
     /** Short status shown on the roster, e.g. "Injured (wrist)". */
     statusNote: text("status_note"),
@@ -147,7 +216,10 @@ export const membership = pgTable(
     notes: text("notes"),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("membership_team_person").on(t.teamId, t.personId)],
+  (t) => [
+    uniqueIndex("membership_team_person").on(t.teamId, t.personId),
+    check("membership_eligibility_status_valid", sql`${t.eligibilityStatus} in ('normal', 'early_start_bumped', 'clearly_above', 'dynamic_dq')`),
+  ],
 );
 
 export const EVENT_KINDS = ["match", "practice", "clinic", "social"] as const;
@@ -164,6 +236,8 @@ export const match = pgTable(
     id: id(),
     teamId: uuid("team_id").notNull().references(() => team.id, { onDelete: "cascade" }),
     kind: text("kind", { enum: EVENT_KINDS }).notNull().default("match"),
+    /** Competition stage for matches: local season vs. championship tiers. */
+    stage: text("stage", { enum: MATCH_STAGES }).notNull().default("local"),
     /** Name for non-match events, e.g. "Doubles strategy clinic". */
     title: text("title"),
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
@@ -191,6 +265,7 @@ export const match = pgTable(
   (t) => [
     index("match_team_starts").on(t.teamId, t.startsAt),
     check("match_kind_valid", sql`${t.kind} in ('match', 'practice', 'clinic', 'social')`),
+    check("match_stage_valid", sql`${t.stage} in ('local', 'district', 'sectional', 'national')`),
     check("match_price_nonneg", sql`${t.priceCents} is null or ${t.priceCents} >= 0`),
     check("match_capacity_pos", sql`${t.capacity} is null or ${t.capacity} > 0`),
     check("match_ends_after_start", sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
@@ -312,13 +387,16 @@ export const lineResult = pgTable(
     outcome: text("outcome", { enum: ["won", "lost"] }).notNull(),
     /** e.g. "6-3 4-6 1-0" */
     score: text("score"),
-    /** Won or lost by default/retirement. */
+    /** Legacy boolean mirror of completion === "default". */
     byDefault: boolean("by_default").notNull().default(false),
+    /** How the line ended: played out, retired (counts for both sides), or defaulted. */
+    completion: text("completion", { enum: LINE_COMPLETIONS }).notNull().default("completed"),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("line_result_match_line").on(t.matchId, t.line),
     check("line_result_outcome_valid", sql`${t.outcome} in ('won', 'lost')`),
+    check("line_result_completion_valid", sql`${t.completion} in ('completed', 'retired', 'default')`),
   ],
 );
 

@@ -1,9 +1,16 @@
 import { and, eq } from "drizzle-orm";
 import type { DB } from "@/db";
-import { lineResult, match } from "@/db/schema";
+import { lineResult, match, type LineCompletion } from "@/db/schema";
+import { lineCompletionSchema } from "./eligibility";
 import { loadMatchContext } from "./lineup-service";
 
-export type LineEntry = { line: string; outcome: "won" | "lost" | null; score: string | null; byDefault: boolean };
+export type LineEntry = {
+  line: string;
+  outcome: "won" | "lost" | null;
+  score: string | null;
+  byDefault?: boolean;
+  completion?: LineCompletion;
+};
 
 /** Loose check on a score string like "6-3 4-6 10-8" or "6-4, 7-6(5)". Empty is allowed. */
 export function validScore(score: string) {
@@ -25,6 +32,9 @@ export async function saveLineResults(db: DB, teamId: string, matchId: string, e
   for (const e of entries) {
     if (!lines.has(e.line)) return { ok: false as const, error: `${e.line} isn't a line in this format.` };
     if (e.score && !validScore(e.score)) return { ok: false as const, error: `${e.line}: enter the score like 6-3 4-6 10-8.` };
+    if (e.completion !== undefined && !lineCompletionSchema.safeParse(e.completion).success) {
+      return { ok: false as const, error: `${e.line}: invalid finish type.` };
+    }
   }
   let saved = 0;
   await db.transaction(async (tx) => {
@@ -33,7 +43,14 @@ export async function saveLineResults(db: DB, teamId: string, matchId: string, e
         await tx.delete(lineResult).where(and(eq(lineResult.matchId, matchId), eq(lineResult.line, e.line)));
         continue;
       }
-      const values = { outcome: e.outcome, score: e.score || null, byDefault: e.byDefault, updatedAt: now };
+      const completion: LineCompletion = e.completion ?? (e.byDefault ? "default" : "completed");
+      const values = {
+        outcome: e.outcome,
+        score: e.score || null,
+        byDefault: completion === "default",
+        completion,
+        updatedAt: now,
+      };
       await tx
         .insert(lineResult)
         .values({ matchId, line: e.line, ...values })

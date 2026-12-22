@@ -11,6 +11,7 @@ import type { EventKind, Match } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { inTz, scheduleWindowWarning, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
+import { STAGE_LABEL } from "@/lib/eligibility";
 import { countAnswers } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -216,6 +217,7 @@ function EventRow({
         <div className="min-w-0">
           <div className={cn("truncate font-medium", e.status === "cancelled" && "line-through")}>
             {eventName(e)}
+            {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
             {e.kind !== "match" && e.title && <span className="font-normal text-muted"> · {KIND_LABEL[e.kind]}</span>}
             {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
           </div>
@@ -269,6 +271,7 @@ function EventRow({
               idPrefix={e.id}
               d={{
                 kind: e.kind,
+                stage: e.stage,
                 title: e.title,
                 opponent: e.opponent,
                 homeAway: e.homeAway,

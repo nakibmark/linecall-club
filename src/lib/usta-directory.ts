@@ -4,6 +4,8 @@
  * time zone from pasted TennisLink text.
  */
 
+import type { ChampionshipRules } from "@/db/schema";
+
 export const TIMEZONE_OPTIONS = [
   { value: "America/New_York", label: "Eastern" },
   { value: "America/Chicago", label: "Central" },
@@ -29,6 +31,8 @@ export type UstaSectionEntry = {
   codes: readonly string[];
   /** Whether shortName is a single directional word that requires "USTA" nearby. */
   directionalOnly?: boolean;
+  /** Optional section-wide championship eligibility rule preset. */
+  championshipRules?: Partial<ChampionshipRules>;
 };
 
 export const USTA_SECTIONS: readonly UstaSectionEntry[] = [
@@ -41,7 +45,28 @@ export const USTA_SECTIONS: readonly UstaSectionEntry[] = [
   { name: "USTA/Middle States", shortName: "Middle States", timezone: "America/New_York", codes: [] },
   { name: "USTA/Midwest", shortName: "Midwest", timezone: "America/Chicago", codes: [] },
   { name: "USTA/Missouri Valley", shortName: "Missouri Valley", timezone: "America/Chicago", codes: [] },
-  { name: "USTA/New England", shortName: "New England", timezone: "America/New_York", codes: ["USTA-NE"] },
+  {
+    name: "USTA/New England",
+    shortName: "New England",
+    timezone: "America/New_York",
+    codes: ["USTA-NE"],
+    championshipRules: {
+      districts: {
+        minMatches: 2,
+        maxDefaultsReceived: 1,
+        selfRatedMinMatches: 2,
+        selfRatedMaxDefaultsReceived: 0,
+        countsStages: ["local"],
+      },
+      sectionals: {
+        minMatches: 2,
+        maxDefaultsReceived: 1,
+        selfRatedMinMatches: 3,
+        selfRatedMaxDefaultsReceived: 0,
+        countsStages: ["local"],
+      },
+    },
+  },
   { name: "USTA/Northern", shortName: "Northern", timezone: "America/Chicago", codes: [], directionalOnly: true },
   { name: "USTA/Northern California", shortName: "Northern California", timezone: "America/Los_Angeles", codes: ["NORCAL"] },
   { name: "USTA/Pacific Northwest", shortName: "Pacific Northwest", timezone: "America/Los_Angeles", codes: ["PNW"] },
@@ -62,6 +87,8 @@ export type UstaDistrictEntry = {
   codes: readonly string[];
   /** Optional local rule default for matches needed for playoffs. */
   playoffMinMatches?: number;
+  /** Optional district-specific championship eligibility rule preset. */
+  championshipRules?: Partial<ChampionshipRules>;
 };
 
 export const USTA_DISTRICTS: readonly UstaDistrictEntry[] = [

@@ -1,7 +1,8 @@
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
-import { membership, person, team, type Membership, type Person } from "@/db/schema";
+import { membership, person, team, type EligibilityStatus, type Membership, type Person } from "@/db/schema";
+import { eligibilityStatusSchema } from "./eligibility";
 import type { RosterRow } from "./parse";
 import { channelsFor } from "./messaging/channels";
 import { NotOnTeamError } from "./guards";
@@ -120,7 +121,9 @@ type Profile = Pick<Person, "ntrp" | "ratingType" | "utr" | "hand" | "courtSide"
   name?: string;
   contact?: Pick<Person, "phone" | "email" | "channel">;
 };
-type TeamFields = Pick<Membership, "role" | "prefers" | "ustaExpires" | "onTennisLink" | "active" | "statusNote">;
+type TeamFields = Pick<Membership, "role" | "prefers" | "ustaExpires" | "onTennisLink" | "active" | "statusNote"> & {
+  eligibilityStatus?: EligibilityStatus;
+};
 
 /** The team may edit its roster fields even when the contact belongs to several teams. */
 export async function saveMember(db: DB, teamId: string, personId: string, profile: Profile, fields: TeamFields) {
@@ -140,8 +143,19 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
     }
     const { contact, ...other } = profile;
     const allowContact = editable(p, teams, teamId);
+    if (fields.eligibilityStatus !== undefined && !eligibilityStatusSchema.safeParse(fields.eligibilityStatus).success) {
+      return { error: "Choose a valid eligibility status." };
+    }
+    const memberUpdate = fields.eligibilityStatus !== undefined ? fields : {
+      role: fields.role,
+      prefers: fields.prefers,
+      ustaExpires: fields.ustaExpires,
+      onTennisLink: fields.onTennisLink,
+      active: fields.active,
+      statusNote: fields.statusNote,
+    };
     await tx.update(person).set({ ...other, ...(allowContact ? contact : {}) }).where(eq(person.id, personId));
-    await tx.update(membership).set(fields).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
+    await tx.update(membership).set(memberUpdate).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
     return { message: contact && !allowContact ? "Profile saved. Protected contact details stayed unchanged." : "Profile saved." };
   });
 }
