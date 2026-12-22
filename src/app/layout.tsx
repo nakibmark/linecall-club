@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, Inclusive_Sans } from "next/font/google";
+import { Fraunces, Public_Sans } from "next/font/google";
 import { Suspense } from "react";
 import { WebAnalytics } from "@/components/web-analytics";
 import "./globals.css";
 
-const inclusive = Inclusive_Sans({ variable: "--font-inclusive", subsets: ["latin"] });
+const publicSans = Public_Sans({ variable: "--font-public-sans", subsets: ["latin"] });
 const fraunces = Fraunces({
   variable: "--font-fraunces",
   subsets: ["latin"],
@@ -30,7 +30,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${inclusive.variable} ${fraunces.variable} h-full antialiased`}>
+    <html lang="en" className={`${publicSans.variable} ${fraunces.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-sans">
         <a href="#main" className="sr-only z-50 rounded-md bg-card px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
           Skip to content

@@ -132,7 +132,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
       </p>
 
       {composeKind && (
-        <section id="compose" className="group-box scroll-mt-24 space-y-4 py-5" aria-labelledby="compose-h">
+        <section id="compose" className="group-box scroll-mt-44 space-y-4 py-5 lg:scroll-mt-8" aria-labelledby="compose-h">
           <div className="flex items-center justify-between">
             <h2 id="compose-h" className="h2">{editing ? `Edit ${BROADCAST_LABEL[composeKind].toLowerCase()}` : `New ${composeKind === "newsletter" ? "newsletter" : BROADCAST_LABEL[composeKind].toLowerCase()}`}</h2>
             <Link href={base} className="text-sm text-muted hover:underline">Cancel</Link>
@@ -313,7 +313,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
           </section>
 
           <aside className="space-y-4" aria-label="Campaign analytics and channels">
-            <section id="tracking" className="scroll-mt-24 space-y-3">
+            <section id="tracking" className="scroll-mt-44 space-y-3 lg:scroll-mt-8">
               {tracked ? (
                 <>
                   <h2 className="h2">Who answered “{tracked.broadcast.title}”</h2>

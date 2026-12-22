@@ -2,20 +2,26 @@
 import { useOptimistic, useState, useTransition } from "react";
 import type { Response } from "@/db/schema";
 import { captainSetAnswerAction } from "@/app/actions";
-import { cn } from "./kit";
+import { AnswerMark, cn } from "./kit";
 
 const TONE: Record<Response | "none", string> = {
   yes: "text-foreground font-semibold",
   maybe: "text-foreground",
-  no: "text-foreground",
+  no: "text-muted",
   none: "text-muted",
+};
+
+const WORD: Record<Response, string> = {
+  yes: "Yes",
+  maybe: "Maybe",
+  no: "No",
 };
 
 /**
  * Captain records an answer for a player (told in person, by phone...).
- * A native select, so it works with keyboard and screen readers. It shows the
- * new answer straight away and saves in the background; if the save fails, it
- * goes back to the saved answer.
+ * Uses a real native select stretched over a quiet AnswerMark display so
+ * keyboard navigation, mobile pickers, and screen readers work natively
+ * without noisy Unicode glyphs in every cell.
  */
 export function AnswerCell({
   teamId,
@@ -53,24 +59,32 @@ export function AnswerCell({
 
   return (
     <>
-      <select
-        aria-label={label}
-        aria-busy={pending}
-        value={shown ?? ""}
-        onChange={(e) => save(e.target.value as Response)}
+      <div
         className={cn(
-          "w-[7rem] cursor-pointer appearance-none rounded-md border border-transparent bg-transparent px-1.5 py-1 text-xs hover:border-line hover:bg-subtle focus:border-line pointer-coarse:w-[8.5rem] pointer-coarse:text-base",
-          TONE[shown ?? "none"],
+          "relative inline-flex min-h-8 w-20 items-center rounded-md border border-transparent px-2 py-1 hover:border-line hover:bg-subtle has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent pointer-coarse:min-h-10 pointer-coarse:w-24",
+          pending && "opacity-60",
         )}
       >
-        {!shown && <option value="">{asked ? "○ No answer" : "– Not asked"}</option>}
-        <option value="yes">● Yes</option>
-        <option value="maybe">◐ Maybe</option>
-        <option value="no">✕ No</option>
-      </select>
+        <span aria-hidden className={cn("pointer-events-none inline-flex items-center gap-1.5 text-xs whitespace-nowrap", TONE[shown ?? "none"])}>
+          <AnswerMark answer={shown} asked={asked} size={9} />
+          {shown ? WORD[shown] : null}
+        </span>
+        <select
+          aria-label={label}
+          aria-busy={pending}
+          value={shown ?? ""}
+          onChange={(e) => save(e.target.value as Response)}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0 pointer-coarse:text-base"
+        >
+          {!shown && <option value="">{asked ? "No answer" : "Not asked"}</option>}
+          <option value="yes">Yes</option>
+          <option value="maybe">Maybe</option>
+          <option value="no">No</option>
+        </select>
+      </div>
       {failed && (
         <span role="alert" className="block px-1.5 text-xs text-no">
-          Not saved. Try again.
+          Not saved, try again
         </span>
       )}
     </>
