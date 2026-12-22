@@ -15,6 +15,7 @@ import { AnswerBadge, AnswerDot, AnswerMark, EmptyState, PageHeader, Tabs, pct }
 import { Counts } from "@/components/ui";
 import { AnswerCell } from "@/components/answer-cell";
 import { FilterForm } from "@/components/filter-form";
+import { ScrollableTable } from "@/components/scrollable-table";
 import { askNowAction, remindAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
@@ -195,12 +196,12 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             ]}
           />
         </div>
-        <div className="overflow-x-auto">
+        <ScrollableTable key={view}>
           {view === "matrix" && (
             <table className="w-full text-sm">
               <thead className="table-head">
                 <tr>
-                  <th scope="col" className="sticky left-0 z-10 bg-card py-2.5 pr-4">Player</th>
+                  <th scope="col" className="sticky-col py-2.5 pr-4">Player</th>
                   {matrixEvents.map((e) => (
                     <th key={e.id} scope="col" className="px-2 py-2.5 font-normal whitespace-nowrap">
                       <div className="font-semibold text-foreground">{format(inTz(e.startsAt, tz), "EEE, MMM d")}</div>
@@ -212,7 +213,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <tbody className="divide-y divide-line">
                 {roster.map(({ person: p }) => (
                   <tr key={p.id}>
-                    <th scope="row" className="sticky left-0 z-10 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">
+                    <th scope="row" className="sticky-col py-2 pr-4 text-left font-normal whitespace-nowrap">
                       {p.name}
                     </th>
                     {matrixEvents.map((e) => {
@@ -239,7 +240,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             <table className="w-full text-sm">
               <thead className="table-head">
                 <tr>
-                  <th scope="col" className="sticky left-0 z-10 bg-card py-2.5 pr-4">Player</th>
+                  <th scope="col" className="sticky-col py-2.5 pr-4">Player</th>
                   <th scope="col" className="px-3 py-2.5">Available</th>
                   <th scope="col" className="px-3 py-2.5">Maybe</th>
                   <th scope="col" className="px-3 py-2.5">Unavailable</th>
@@ -253,7 +254,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                   for (const e of matrixEvents) c[(answerRow(e.id, p.id)?.response ?? "none") as Response | "none"]++;
                   return (
                     <tr key={p.id}>
-                      <th scope="row" className="sticky left-0 z-10 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
+                      <th scope="row" className="sticky-col py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
                       <td className="px-3 py-2">{c.yes}</td>
                       <td className="px-3 py-2">{c.maybe}</td>
                       <td className="px-3 py-2">{c.no}</td>
@@ -270,7 +271,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <table className="w-full text-sm">
                 <thead className="table-head">
                   <tr>
-                    <th scope="col" className="sticky left-0 z-10 bg-card py-2.5 pr-4">Player</th>
+                    <th scope="col" className="sticky-col py-2.5 pr-4">Player</th>
                     {past.map((e) => (
                       <th key={e.id} scope="col" className="px-3 py-2.5 text-center whitespace-nowrap">
                         <div className="font-semibold text-foreground">{format(inTz(e.startsAt, tz), "MMM d")}</div>
@@ -282,7 +283,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                 <tbody className="divide-y divide-line">
                   {roster.map(({ person: p }) => (
                     <tr key={p.id}>
-                      <th scope="row" className="sticky left-0 z-10 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
+                      <th scope="row" className="sticky-col py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
                       {past.map((e) => (
                         <td key={e.id} className="px-3 py-2 text-center">
                           <AnswerDot answer={answerRow(e.id, p.id)?.response ?? null} asked={!!askRow(e.id, p.id)} />
@@ -295,7 +296,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             ) : (
               <p className="pb-4 text-sm text-muted">No past events yet</p>
             ))}
-        </div>
+        </ScrollableTable>
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-muted">
           {(["yes", "maybe", "no", null] as const).map((k) => (
             <span key={k ?? "none"} className="inline-flex items-center gap-1.5">
