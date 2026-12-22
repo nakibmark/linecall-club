@@ -37,21 +37,20 @@ async function Demo({ params }: Pick<PageProps<"/demo/[code]">, "params">) {
       <div className="space-y-2">
         <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">Try Line Call Club</h1>
         <p className="text-muted">
-          You&apos;ll get your own copy of the Ace Angels, a USTA 3.0 women&apos;s team, mid-season, with you as captain. Click around,
-          build a lineup, send an announcement. Nothing you do reaches anyone: the players are made up, and messages
-          stay inside the app.
+          You&apos;ll get your own mid-season copy of the Ace Angels (USTA 3.0 women) with you as captain, so you can
+          build lineups, collect availability, or send an announcement. All the players are fake and nothing leaves the app.
         </p>
       </div>
       <ActionForm action={startDemoAction} className="card space-y-3">
         <input type="hidden" name="code" value={code} />
         <p className="text-sm text-muted">
-          To see what players get, use <span className="font-medium text-foreground">See it as a player</span> at the
-          top of any page. Your demo lasts a week on this browser.
+          Use <span className="font-medium text-foreground">See it as a player</span> at the top of any page to try the
+          player view (your demo sticks around for a week on this browser)
         </p>
         <SubmitButton>Start the demo</SubmitButton>
       </ActionForm>
       <p className="text-sm text-muted">
-        Feedback welcome: what&apos;s confusing, what&apos;s missing, what you&apos;d want on your phone.
+        Feedback welcome on what&apos;s confusing, what&apos;s missing, or what you&apos;d want on your phone
       </p>
     </div>
   );

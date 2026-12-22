@@ -75,8 +75,8 @@ async function OutboxContent() {
       <div>
         <h1 className="h1">Outbox</h1>
         <p className="muted">
-          Texting and email aren&apos;t connected yet, so messages are stored here instead of sent. Open a link to answer as
-          that player, or reply to a text below.
+          Texting and email aren&apos;t connected yet, so messages land here instead — open a link to answer as that
+          player, or simulate a text reply below
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-2">
@@ -91,15 +91,15 @@ async function OutboxContent() {
         <ActionForm action={runSchedulerAction} className="card space-y-2">
           <h2 className="h2">Scheduler</h2>
           <p className="muted">
-            Runs hourly in production: sends asks that are due, reminders to non-responders and captain alerts.
+            Runs hourly in production to send due asks, reminders to non-responders, and captain alerts
           </p>
           <SubmitButton className="btn">Run it now</SubmitButton>
         </ActionForm>
         <ActionForm action={loadSampleTeamAction} className="card space-y-2 md:col-span-2">
           <h2 className="h2">Sample team</h2>
           <p className="muted">
-            Adds a copy of Riverbend Aces (NCT 3.0 men) with 13 made-up players and 8 sample matches, with you as captain.
-            Their phone numbers are fake, so it&apos;s safe to try even after texting is connected.
+            Adds a copy of Riverbend Aces (NCT 3.0 men) with 13 fake players and 8 sample matches, with you as captain
+            and safe dummy phone numbers
           </p>
           <SubmitButton className="btn">Load sample team</SubmitButton>
         </ActionForm>

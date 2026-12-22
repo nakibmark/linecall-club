@@ -270,7 +270,7 @@ describe("concurrent and stale lineup edits", () => {
     fd.set("matchId", otherMatch.id);
     fd.set("intent", "save");
     fd.set("lineupRevision", "0");
-    expect(await saveLineupAction(undefined, fd)).toEqual({ error: "Lineups are only for matches." });
+    expect(await saveLineupAction(undefined, fd)).toEqual({ error: "Lineups are only for matches" });
   });
 
   it("saveLineupAction rejects stale or missing revisions without revalidating away unsaved edits", async () => {

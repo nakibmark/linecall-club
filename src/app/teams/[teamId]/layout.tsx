@@ -85,8 +85,8 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
         {t.demo && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-subtle px-4 py-2 text-sm sm:px-6 lg:px-16">
             <span className="min-w-0 flex-1">
-              <span className="font-medium">Demo team.</span>{" "}
-              <span className="text-muted">The players are made up and nothing is sent to anyone.</span>
+              <span className="font-medium">Demo team</span>{" "}
+              <span className="text-muted">· fake players, nothing gets sent</span>
             </span>
             <form action={demoPlayerViewAction}>
               <input type="hidden" name="teamId" value={t.id} />

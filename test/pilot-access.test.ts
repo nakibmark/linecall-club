@@ -176,7 +176,7 @@ describe("own name", () => {
     const fd = new FormData();
     fd.set("name", "  Pat Captain ");
     fd.set("personId", players[0].id);
-    expect(await saveMyNameAction(undefined, fd)).toEqual({ message: "Thanks, Pat Captain." });
+    expect(await saveMyNameAction(undefined, fd)).toEqual({ message: "Thanks, Pat Captain" });
     expect((await get(captain.id)).name).toBe("Pat Captain");
     expect((await get(players[0].id)).name).toBe(players[0].name);
     expect(hasPlaceholderName(await get(captain.id))).toBe(false);
@@ -184,7 +184,7 @@ describe("own name", () => {
     // A real name can still be corrected later (from Preferences).
     const fix = new FormData();
     fix.set("name", "Patricia Captain");
-    expect(await saveMyNameAction(undefined, fix)).toEqual({ message: "Name updated to Patricia Captain." });
+    expect(await saveMyNameAction(undefined, fix)).toEqual({ message: "Name updated to Patricia Captain" });
     expect((await get(captain.id)).name).toBe("Patricia Captain");
     expect((await get(players[0].id)).name).toBe(players[0].name);
   });

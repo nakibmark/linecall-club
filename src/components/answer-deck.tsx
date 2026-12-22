@@ -304,7 +304,7 @@ export function AnswerDeck({
   if (!top) {
     return (
       <>
-        <p className="text-xl font-semibold">Nothing coming up right now.</p>
+        <p className="text-xl font-semibold">Nothing coming up right now</p>
         {children}
       </>
     );
@@ -315,36 +315,36 @@ export function AnswerDeck({
       <section aria-labelledby="ask-h" className="space-y-4">
         <div className="space-y-1.5">
           <h1 id="ask-h" className="font-display text-[2rem] leading-tight font-medium tracking-[-0.015em]">
-            {count || refused ? `${question}, ${first}?` : `You’re all set, ${first}.`}
+            {count || refused ? `${question}, ${first}?` : `You’re all set, ${first}`}
           </h1>
           <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
             <div>
               <p className="text-muted">
-                {count === 0 ? "You can change an answer here any time." : count === 1 ? `1 ${noun} needs your answer.` : `${count} ${noun}${noun === "match" ? "es" : "s"} need your answer.`}
+                {count === 0 ? "You can change an answer here anytime" : count === 1 ? `1 ${noun} left to answer` : `${count} ${noun}${noun === "match" ? "es" : "s"} left to answer`}
               </p>
               <div role="status">
                 {failed ? (
                   <p>
                     Still trying to save{" "}
                     {failing.length > 1 ? (
-                      `${failing.length} answers.`
+                      `${failing.length} answers`
                     ) : (
                       <>
-                        <b className="font-semibold">{failed.answer}</b> for {failed.date}.
+                        <b className="font-semibold">{failed.answer}</b> for {failed.date}
                       </>
                     )}
                   </p>
                 ) : lastSaid && !refused ? (
                   <p>
-                    {last && unsaved[last] ? "Saving" : "✓ Saved"} <b className="font-semibold">{lastSaid.answer}</b> for {lastSaid.date}.
+                    {last && unsaved[last] ? "Saving" : "✓ Saved"} <b className="font-semibold">{lastSaid.answer}</b> for {lastSaid.date}
                   </p>
                 ) : missed ? (
-                  <p>That event was cancelled or has already started, so your answer wasn’t recorded.</p>
+                  <p>That event was cancelled or already started, so your answer wasn’t recorded</p>
                 ) : null}
               </div>
               {refused && (
                 <p role="alert" className="text-no">
-                  Your answer for {byId.get(refused.id)?.shortDate} wasn’t saved. {refused.error}
+                  Couldn’t save your answer for {byId.get(refused.id)?.shortDate}: {refused.error}
                 </p>
               )}
             </div>

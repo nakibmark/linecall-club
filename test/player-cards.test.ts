@@ -18,7 +18,7 @@ describe("the stack of cards", () => {
   it("stacks the matches still waiting, with only the top one usable", () => {
     const html = render([card("a"), card("b", "yes"), card("c")]);
     expect(html).toContain("Can you play, Dana?");
-    expect(html).toContain("2 matches need your answer.");
+    expect(html).toContain("2 matches left to answer");
     expect(html).toContain("See all 2");
     expect(items(html)).toHaveLength(2);
     expect(items(html).map((li) => li.includes("inert"))).toEqual([false, true]);
@@ -31,7 +31,7 @@ describe("the stack of cards", () => {
     const html = render([card("a"), card("b"), card("c")], left);
     expect(html).toContain("Stack them");
     expect(items(html).some((li) => li.includes("inert"))).toBe(false);
-    expect(html).toContain("2 matches need your answer.");
+    expect(html).toContain("2 matches left to answer");
     expect(html).toMatch(/aria-label="Answer for Date a[\s\S]*?aria-pressed="false"[\s\S]*?aria-pressed="false"[\s\S]*?aria-pressed="true"/);
   });
 
@@ -43,13 +43,13 @@ describe("the stack of cards", () => {
   });
 
   it("fits its words to what is left", () => {
-    expect(render([card("a", null, false), card("b")])).toContain("2 events need your answer.");
+    expect(render([card("a", null, false), card("b")])).toContain("2 events left to answer");
     const one = render([card("a", null, false)]);
     expect(one).toContain("Can you make it, Dana?");
-    expect(one).toContain("1 event needs your answer.");
+    expect(one).toContain("1 event left to answer");
     expect(one).not.toContain("See all");
-    expect(render([card("a", "yes")])).toContain("You’re all set, Dana.");
-    expect(render([])).toContain("Nothing coming up right now.");
+    expect(render([card("a", "yes")])).toContain("You’re all set, Dana");
+    expect(render([])).toContain("Nothing coming up right now");
   });
 });
 

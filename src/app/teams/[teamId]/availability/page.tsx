@@ -71,12 +71,12 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   if (!roster.length || !upcoming.length) {
     return (
       <div className="space-y-6">
-        <PageHeader title="Availability & RSVPs" description="Track team attendance, collect responses, record answers you get in person, and send follow-ups." />
+        <PageHeader title="Availability & RSVPs" description="Collect responses, record answers you got in person, and send follow-ups" />
         <EmptyState
           title={!roster.length ? "Add your roster first" : "Nothing on the schedule"}
           action={<Link className="btn-primary" href={!roster.length ? `/teams/${teamId}/roster?add=1` : `/teams/${teamId}/schedule?add=match#add-event`}>{!roster.length ? "Add players" : "Add an event"}</Link>}
         >
-          Once you have players and upcoming events, availability requests and answers show up here.
+          Availability requests and replies show up here once you have players and upcoming events
         </EmptyState>
       </div>
     );
@@ -102,7 +102,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
     <div className="space-y-12">
       <PageHeader
         title="Availability & RSVPs"
-        description={`Ask the team, see who can play, and record answers you got in person. Requests cover the next ${s.askDaysAhead} days, and reminders only go to people who haven't answered.`}
+        description={`Requests cover the next ${s.askDaysAhead} days, reminders only go to people who haven't answered, and you can click any cell to record an answer`}
         actions={
           <>
             <ActionForm action={askNowAction} className="contents">
@@ -183,7 +183,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             })}
           </ul>
         ) : (
-          <p className="muted">Everyone has given a firm answer for this event.</p>
+          <p className="muted">Everyone has given a firm answer for this event</p>
         )}
       </section>
 
@@ -297,7 +297,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                 </tbody>
               </table>
             ) : (
-              <p className="pb-4 text-sm text-muted">No past events yet.</p>
+              <p className="pb-4 text-sm text-muted">No past events yet</p>
             ))}
         </div>
         <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-muted">
@@ -306,7 +306,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <AnswerMark answer={k} /> {k === "yes" ? "Yes" : k === "maybe" ? "Maybe" : k === "no" ? "No" : "No answer"}
             </span>
           ))}
-          <span>Change a cell to record an answer someone gave you in person.</span>
+          <span>Click any cell to record an answer someone gave you in person</span>
         </p>
       </section>
     </div>

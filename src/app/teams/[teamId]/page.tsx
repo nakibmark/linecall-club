@@ -81,13 +81,13 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
       <div className="space-y-6">
         <div>
           <h1 className="h1">Welcome to {t.name}</h1>
-          <p className="text-muted">Three steps and your team is ready to go.</p>
+          <p className="text-muted">Three quick steps to get set up</p>
         </div>
         <ol className="grid gap-4 md:grid-cols-3">
           {[
-            { done: roster.length > 0, title: "Add your roster", text: "Paste names, phones, emails and NTRP from TeamReach or a spreadsheet.", href: `/teams/${teamId}/roster?add=1`, cta: "Add players" },
-            { done: events.length > 0, title: "Add your schedule", text: "Paste the TennisLink schedule or add matches and practices one by one.", href: `/teams/${teamId}/schedule?add=match#add-event`, cta: "Add events" },
-            { done: false, title: "Ask who can play", text: "Players answer with one tap or a Y/N text. No app, no password.", href: `/teams/${teamId}/availability`, cta: "Collect availability" },
+            { done: roster.length > 0, title: "Add your roster", text: "Paste names, phones, emails, and NTRP from TeamReach or a spreadsheet", href: `/teams/${teamId}/roster?add=1`, cta: "Add players" },
+            { done: events.length > 0, title: "Add your schedule", text: "Paste from TennisLink or add matches and practices one by one", href: `/teams/${teamId}/schedule?add=match#add-event`, cta: "Add events" },
+            { done: false, title: "Ask who can play", text: "Players reply with one tap or a Y/N text, no app or password needed", href: `/teams/${teamId}/availability`, cta: "Collect availability" },
           ].map((s, i) => (
             <li key={s.title} className="card space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
@@ -134,7 +134,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         <header>
           <h1 className="h1">{t.name}</h1>
           <EmptyState title="No upcoming matches" action={<Link href={`/teams/${teamId}/schedule?add=match#add-event`} className="btn-primary">Add a match</Link>}>
-            Add your league schedule to start collecting availability and building lineups.
+            Add your league schedule to start collecting availability and building lineups
           </EmptyState>
         </header>
       )}
@@ -155,7 +155,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
                 ))}
               </ul>
             ) : (
-              <p className="muted">Nothing needs you right now.</p>
+              <p className="muted">Nothing needs you right now</p>
             )}
           </section>
 
@@ -268,7 +268,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
                 })}
               </ul>
             ) : (
-              <p className="muted py-3">Nothing else on the schedule.</p>
+              <p className="muted py-3">Nothing else on the schedule</p>
             )}
           </section>
         </div>

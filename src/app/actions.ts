@@ -89,7 +89,7 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
   const r = await requestLogin(str(fd, "email"));
   if (!r.ok) return { error: r.error };
   if (r.devLink) return { devLink: r.devLink };
-  return { message: "If that address can sign in, a link is on its way. Check your email." };
+  return { message: "If that address has an account, a sign-in link is on its way" };
 }
 
 export async function confirmSupabaseLoginAction(fd: FormData) {
@@ -135,7 +135,7 @@ export async function saveMyNameAction(_: FormState, fd: FormData): Promise<Form
   const r = await setOwnName(await getDb(), user.id, fd.get("name"));
   if ("error" in r) return { error: r.error };
   revalidatePath("/", "layout");
-  return { message: firstTime ? `Thanks, ${r.name}.` : `Name updated to ${r.name}.` };
+  return { message: firstTime ? `Thanks, ${r.name}` : `Name updated to ${r.name}` };
 }
 
 export async function createTeamAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -143,8 +143,8 @@ export async function createTeamAction(_: FormState, fd: FormData): Promise<Form
   const name = str(fd, "name");
   const level = Number(str(fd, "level"));
   const gender = str(fd, "gender") === "women" ? "women" : "men";
-  if (!name) return { error: "Give the team a name." };
-  if (!(level >= 2.5 && level <= 5)) return { error: "Pick an NTRP level." };
+  if (!name) return { error: "Give the team a name" };
+  if (!(level >= 2.5 && level <= 5)) return { error: "Pick an NTRP level" };
   const db = await getDb();
   const section = str(fd, "section") || null;
   const district = str(fd, "district") || null;
@@ -216,7 +216,7 @@ export async function updateTeamSettingsAction(_: FormState, fd: FormData): Prom
     })
     .where(eq(team.id, teamId));
   revalidatePath(`/teams/${teamId}`, "layout");
-  return { message: "Saved." };
+  return { message: "Saved" };
 }
 
 // --- Roster -------------------------------------------------------------------
@@ -225,7 +225,7 @@ export async function addRosterAction(_: FormState, fd: FormData): Promise<FormS
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const { rows, skipped } = parseRoster(str(fd, "roster"));
-  if (!rows.length) return { error: "No players found. Put one player per line." };
+  if (!rows.length) return { error: "No players found (put one player per line)" };
   const { added, updated, conflicts } = await importRoster(await getDb(), teamId, rows);
   revalidatePath(`/teams/${teamId}`, "layout");
   return {
@@ -237,7 +237,7 @@ export async function addRosterAction(_: FormState, fd: FormData): Promise<FormS
 
 export async function addPlayerAction(_: FormState, fd: FormData): Promise<FormState> {
   const row = [str(fd, "name"), str(fd, "phone"), str(fd, "email"), str(fd, "ntrp")].filter(Boolean).join(", ");
-  if (!str(fd, "name")) return { error: "Enter the player's name." };
+  if (!str(fd, "name")) return { error: "Enter the player's name" };
   const next = new FormData();
   next.set("teamId", str(fd, "teamId"));
   next.set("roster", row);
@@ -251,7 +251,7 @@ export async function saveNotesAction(_: FormState, fd: FormData): Promise<FormS
   const ms = await personOnTeam(db, teamId, str(fd, "personId"));
   await db.update(membership).set({ notes: str(fd, "notes") || null }).where(eq(membership.id, ms.id));
   revalidatePath(`/teams/${teamId}/roster`);
-  return { message: "Notes saved." };
+  return { message: "Notes saved" };
 }
 
 export async function updateMemberAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -304,7 +304,7 @@ export async function addScheduleAction(_: FormState, fd: FormData): Promise<For
     reference: new Date(),
     homeVenue: t.homeVenue,
   });
-  if (!rows.length) return { error: errors.join(" ") || "No matches found." };
+  if (!rows.length) return { error: errors.join(" ") || "No matches found" };
   await db.insert(match).values(rows.map((r) => ({ teamId, ...r })));
   revalidatePath(`/teams/${teamId}`, "layout");
   return {
@@ -319,7 +319,7 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   const db = await getDb();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
-  if (!startsAt) return { error: "Pick a date and time." };
+  if (!startsAt) return { error: "Pick a date and time" };
   const status = str(fd, "status");
   const fields = eventFields(fd, t.timezone);
   if ("error" in fields) return { error: fields.error };
@@ -349,7 +349,7 @@ function eventFields(fd: FormData, tz: string) {
   const stageParsed = stageRaw ? matchStageSchema.safeParse(stageRaw) : null;
   if (stageParsed && !stageParsed.success) return { error: "Choose a valid match stage." };
   const opponent = str(fd, "opponent");
-  if (kind === "match" && !opponent) return { error: "Enter the opponent." };
+  if (kind === "match" && !opponent) return { error: "Enter the opponent" };
   const price = str(fd, "price").replace(/[$,]/g, "");
   const priceNum = Number(price);
   const capacity = Number(str(fd, "capacity"));
@@ -377,7 +377,7 @@ export async function createEventAction(_: FormState, fd: FormData): Promise<For
   const db = await getDb();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
-  if (!startsAt) return { error: "Pick a date and time." };
+  if (!startsAt) return { error: "Pick a date and time" };
   const fields = eventFields(fd, t.timezone);
   if ("error" in fields) return { error: fields.error };
   if (fields.endsAt && fields.endsAt <= startsAt) return { error: "The end time must be after the start." };
@@ -413,8 +413,8 @@ export async function askNowAction(_: FormState, fd: FormData): Promise<FormStat
   }
   const r = await sendAsks(db, teamId, { matchIds });
   revalidatePath(`/teams/${teamId}`, "layout");
-  if (!r.messages) return { message: "Everyone has already been asked or has answered." };
-  return { message: `Sent ${r.messages} message${r.messages === 1 ? "" : "s"} covering ${r.asked} answer${r.asked === 1 ? "" : "s"} needed.` };
+  if (!r.messages) return { message: "Everyone has already been asked or has answered" };
+  return { message: `Sent ${r.messages} message${r.messages === 1 ? "" : "s"} covering ${r.asked} answer${r.asked === 1 ? "" : "s"} needed` };
 }
 
 /** Captain records an answer on a player's behalf (e.g. told in person). */
@@ -441,14 +441,14 @@ export async function remindAction(_: FormState, fd: FormData): Promise<FormStat
     includeMaybe: str(fd, "includeMaybe") === "1",
   });
   revalidatePath(`/teams/${teamId}`, "layout");
-  if (!r.messages) return { message: "Nobody needed a reminder." };
-  return { message: `Sent ${r.messages} reminder${r.messages === 1 ? "" : "s"}.` };
+  if (!r.messages) return { message: "Nobody needed a reminder" };
+  return { message: `Sent ${r.messages} reminder${r.messages === 1 ? "" : "s"}` };
 }
 
 /** Captain records an answer from a form with a response select (no-JS friendly). */
 export async function captainSetAnswerFormAction(_: FormState, fd: FormData): Promise<FormState> {
   await captainSetAnswerAction(fd);
-  return { message: "Saved." };
+  return { message: "Saved" };
 }
 
 /** Lineup confirmation from a player, authorized by their link token. Availability answers go to /api/answer. */
@@ -490,7 +490,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   const db = await getDb();
   const matchId = str(fd, "matchId");
   const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
-  if (!m || m.kind !== "match") return { error: "Lineups are only for matches." };
+  if (!m || m.kind !== "match") return { error: "Lineups are only for matches" };
   const intent = str(fd, "intent");
   const slots = slotsFrom(fd);
   const path = `/teams/${teamId}/lineup/${matchId}`;
@@ -500,7 +500,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     const name = str(fd, "draftName") || "Untitled draft";
     await db.insert(lineupDraft).values({ matchId, name, slots: clean });
     revalidatePath(path);
-    return { message: `Saved “${name}”. Nobody has been notified.` };
+    return { message: `Saved “${name}” (nobody was notified)` };
   }
 
   if (intent === "publish") {
@@ -510,7 +510,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
     revalidatePath(`/teams/${teamId}`, "layout");
     const summary = deliverySummary(r.outcomes);
-    return { message: `Published version ${r.version}.${summary ? ` Messages: ${summary}.` : " Nobody needed a message."}` };
+    return { message: `Published version ${r.version}${summary ? ` (${summary})` : " (nobody needed a message)"}` };
   }
 
   if (intent === "suggest") {
@@ -549,7 +549,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
       return lineupActionError(err);
     }
     revalidatePath(path);
-    return { message: "Draft saved. Nobody has been notified." };
+    return { message: "Draft saved (nobody was notified)" };
   }
 
   const expectedRevision = parseRevision(str(fd, "lineupRevision"));
@@ -560,7 +560,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     return lineupActionError(err);
   }
   revalidatePath(path);
-  return { message: "Lineup saved. Nobody has been notified." };
+  return { message: "Lineup saved (nobody was notified)" };
 }
 
 export async function retryLineupNoticesAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -569,13 +569,13 @@ export async function retryLineupNoticesAction(_: FormState, fd: FormData): Prom
   const db = await getDb();
   const matchId = str(fd, "matchId");
   const version = Number(str(fd, "version"));
-  if (!Number.isInteger(version) || version < 1) return { error: "Reload and try again." };
+  if (!Number.isInteger(version) || version < 1) return { error: "Reload and try again" };
   // retryLineupNotices loads the match by both IDs, so another team's match is rejected.
   const r = await retryLineupNotices(db, teamId, matchId, version);
-  if (!r) return { error: "This match has started or isn't scheduled, so nothing was resent." };
+  if (!r) return { error: "This match has started or isn't scheduled, so nothing was resent" };
   revalidatePath(`/teams/${teamId}/lineup/${matchId}`);
   const summary = deliverySummary(r.outcomes);
-  return summary ? { message: `Resent: ${summary}.` } : { error: "Nothing to resend. The lineup may have changed; reload." };
+  return summary ? { message: `Resent: ${summary}` } : { error: "Nothing left to resend (reload if the lineup changed)" };
 }
 
 export async function deleteDraftAction(fd: FormData) {
@@ -620,7 +620,7 @@ export async function saveResultsAction(_: FormState, fd: FormData): Promise<For
   );
   if (!r.ok) return { error: r.error };
   revalidatePath(`/teams/${teamId}`, "layout");
-  return { message: r.saved ? `Saved results for ${r.saved} line${r.saved === 1 ? "" : "s"}.` : "Cleared results." };
+  return { message: r.saved ? `Saved results for ${r.saved} line${r.saved === 1 ? "" : "s"}` : "Cleared results" };
 }
 
 // --- Communications -------------------------------------------------------------
@@ -655,9 +655,9 @@ export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<F
   const intent = str(fd, "intent");
   const error = validateBroadcast(input);
   if (error && intent !== "draft") return { error };
-  if (!input.title) return { error: "Give it a title." };
+  if (!input.title) return { error: "Give it a title" };
   if (intent === "schedule" && (!input.scheduledFor || input.scheduledFor <= new Date())) {
-    return { error: "Pick a time in the future to schedule it." };
+    return { error: "Pick a time in the future to schedule it" };
   }
   const r = await saveBroadcast(db, teamId, input, {
     id: str(fd, "broadcastId") || undefined,
@@ -675,7 +675,7 @@ export async function sendBroadcastNowAction(_: FormState, fd: FormData): Promis
   const db = await getDb();
   const r = await sendBroadcast(db, teamId, str(fd, "broadcastId"));
   revalidatePath(`/teams/${teamId}`, "layout");
-  return { message: `Sent to ${r.sent} player${r.sent === 1 ? "" : "s"}.` };
+  return { message: `Sent to ${r.sent} player${r.sent === 1 ? "" : "s"}` };
 }
 
 export async function pingAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -685,7 +685,7 @@ export async function pingAction(_: FormState, fd: FormData): Promise<FormState>
   const personId = str(fd, "personId");
   const r = await pingNonResponders(db, teamId, str(fd, "broadcastId"), { personIds: personId ? [personId] : undefined });
   revalidatePath(`/teams/${teamId}/communications`);
-  return { message: r.pinged ? `Sent ${r.pinged} reminder${r.pinged === 1 ? "" : "s"}.` : "Everyone has already responded." };
+  return { message: r.pinged ? `Sent ${r.pinged} reminder${r.pinged === 1 ? "" : "s"}` : "Everyone has already responded" };
 }
 
 export async function deleteBroadcastAction(fd: FormData) {
@@ -702,13 +702,13 @@ export async function updateChannelsAction(_: FormState, fd: FormData): Promise<
   const db = await getDb();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const channels = fd.getAll("channels").map(String).filter((c): c is "sms" | "email" => c === "sms" || c === "email");
-  if (!channels.length) return { error: "Keep at least one channel on." };
+  if (!channels.length) return { error: "Keep at least one channel on" };
   await db
     .update(team)
     .set({ settings: { ...DEFAULT_TEAM_SETTINGS, ...t.settings, broadcastChannels: channels } })
     .where(eq(team.id, teamId));
   revalidatePath(`/teams/${teamId}/communications`);
-  return { message: "Default channels saved." };
+  return { message: "Default channels saved" };
 }
 
 /** Player opened their broadcast link. Posted from the browser so link scanners don't count. */
@@ -732,9 +732,9 @@ export async function broadcastAnswerAction(fd: FormData) {
  * link) so link previews and scanners don't create teams.
  */
 export async function startDemoAction(_: FormState, fd: FormData): Promise<FormState> {
-  if (!demoCodeMatches(str(fd, "code"))) return { error: "This demo link isn't active." };
+  if (!demoCodeMatches(str(fd, "code"))) return { error: "This demo link isn't active" };
   const db = await getDb();
-  if ((await demoTeamCount(db)) >= demoTeamCap()) return { error: "The demo is full right now. Ask Mark to clear it." };
+  if ((await demoTeamCount(db)) >= demoTeamCap()) return { error: "The demo is full right now, ask Mark to clear it" };
   const { team: t, captain } = await createDemoTeam(db);
   await startDemoSession(captain.id);
   redirect(`/teams/${t.id}`);
@@ -754,7 +754,7 @@ export async function demoPlayerViewAction(fd: FormData) {
 export async function simulateSmsAction(_: FormState, fd: FormData): Promise<FormState> {
   await requireOutboxAdmin();
   const from = normalizePhone(str(fd, "from"));
-  if (!from) return { error: "Enter a phone number." };
+  if (!from) return { error: "Enter a phone number" };
   const db = await getDb();
   const reply = await handleInboundSms(db, from, str(fd, "body"));
   revalidatePath("/dev/outbox");

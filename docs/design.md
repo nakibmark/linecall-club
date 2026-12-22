@@ -14,6 +14,7 @@ Mark chose this direction on 2026-12-10, after captains found the mockup-style U
 - **No flash of skeleton.** Switching tabs inside a team keeps the current page until the next one is ready (usually 0.1 to 0.3 seconds), with the tapped tab highlighted and a thin bar at the top if it takes longer. Don't add `loading.tsx` or a page-wide `<Suspense>` under `teams/[teamId]`: React keeps a placeholder up for at least 300ms once shown, so it makes fast pages slower. Skeletons are for cold opens, where there is nothing to keep.
 - **Type.** Fraunces (`SOFT 45`, `WONK 1`) for display headings and wordmark, and Inclusive Sans for body and UI (`next/font`), tabular numbers everywhere. Page titles are large and soft-serif (`.h1`); section headings stay small and semibold in Inclusive Sans (`.h2`). No all-caps labels.
 - **Shape.** Pills for buttons and tabs, 8 px inputs, 16 px for the grouped surface and for the player's cards and their answers, and a round shade on the calendar days a player can tap. Nothing else is rounded. The player's cards are the only ones with a border and shadow, because they stack.
+- **Copy.** Write like a person talking to a teammate, not an LLM microcopy template. Avoid the staccato "First sentence. Clarifying detail." cadence, skip trailing periods on headings, helper hints, empty states, and single-line status messages, and don't over-explain what a control already makes clear.
 
 ## Account themes and appearance
 

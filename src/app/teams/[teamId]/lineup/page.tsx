@@ -24,9 +24,9 @@ export default async function LineupIndex({ params }: PageProps<"/teams/[teamId]
   if (target) redirect(`/teams/${teamId}/lineup/${target.id}`);
   return (
     <div className="space-y-6">
-      <PageHeader title="Lineup Builder" description="Build and publish lineups one match at a time." />
+      <PageHeader title="Lineup Builder" description="Build and publish lineups one match at a time" />
       <EmptyState title="No matches yet" action={<Link href={`/teams/${teamId}/schedule?add=match#add-event`} className="btn-primary">Add a match</Link>}>
-        Add your league matches to start building lineups.
+        Add your league matches to start building lineups
       </EmptyState>
     </div>
   );

@@ -129,13 +129,13 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
             ))}
           </ul>
         ) : (
-          <p className="text-muted">You haven&apos;t played them this season.</p>
+          <p className="text-muted">First time playing them this season</p>
         )}
       </section>
       {subs.length > 0 && (
         <section>
           <h3 className="h2">Available subs</h3>
-          <p className="text-muted">Said yes or maybe, not in the lineup.</p>
+          <p className="text-muted">Available, not in the lineup</p>
           <ul className="mt-1">{subs.map((x) => <li key={x.id}>{x.name}</li>)}</ul>
         </section>
       )}
@@ -181,14 +181,14 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
       {notices && notices.rows.some((r) => r.status === "failed" || r.status === "unknown") && (
         <section className="group-box space-y-2 py-3 text-sm" aria-label="Lineup messages">
           <p>
-            <span className="font-medium">Lineup messages for v{notices.version}:</span> {deliverySummary(notices.rows.map((r) => r.status))}.
+            <span className="font-medium">Lineup messages for v{notices.version}:</span> {deliverySummary(notices.rows.map((r) => r.status))}
           </p>
           {notices.rows.some((r) => r.status === "failed") && (
-            <p className="text-no">Not delivered: {notices.rows.filter((r) => r.status === "failed").map((r) => r.name).join(", ")}. Check their contact details, then resend.</p>
+            <p className="text-no">Not delivered to {notices.rows.filter((r) => r.status === "failed").map((r) => r.name).join(", ")} (check their contact details, then resend)</p>
           )}
           {notices.rows.some((r) => r.status === "unknown") && (
             <p className="text-muted">
-              Unconfirmed: {notices.rows.filter((r) => r.status === "unknown").map((r) => r.name).join(", ")}. The provider may have sent these, so they aren&apos;t resent automatically. Contact these players directly if needed.
+              Unconfirmed for {notices.rows.filter((r) => r.status === "unknown").map((r) => r.name).join(", ")} — these may already have gone out, so they aren&apos;t resent automatically
             </p>
           )}
           {notices.rows.some((r) => r.status === "failed") && m.startsAt > now && m.status === "scheduled" && (
@@ -277,7 +277,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
           {outcome.result && <span className={cn("text-sm font-semibold", outcome.result === "L" && "text-no")}>{outcome.result === "W" ? "Won" : "Lost"} {outcome.won}–{outcome.lost}</span>}
         </div>
         {!ctx.lineup?.publishedAt ? (
-          <p className="muted">Publish the lineup that played before entering results, so each score is credited to the right players.</p>
+          <p className="muted">Publish the lineup that played before entering results so scores credit to the right players</p>
         ) : (
           <ActionForm action={saveResultsAction} className="space-y-3" keepValues>
             <input type="hidden" name="teamId" value={teamId} />
@@ -329,7 +329,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
               </table>
             </div>
             <SubmitButton>Save results</SubmitButton>
-            <p className="text-xs text-muted">Retired matches count toward championship eligibility for both players; won defaults count as a default received. Once results are in, the lineup is locked.</p>
+            <p className="text-xs text-muted">Retired matches count for both players, won defaults count as defaults received, and entering results locks the lineup</p>
           </ActionForm>
         )}
       </section>
