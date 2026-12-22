@@ -4,7 +4,7 @@
  * time zone from pasted TennisLink text.
  */
 
-import type { ChampionshipRules } from "@/db/schema";
+import type { ChampionshipRules } from "./championship-rules";
 
 export const TIMEZONE_OPTIONS = [
   { value: "America/New_York", label: "Eastern" },

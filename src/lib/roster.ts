@@ -3,9 +3,17 @@ import { channelsFor, deliveryMode } from "./messaging/channels";
 import { formatNtrp, isRatingEligible } from "./usta";
 import { type PlayerRecord, emptyRecord, totals } from "./stats";
 import { handLabel, playStyleShort, sideLabel } from "./play-style";
-import type { PlayerEligibility } from "./eligibility";
+import type { PlayerEligibility, StageEligibility } from "./eligibility";
 
 export type Flag = { text: string; tone: "red" | "amber" };
+
+/** A match-count problem for one championship stage. Rating standing is flagged once, from `localRating`. */
+function stageFlag(e: StageEligibility, name: string): Flag | null {
+  if (!e.rating.eligible) return null;
+  if (e.shortfall) return { text: `${name}: ${e.shortfall}`, tone: "amber" };
+  if (e.status !== "at_risk") return null;
+  return { text: `Needs ${e.counts.remaining} more match${e.counts.remaining === 1 ? "" : "es"} for ${name}`, tone: "amber" };
+}
 
 /** Eligibility and contact problems for one roster entry, shown on the roster and profile. */
 export function rosterFlags(
@@ -43,23 +51,13 @@ export function rosterFlags(
   if (p.smsOptOut) flags.push({ text: "Opted out of texts", tone: "amber" });
 
   if (ctx.eligibility) {
-    const d = ctx.eligibility.districts;
-    const s = ctx.eligibility.sectionals;
-    if (d.status === "at_risk") {
-      flags.push({
-        text: `Needs ${d.counts.remaining} more match${d.counts.remaining === 1 ? "" : "es"} for Districts`,
-        tone: "amber",
-      });
-    } else if (s.status === "at_risk") {
-      flags.push({
-        text: `Needs ${s.counts.remaining} more match${s.counts.remaining === 1 ? "" : "es"} for Sectionals`,
-        tone: "amber",
-      });
-    } else if (d.status === "ineligible" && ctx.eligibility.localRating.eligible && ms.onTennisLink && !(ms.ustaExpires && ms.ustaExpires < ctx.today)) {
-      const reason = d.reasons[0];
-      if (reason && !flags.some((f) => f.text === reason)) {
-        flags.push({ text: reason, tone: "amber" });
-      }
+    const { districts: d, sectionals: s, localRating } = ctx.eligibility;
+    const districtFlag = stageFlag(d, "Districts");
+    if (districtFlag && localRating.eligible) flags.push(districtFlag);
+    // Same shortage at both stages reads as one problem, so only the first is shown.
+    const sectionalFlag = stageFlag(s, "Sectionals");
+    if (sectionalFlag && localRating.eligible && !(districtFlag && s.counts.remaining === d.counts.remaining)) {
+      flags.push(sectionalFlag);
     }
   } else {
     const short = Math.max(0, ctx.required - ctx.played);

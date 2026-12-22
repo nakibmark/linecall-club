@@ -466,23 +466,6 @@ export function lineupSummary(lines: string[], slots: Slots, nameOf: (id?: strin
     .join("\n");
 }
 
-/** Per-player playoff eligibility (NCT 2.3.7.1) for the roster page. */
-export async function playoffTracker(db: DB, t: Team, now = new Date()) {
-  const s = settingsOf(t);
-  const played = await matchesPlayed(db, t.id, now);
-  const all = (await db.select().from(match).where(eq(match.teamId, t.id))).filter(
-    (m: Match) => m.status !== "cancelled" && m.kind === "match",
-  );
-  const upcoming = all.filter((m) => m.startsAt > now && m.status === "scheduled").length;
-  const last = all.reduce<Date | null>((d, m) => (!d || m.startsAt > d ? m.startsAt : d), null);
-  return {
-    required: s.playoffMinMatches,
-    played,
-    upcoming,
-    seasonEnd: last ? ymd(last, t.timezone) : null,
-  };
-}
-
 export function matchLink(t: Team, m: Match) {
   return `/teams/${t.id}/lineup/${m.id}`;
 }

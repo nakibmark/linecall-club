@@ -2,59 +2,34 @@ import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
 import {
-  DEFAULT_CHAMPIONSHIP_RULES,
   DEFAULT_TEAM_SETTINGS,
-  ELIGIBILITY_STATUSES,
-  LINE_COMPLETIONS,
-  MATCH_STAGES,
   lineResult,
   lineup,
   lineupSlot,
   match,
   membership,
   person,
-  type ChampionshipRules,
-  type ChampionshipStageRule,
-  type EligibilityStatus,
-  type LineCompletion,
   type LineResult,
-  type MatchStage,
   type Membership,
   type Person,
   type Team,
 } from "@/db/schema";
-import { formatNtrp, isRatingEligible } from "./usta";
+import {
+  DEFAULT_CHAMPIONSHIP_RULES,
+  ELIGIBILITY_STATUSES,
+  LINE_COMPLETIONS,
+  MATCH_STAGES,
+  evaluateRatingForStage,
+  type ChampionshipRules,
+  type ChampionshipStage,
+  type ChampionshipStageRule,
+  type EligibilityStatus,
+  type LineCompletion,
+  type MatchStage,
+  type RatingCheck,
+} from "./championship-rules";
 import { USTA_DISTRICTS, USTA_SECTIONS } from "./usta-directory";
 import { ymd } from "./time";
-
-export const CHAMPIONSHIP_STAGES = ["district", "sectional", "national"] as const;
-export type ChampionshipStage = (typeof CHAMPIONSHIP_STAGES)[number];
-
-export const STAGE_LABEL: Record<MatchStage, string> = {
-  local: "Local season",
-  district: "Districts",
-  sectional: "Sectionals",
-  national: "Nationals",
-};
-
-export const STAGE_SHORT: Record<ChampionshipStage, string> = {
-  district: "Districts",
-  sectional: "Sectionals",
-  national: "Nationals",
-};
-
-export const ELIGIBILITY_STATUS_LABEL: Record<EligibilityStatus, string> = {
-  normal: "Standard",
-  early_start_bumped: "Early Start bumped up",
-  clearly_above: "Clearly above level",
-  dynamic_dq: "Dynamic DQ / grievance",
-};
-
-export const LINE_COMPLETION_LABEL: Record<LineCompletion, string> = {
-  completed: "Played",
-  retired: "Retired",
-  default: "Default",
-};
 
 export const matchStageSchema = z.enum(MATCH_STAGES);
 export const lineCompletionSchema = z.enum(LINE_COMPLETIONS);
@@ -119,6 +94,33 @@ export function presetChampionshipRules(section?: string | null, district?: stri
   return rules;
 }
 
+/** Set the Districts minimum, never lowering the stricter S/A minimum. Null if `min` isn't a valid count. */
+export function withDistrictMinimum(rules: ChampionshipRules, min: number): ChampionshipRules | null {
+  const districts = stageRuleSchema.safeParse({
+    ...rules.districts,
+    minMatches: min,
+    selfRatedMinMatches: Math.max(min, rules.districts.selfRatedMinMatches),
+  });
+  return districts.success ? { ...rules, districts: districts.data } : null;
+}
+
+/** Stored rules are JSON, so anything missing or invalid falls back to the preset, part by part. */
+function storedRules(raw: Partial<Record<keyof ChampionshipRules, unknown>>, preset: ChampionshipRules): ChampionshipRules {
+  const flag = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
+  const stage = (v: unknown, fallback: ChampionshipStageRule) => {
+    const parsed = stageRuleSchema.safeParse(v);
+    return parsed.success ? parsed.data : fallback;
+  };
+  return {
+    earlyStart: flag(raw.earlyStart, preset.earlyStart),
+    earlyStartAllowsDistricts: flag(raw.earlyStartAllowsDistricts, preset.earlyStartAllowsDistricts),
+    earlyStartAllowsSectionals: flag(raw.earlyStartAllowsSectionals, preset.earlyStartAllowsSectionals),
+    districts: stage(raw.districts, preset.districts),
+    sectionals: stage(raw.sectionals, preset.sectionals),
+    nationals: stage(raw.nationals, preset.nationals),
+  };
+}
+
 /**
  * Resolve effective championship rules for a team, preserving compatibility with
  * legacy teams that only stored `settings.playoffMinMatches`.
@@ -126,23 +128,10 @@ export function presetChampionshipRules(section?: string | null, district?: stri
 export function resolveChampionshipRules(t: Pick<Team, "section" | "district" | "settings">): ChampionshipRules {
   const preset = presetChampionshipRules(t.section, t.district);
   const raw = t.settings?.championshipRules;
-  if (raw) {
-    const parsed = championshipRulesSchema.safeParse(raw);
-    if (parsed.success) return parsed.data;
-    return mergeRules(preset, raw);
-  }
+  if (raw) return storedRules(raw, preset);
   const legacyMin = t.settings?.playoffMinMatches;
-  if (typeof legacyMin === "number" && Number.isFinite(legacyMin) && legacyMin >= 0 && legacyMin !== DEFAULT_TEAM_SETTINGS.playoffMinMatches) {
-    return {
-      ...preset,
-      districts: {
-        ...preset.districts,
-        minMatches: legacyMin,
-        selfRatedMinMatches: Math.max(legacyMin, preset.districts.selfRatedMinMatches),
-      },
-    };
-  }
-  return preset;
+  if (legacyMin == null || legacyMin === DEFAULT_TEAM_SETTINGS.playoffMinMatches) return preset;
+  return withDistrictMinimum(preset, legacyMin) ?? preset;
 }
 
 export function stageRuleFor(rules: ChampionshipRules, stage: ChampionshipStage): ChampionshipStageRule {
@@ -166,17 +155,19 @@ export type MatchAppearance = {
   startsAt: Date;
 };
 
+/** How a line ended. `byDefault` alone still means a default: code from before `completion` existed only writes that. */
+export function effectiveCompletion(result: Pick<LineResult, "completion" | "byDefault">): LineCompletion {
+  return result.byDefault ? "default" : result.completion;
+}
+
 /** Classify a line result for USTA eligibility counting (2.03A(3)/(4)). */
 export function classifyLineOutcome(
   result: Pick<LineResult, "outcome" | "completion" | "byDefault"> | null | undefined,
 ): AppearanceOutcome {
   if (!result) return "unrecorded";
-  const completion: LineCompletion = result.completion ?? (result.byDefault ? "default" : "completed");
-  if (completion === "default" || result.byDefault) {
-    return result.outcome === "won" ? "default_received" : "default_given";
-  }
-  if (completion === "retired") return "retired";
-  return "played";
+  const completion = effectiveCompletion(result);
+  if (completion === "default") return result.outcome === "won" ? "default_received" : "default_given";
+  return completion === "retired" ? "retired" : "played";
 }
 
 const OUTCOME_PRIORITY: Record<AppearanceOutcome, number> = {
@@ -260,118 +251,6 @@ export function countQualifyingMatches(
   };
 }
 
-export type RatingCheck = {
-  eligible: boolean;
-  reason: string | null;
-  note: string | null;
-};
-
-/**
- * Evaluate a player's NTRP and Early Start / DQ standing for a given match stage.
- * Enforces USTA Reg 2.04B (Dynamic DQ), 3.03E (Grievance DQ), and 2.05B(3)
- * (Early Start year-end bumps, "clearly above level", and the 2.5 team exception).
- */
-export function evaluateRatingForStage(opts: {
-  ntrp: number | null | undefined;
-  ratingType?: string | null;
-  eligibilityStatus?: EligibilityStatus | null;
-  teamLevel: number;
-  stage: MatchStage;
-  rules: ChampionshipRules;
-}): RatingCheck {
-  const { ntrp, ratingType, teamLevel, stage, rules } = opts;
-  const status: EligibilityStatus = opts.eligibilityStatus ?? "normal";
-
-  if (status === "dynamic_dq") {
-    return {
-      eligible: false,
-      reason: "Dynamically disqualified (3 strikes / NTRP grievance) — ineligible at this level",
-      note: null,
-    };
-  }
-  if (status === "clearly_above") {
-    return {
-      eligible: false,
-      reason: "Year-end rating is clearly above level — must move up immediately",
-      note: null,
-    };
-  }
-  if (ntrp == null) {
-    return { eligible: false, reason: "No NTRP rating", note: null };
-  }
-
-  if (status === "early_start_bumped") {
-    const diffTenths = Math.round((ntrp - teamLevel) * 10);
-    // Allow players already updated to teamLevel + 0.5, or not yet updated (still at teamLevel).
-    if (diffTenths > 5) {
-      return {
-        eligible: false,
-        reason: `${formatNtrp(ntrp, ratingType)} is more than 0.5 above a ${teamLevel.toFixed(1)} team`,
-        note: null,
-      };
-    }
-    if (diffTenths < -5) {
-      return {
-        eligible: false,
-        reason: `${formatNtrp(ntrp, ratingType)} can't play on a ${teamLevel.toFixed(1)} team`,
-        note: null,
-      };
-    }
-    if (!rules.earlyStart) {
-      return {
-        eligible: false,
-        reason: "Bumped up at year-end — this team isn't set as an Early Start league",
-        note: null,
-      };
-    }
-    // USTA Reg 2.05B(3): 2.5 Early Start teams may play through all championships unless clearly above.
-    if (Math.round(teamLevel * 10) === 25) {
-      return {
-        eligible: true,
-        reason: null,
-        note: "Early Start bump — 2.5 team exception allows play through championships",
-      };
-    }
-    if (stage === "local") {
-      const allowedBeyond = [
-        rules.earlyStartAllowsDistricts ? "Districts" : null,
-        rules.earlyStartAllowsSectionals ? "Sectionals" : null,
-      ].filter(Boolean);
-      return {
-        eligible: true,
-        reason: null,
-        note: allowedBeyond.length
-          ? `Early Start bump — eligible for local play and ${allowedBeyond.join(" & ")} (not Nationals)`
-          : "Early Start bump — eligible for local play only, not championships",
-      };
-    }
-    if (stage === "district") {
-      return rules.earlyStartAllowsDistricts
-        ? { eligible: true, reason: null, note: "Early Start bump — allowed for Districts by team rules" }
-        : { eligible: false, reason: "Bumped up at year-end — ineligible for Districts at this level", note: null };
-    }
-    if (stage === "sectional") {
-      return rules.earlyStartAllowsSectionals
-        ? { eligible: true, reason: null, note: "Early Start bump — allowed for Sectionals by team rules" }
-        : { eligible: false, reason: "Bumped up at year-end — ineligible for Sectionals at this level", note: null };
-    }
-    return {
-      eligible: false,
-      reason: "Bumped up at year-end — ineligible for Nationals at this level (USTA 2.05B(3))",
-      note: null,
-    };
-  }
-
-  if (!isRatingEligible(ntrp, teamLevel)) {
-    return {
-      eligible: false,
-      reason: `${formatNtrp(ntrp, ratingType)} can't play on a ${teamLevel.toFixed(1)} team`,
-      note: null,
-    };
-  }
-  return { eligible: true, reason: null, note: null };
-}
-
 export type StageEligibilityStatus = "eligible" | "on_track" | "at_risk" | "ineligible";
 
 export type StageEligibility = {
@@ -380,6 +259,8 @@ export type StageEligibility = {
   counts: QualifyingMatchCounts;
   rating: RatingCheck;
   reasons: string[];
+  /** Why the match minimum can't be met any more, or null while it still can. */
+  shortfall: string | null;
   /** Short label suitable for tables, e.g. "Eligible", "Needs 1", "At risk", "Ineligible". */
   label: string;
 };
@@ -391,7 +272,6 @@ export type PlayerEligibility = {
   districts: StageEligibility;
   sectionals: StageEligibility;
   nationals: StageEligibility;
-  totalAppearances: number;
 };
 
 export type StageCountsByMatch = Record<MatchStage, number>;
@@ -446,6 +326,8 @@ export function evaluatePlayerEligibility(opts: {
 
     const blockers: string[] = [];
     const warnings: string[] = [];
+    let shortfall: string | null = null;
+    let mustPlayAll = false;
 
     if (!rating.eligible && rating.reason) blockers.push(rating.reason);
     if (!ms.onTennisLink) blockers.push("Not on the league roster");
@@ -461,12 +343,12 @@ export function evaluatePlayerEligibility(opts: {
     if (counts.remaining > 0) {
       if (isLocalOnly) {
         if (totalScheduled > 0 && upcomingCount < counts.remaining) {
-          blockers.push(
+          shortfall =
             upcomingCount === 0
               ? `Needs ${counts.remaining} more local match${counts.remaining === 1 ? "" : "es"} (no local matches left)`
-              : `Needs ${counts.remaining} more, only ${upcomingCount} local match${upcomingCount === 1 ? "" : "es"} left`,
-          );
+              : `Needs ${counts.remaining} more, only ${upcomingCount} local match${upcomingCount === 1 ? "" : "es"} left`;
         } else if (upcomingCount > 0 && upcomingCount === counts.remaining) {
+          mustPlayAll = true;
           warnings.push(`Must play all ${upcomingCount} remaining local match${upcomingCount === 1 ? "" : "es"}`);
         }
       } else if (stage === "national" && priorBlocked) {
@@ -477,12 +359,13 @@ export function evaluatePlayerEligibility(opts: {
           priorBlocked.sectionals.status === "ineligible" &&
           upcomingByStage.local < counts.remaining;
         if (missedLower) {
-          blockers.push("Missed local match requirement for Districts/Sectionals");
+          shortfall = "Missed local match requirement for Districts/Sectionals";
         } else if (upcomingByStage.local === 0 && totalByStage.local > 0) {
           warnings.push(`Needs ${counts.remaining} more at Districts/Sectionals`);
         }
       }
     }
+    if (shortfall) blockers.push(shortfall);
 
     if (counts.defaultsIgnored > 0) {
       warnings.push(
@@ -497,7 +380,7 @@ export function evaluatePlayerEligibility(opts: {
       status = "ineligible";
     } else if (counts.remaining === 0) {
       status = "eligible";
-    } else if (warnings.some((w) => w.startsWith("Must play all"))) {
+    } else if (mustPlayAll) {
       status = "at_risk";
     } else {
       status = "on_track";
@@ -518,6 +401,7 @@ export function evaluatePlayerEligibility(opts: {
       counts,
       rating,
       reasons: [...blockers, ...warnings],
+      shortfall,
       label,
     };
   };
@@ -533,7 +417,6 @@ export function evaluatePlayerEligibility(opts: {
     districts,
     sectionals,
     nationals,
-    totalAppearances: appearances.filter((a) => a.outcome !== "default_given").length,
   };
 }
 
@@ -615,19 +498,16 @@ export async function teamChampionshipEligibility(db: DB, t: Team, now = new Dat
 
   const upcomingByStage = emptyStageCounts();
   const totalByStage = emptyStageCounts();
-  let lastLocal: Date | null = null;
   let lastMatch: Date | null = null;
 
   for (const m of matches) {
     totalByStage[m.stage]++;
     if (m.startsAt > now && m.status === "scheduled") upcomingByStage[m.stage]++;
     if (!lastMatch || m.startsAt > lastMatch) lastMatch = m.startsAt;
-    if (m.stage === "local" && (!lastLocal || m.startsAt > lastLocal)) lastLocal = m.startsAt;
   }
 
   const today = ymd(now, t.timezone);
   const seasonEnd = lastMatch ? ymd(lastMatch, t.timezone) : null;
-  const localSeasonEnd = lastLocal ? ymd(lastLocal, t.timezone) : seasonEnd;
 
   const players = new Map<string, PlayerEligibility>();
   for (const { person: p, membership: ms } of roster) {
@@ -640,7 +520,7 @@ export async function teamChampionshipEligibility(db: DB, t: Team, now = new Dat
         rules,
         appearances: byPerson.get(p.id) ?? [],
         today,
-        seasonEnd: localSeasonEnd,
+        seasonEnd,
         upcomingByStage,
         totalByStage,
       }),
@@ -653,10 +533,6 @@ export async function teamChampionshipEligibility(db: DB, t: Team, now = new Dat
     districtsEligible: activeIds.filter((id) => players.get(id)?.districts.status === "eligible").length,
     sectionalsEligible: activeIds.filter((id) => players.get(id)?.sectionals.status === "eligible").length,
     nationalsEligible: activeIds.filter((id) => players.get(id)?.nationals.status === "eligible").length,
-    atRisk: activeIds.filter((id) => {
-      const e = players.get(id);
-      return e && (e.districts.status === "at_risk" || e.sectionals.status === "at_risk");
-    }).length,
   };
 
   return {
@@ -664,7 +540,7 @@ export async function teamChampionshipEligibility(db: DB, t: Team, now = new Dat
     players,
     upcomingByStage,
     totalByStage,
-    seasonEnd: localSeasonEnd,
+    seasonEnd,
     summary,
   };
 }

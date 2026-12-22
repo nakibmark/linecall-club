@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { createTestDb } from "./db";
@@ -5,6 +6,7 @@ import type { DB } from "@/db";
 import {
   DEFAULT_CHAMPIONSHIP_RULES,
   DEFAULT_TEAM_SETTINGS,
+  lineResult,
   match,
   membership,
   person,
@@ -17,16 +19,17 @@ import {
   countQualifyingMatches,
   emptyStageCounts,
   evaluatePlayerEligibility,
-  evaluateRatingForStage,
   parseChampionshipRulesForm,
   presetChampionshipRules,
   resolveChampionshipRules,
   teamChampionshipEligibility,
+  withDistrictMinimum,
   type MatchAppearance,
 } from "@/lib/eligibility";
+import { evaluateRatingForStage } from "@/lib/championship-rules";
 import { type Candidate, suggestLineup, validateLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
-import { recordResponse } from "@/lib/availability";
+import { availableSubs, recordResponse } from "@/lib/availability";
 import { saveLineResults } from "@/lib/results";
 import { teamStats } from "@/lib/stats";
 import { saveMember } from "@/lib/people";
@@ -72,6 +75,30 @@ describe("championship rule resolution", () => {
     });
     expect(legacy.districts.minMatches).toBe(3);
     expect(legacy.districts.selfRatedMinMatches).toBe(3);
+  });
+
+  it("falls back to the preset for stored rules that are missing or invalid, keeping the valid parts", () => {
+    const stored = {
+      earlyStart: true,
+      earlyStartAllowsDistricts: "yes",
+      districts: { ...DEFAULT_CHAMPIONSHIP_RULES.districts, minMatches: -3 },
+      sectionals: { ...DEFAULT_CHAMPIONSHIP_RULES.sectionals, minMatches: 4 },
+    } as unknown as ChampionshipRules;
+    const rules = resolveChampionshipRules({
+      section: null,
+      district: null,
+      settings: { ...DEFAULT_TEAM_SETTINGS, championshipRules: stored },
+    });
+    expect(rules).toMatchObject({ earlyStart: true, earlyStartAllowsDistricts: false });
+    expect(rules.districts).toEqual(DEFAULT_CHAMPIONSHIP_RULES.districts);
+    expect(rules.sectionals.minMatches).toBe(4);
+    expect(rules.nationals).toEqual(DEFAULT_CHAMPIONSHIP_RULES.nationals);
+  });
+
+  it("only sets a Districts minimum that is a valid count", () => {
+    expect(withDistrictMinimum(DEFAULT_CHAMPIONSHIP_RULES, 3)?.districts).toMatchObject({ minMatches: 3, selfRatedMinMatches: 3 });
+    expect(withDistrictMinimum(DEFAULT_CHAMPIONSHIP_RULES, 1)?.districts).toMatchObject({ minMatches: 1, selfRatedMinMatches: 2 });
+    for (const bad of [-1, 2.5, 500, NaN]) expect(withDistrictMinimum(DEFAULT_CHAMPIONSHIP_RULES, bad)).toBeNull();
   });
 
   it("parses valid settings form and rejects invalid counts", () => {
@@ -185,12 +212,13 @@ describe("Early Start, Clearly Above, and Dynamic DQ (USTA 2.04B, 2.05B(3))", ()
     expect(evaluateRatingForStage({ ...base, stage: "local", rules: DEFAULT_CHAMPIONSHIP_RULES }).eligible).toBe(false);
   });
 
-  it("grants the USTA 2.05B(3) 2.5-team exception through all championships unless clearly above", () => {
+  // USTA removed the 2.5-team exception, 2.05B(3)c, from the 2026 National Regulations.
+  it("holds bumped players on 2.5 teams to the same rules as every other level", () => {
     const base = { ntrp: 3.0, ratingType: "C", eligibilityStatus: "early_start_bumped" as const, teamLevel: 2.5, rules: earlyRules };
-    for (const stage of ["local", "district", "sectional", "national"] as const) {
-      expect(evaluateRatingForStage({ ...base, stage }).eligible).toBe(true);
+    expect(evaluateRatingForStage({ ...base, stage: "local" }).eligible).toBe(true);
+    for (const stage of ["district", "sectional", "national"] as const) {
+      expect(evaluateRatingForStage({ ...base, stage }).eligible).toBe(false);
     }
-    // Clearly above still blocks immediately even on a 2.5 team.
     expect(evaluateRatingForStage({ ...base, eligibilityStatus: "clearly_above", stage: "local" }).eligible).toBe(false);
   });
 
@@ -234,6 +262,36 @@ describe("Early Start, Clearly Above, and Dynamic DQ (USTA 2.04B, 2.05B(3))", ()
     expect(qualified.districts.status).toBe("eligible");
     expect(qualified.sectionals.status).toBe("eligible");
     expect(qualified.nationals.status).toBe("on_track");
+  });
+
+  it("flags a stage a player can no longer reach, and doesn't repeat an Early Start bump per stage", () => {
+    const flagsFor = (opts: { ratingType: string; ntrp?: number; status?: "normal" | "early_start_bumped"; apps: MatchAppearance[]; left: number }) => {
+      const p = { id: "p1", ntrp: opts.ntrp ?? 3.0, ratingType: opts.ratingType, phone: "+18605550101", email: "p@example.com", smsOptOut: false, demo: false };
+      const ms = { ustaExpires: "2027-12-31", onTennisLink: true, eligibilityStatus: opts.status ?? ("normal" as const) };
+      const eligibility = evaluatePlayerEligibility({
+        person: p,
+        membership: ms,
+        teamLevel: 3.0,
+        rules: earlyRules,
+        appearances: opts.apps,
+        today: "2027-02-01",
+        seasonEnd: "2027-03-31",
+        upcomingByStage: { ...emptyStageCounts(), local: opts.left },
+        totalByStage: { ...emptyStageCounts(), local: 6 },
+      });
+      return rosterFlags({ level: 3.0 }, p, ms, { today: "2027-02-01", seasonEnd: "2027-03-31", played: 0, required: 2, upcoming: opts.left, eligibility })
+        .map((f) => f.text)
+        .filter((text) => /Districts|Sectionals|Early Start|year-end/.test(text));
+    };
+    const two = [app("m1", "played"), app("m2", "played")];
+    // Self-rated with 2 of 3: fine for Districts, out of Sectionals.
+    expect(flagsFor({ ratingType: "S", apps: two, left: 0 })).toEqual(["Sectionals: Needs 1 more local match (no local matches left)"]);
+    // Same shortage at both stages is one flag.
+    expect(flagsFor({ ratingType: "C", apps: [], left: 1 })).toEqual(["Districts: Needs 2 more, only 1 local match left"]);
+    expect(flagsFor({ ratingType: "C", apps: two, left: 0 })).toEqual([]);
+    expect(flagsFor({ ratingType: "C", ntrp: 3.5, status: "early_start_bumped", apps: two, left: 0 })).toEqual([
+      "Early Start bump — eligible for local play only, not championships",
+    ]);
   });
 
   it("enforces Early Start and match-count rules in validateLineup and suggestLineup", () => {
@@ -465,6 +523,126 @@ describe("database integration & cross-team authorization", () => {
     expect(p0Cand).toMatchObject({ stageQualifying: 3, stageRequired: 3 });
     const okNat = await publishLineup(db, natMatch.id, { "S1-1": p0.id }, { now: new Date(distStart.getTime() + 2 * DAY) });
     expect(okNat.ok).toBe(true);
+  });
+
+  it("suggests only subs who could be put in the lineup for the match's stage", async () => {
+    const [ok, under, dq, clearly, offRoster, expired] = a.players;
+    for (const p of [ok, under, dq, clearly, offRoster, expired]) {
+      await db.update(person).set({ ntrp: 3.0, ratingType: "C" }).where(eq(person.id, p.id));
+      await db
+        .update(membership)
+        .set({ onTennisLink: true, ustaExpires: null, eligibilityStatus: "normal" })
+        .where(and(eq(membership.teamId, a.team.id), eq(membership.personId, p.id)));
+    }
+    const setMember = (id: string, set: Partial<typeof membership.$inferInsert>) =>
+      db.update(membership).set(set).where(and(eq(membership.teamId, a.team.id), eq(membership.personId, id)));
+
+    // `ok` and everyone but `under` plays two local matches.
+    for (const m of a.matches.slice(0, 2)) {
+      for (const p of [ok, dq, clearly, offRoster, expired]) {
+        await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
+      }
+      const pub = await publishLineup(
+        db,
+        m.id,
+        { "S1-1": ok.id, "S2-1": dq.id, "D1-1": clearly.id, "D1-2": offRoster.id, "D2-1": expired.id },
+        { now: new Date(m.startsAt.getTime() - DAY) },
+      );
+      expect(pub.ok).toBe(true);
+    }
+    const startsAt = new Date(a.matches[1].startsAt.getTime() + 60 * DAY);
+    const [district] = await db
+      .insert(match)
+      .values({ teamId: a.team.id, kind: "match", stage: "district", startsAt, homeAway: "away", opponent: "District Final" })
+      .returning();
+    const [local] = await db
+      .insert(match)
+      .values({ teamId: a.team.id, kind: "match", startsAt, homeAway: "away", opponent: "Local" })
+      .returning();
+    await setMember(dq.id, { eligibilityStatus: "dynamic_dq" });
+    await setMember(clearly.id, { eligibilityStatus: "clearly_above" });
+    await setMember(offRoster.id, { onTennisLink: false });
+    await setMember(expired.id, { ustaExpires: ymd(new Date(startsAt.getTime() - 7 * DAY), a.team.timezone) });
+    for (const m of [district, local]) {
+      for (const p of [ok, under, dq, clearly, offRoster, expired]) {
+        await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
+      }
+    }
+    const ids = async (m: typeof local) => (await availableSubs(db, m)).map((p) => p.id).sort();
+    expect(await ids(district)).toEqual([ok.id]);
+    expect(await ids(local)).toEqual([ok.id, under.id].sort());
+
+    // A bumped player may still sub locally on an Early Start team, but not at Districts.
+    await db
+      .update(team)
+      .set({ settings: { ...a.team.settings, championshipRules: { ...DEFAULT_CHAMPIONSHIP_RULES, earlyStart: true } } })
+      .where(eq(team.id, a.team.id));
+    await db.update(person).set({ ntrp: 3.5 }).where(eq(person.id, ok.id));
+    await setMember(ok.id, { eligibilityStatus: "early_start_bumped" });
+    expect(await ids(district)).toEqual([]);
+    expect(await ids(local)).toEqual([ok.id, under.id].sort());
+  });
+
+  it("warns about a membership that expires before a scheduled championship match", async () => {
+    const lastLocal = a.matches.reduce((d, m) => (m.startsAt > d ? m.startsAt : d), a.matches[0].startsAt);
+    const districtStart = new Date(lastLocal.getTime() + 30 * DAY);
+    await db.insert(match).values({ teamId: a.team.id, kind: "match", stage: "district", startsAt: districtStart, homeAway: "away", opponent: "District Final" });
+    await db
+      .update(membership)
+      .set({ ustaExpires: ymd(new Date(lastLocal.getTime() + 10 * DAY), a.team.timezone) })
+      .where(and(eq(membership.teamId, a.team.id), eq(membership.personId, a.players[0].id)));
+    const report = await teamChampionshipEligibility(db, a.team, new Date(a.matches[0].startsAt.getTime() - DAY));
+    expect(report.seasonEnd).toBe(ymd(districtStart, a.team.timezone));
+    expect(report.players.get(a.players[0].id)!.districts.reasons.some((r) => /before the season ends/.test(r))).toBe(true);
+  });
+
+  it("keeps stats and eligibility in step for a default written without a finish type", async () => {
+    const m = a.matches[0];
+    const p = a.players[0];
+    await db.update(person).set({ ntrp: 3.0, ratingType: "C" }).where(eq(person.id, p.id));
+    await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
+    expect((await publishLineup(db, m.id, { "S1-1": p.id }, { now: new Date(m.startsAt.getTime() - DAY) })).ok).toBe(true);
+    // What the previous release writes while this one is rolling out.
+    await db.insert(lineResult).values({ matchId: m.id, line: "S1", outcome: "won", byDefault: true });
+    const report = await teamChampionshipEligibility(db, a.team, new Date(m.startsAt.getTime() + DAY));
+    expect(report.players.get(p.id)!.districts.counts).toMatchObject({ played: 0, defaultsReceived: 1 });
+    expect((await teamStats(db, a.team.id, fmt)).players.get(p.id)).toBeUndefined();
+  });
+
+  it("backfills old default-or-retirement results by whether any tennis was scored", async () => {
+    const m = a.matches[0];
+    const old = [
+      ["S1", null, "default", true],
+      ["S2", "6-0 6-0", "default", true],
+      ["D1", "0-6, 0-6", "default", true],
+      ["D2", "4-6 1-2", "retired", false],
+      ["D3", "6-0 2-1", "retired", false],
+    ] as const;
+    await db.insert(lineResult).values(old.map(([line, score]) => ({ matchId: m.id, line, score, outcome: "won" as const, byDefault: true })));
+    await db.insert(lineResult).values({ matchId: a.matches[1].id, line: "S1", score: "6-0 6-0", outcome: "won" });
+    const updates = readFileSync("drizzle/0011_skinny_eternity.sql", "utf8")
+      .split("--> statement-breakpoint")
+      .filter((stmt) => /^UPDATE/m.test(stmt));
+    expect(updates).toHaveLength(2);
+    for (const stmt of updates) await db.execute(sql.raw(stmt));
+    const rows = await db.select().from(lineResult).where(eq(lineResult.matchId, m.id));
+    expect(Object.fromEntries(rows.map((r) => [r.line, [r.completion, r.byDefault]]))).toEqual(
+      Object.fromEntries(old.map(([line, , completion, byDefault]) => [line, [completion, byDefault]])),
+    );
+    const [played] = await db.select().from(lineResult).where(eq(lineResult.matchId, a.matches[1].id));
+    expect(played.completion).toBe("completed");
+  });
+
+  it("keeps a match's stage when an edit doesn't include one", async () => {
+    const m = a.matches[0];
+    await db.update(match).set({ stage: "district" }).where(eq(match.id, m.id));
+    const r = await updateEvent(db, a.team.id, m.id, {
+      kind: "match", title: null, opponent: m.opponent, homeAway: m.homeAway, venue: m.venue, notes: "New note",
+      priceCents: null, priceNote: null, capacity: null, leader: null, startsAt: m.startsAt, endsAt: null, status: "scheduled",
+    });
+    expect(r.ok).toBe(true);
+    const [after] = await db.select().from(match).where(eq(match.id, m.id));
+    expect(after).toMatchObject({ stage: "district", notes: "New note" });
   });
 
   it("enforces database check constraints on stage, completion, and eligibility_status", async () => {

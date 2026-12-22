@@ -55,6 +55,8 @@ notification_preference, consent_record, delivery, job, audit_log (cross-cutting
 
 **Formats are data.** A format version defines lines (`key`, `type`, `ordinal`), minimum positions to count, default-order rules (e.g. defaults bottom-up), and a reference to eligibility rules. Matches pin the format version they were created under so later rule changes do not alter history. Rules that need code (rating-spread checks, mixed-doubles pairing eligibility, "level or half a point up") are named, tested rule functions selected by the format version, not inline conditionals on league names. See [ADR 0005](decisions/0005-configurable-competition-formats.md).
 
+**Championship eligibility is rules plus evidence.** Each match has a stage (local, district, sectional, national) and each line result a finish (played, retired, default). Eligibility for a stage is computed from published lineups and results, never stored. Played and retired matches count for both sides, defaults received count up to a cap, defaults given never count. Minimums and caps are team settings (`settings.championshipRules`) pre-filled from a section or district preset over the USTA defaults (2026 National Regulations 2.03A(3)–(4)); self-rated and appealed players have their own numbers. A roster entry's standing (Early Start bump, clearly above level, dynamic DQ) limits stages separately. USTA removed the exception for 2.5 teams from the Early Start rule in 2026, so there isn't one here.
+
 **Ratings are exact.** Store NTRP as integer tenths (3.0 → 30) or `numeric(2,1)`; UTR as `numeric(4,2)`. Each rating records system, value, type, source and effective date. Unofficial or inferred ratings are labeled as such everywhere they are displayed.
 
 **Identity is layered.** `user` (can sign in) ≠ `player` (tennis profile) ≠ `external_identity` (a provider's id for someone, with match confidence and who confirmed it). Never merge players automatically by name similarity; a low-confidence match is a suggestion a human confirms.
@@ -84,6 +86,7 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 **Lineups**
 - A player holds at most one slot per lineup revision. Doubles have exactly positions 1 and 2; singles position 1.
 - Every slot's player is on the roster and passes the format's eligibility rules for the match date. Hard constraints are checked at publish, not only in the UI.
+- Championship matches (`match.stage` other than `local`) also need each player's qualifying matches for that stage. Suggested lineups and available subs use the same check (`isCandidateEligible`).
 - No published slot holds a player whose availability answer for the match is "no". If they can play after all, the captain changes the answer first. (No answer or "maybe" is a warning, not a block.)
 - A published lineup changes only by publishing a new version (the builder locks it until the captain chooses Edit lineup); drafts are separate. Players' links always show the current published lineup.
 - Confirmation means "I'll play that day", so it belongs to the player for the match, not to a line. A confirmed player who is moved stays confirmed and is told their new line; a newly added player starts pending. Confirming records availability "yes".

@@ -6,7 +6,8 @@ import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { getDb } from "@/db";
 import { LINE_COMPLETIONS, lineupDraft, person } from "@/db/schema";
-import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/eligibility";
+import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/championship-rules";
+import { effectiveCompletion } from "@/lib/eligibility";
 import { lineupNoticeStatus, loadMatchContext } from "@/lib/lineup-service";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
@@ -295,7 +296,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
                 <tbody className="divide-y divide-line">
                   {fmt.lines.map((l) => {
                     const r = myResults?.results.find((x) => x.line === l.key);
-                    const comp = r?.completion ?? (r?.byDefault ? "default" : "completed");
+                    const comp = r ? effectiveCompletion(r) : "completed";
                     const names = ctx.slotRows.filter((x) => x.line === l.key).sort((a, b) => a.position - b.position).map((x) => ctx.candidates.find((c) => c.personId === x.personId)?.name ?? "?");
                     return (
                       <tr key={l.key}>

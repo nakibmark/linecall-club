@@ -16,6 +16,18 @@ import {
   check,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { ELIGIBILITY_STATUSES, LINE_COMPLETIONS, MATCH_STAGES, type ChampionshipRules } from "../lib/championship-rules";
+
+// Defined outside the schema so client components can use them without
+// pulling Drizzle into the browser bundle.
+export { DEFAULT_CHAMPIONSHIP_RULES, ELIGIBILITY_STATUSES, LINE_COMPLETIONS, MATCH_STAGES } from "../lib/championship-rules";
+export type {
+  ChampionshipRules,
+  ChampionshipStageRule,
+  EligibilityStatus,
+  LineCompletion,
+  MatchStage,
+} from "../lib/championship-rules";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () =>
@@ -30,19 +42,6 @@ export const THEMES = ["quiet", "grass", "clay", "hardcourt", "lagoon", "wisteri
 export type Theme = (typeof THEMES)[number];
 export const COLOR_MODES = ["light", "dark", "system"] as const;
 export type ColorMode = (typeof COLOR_MODES)[number];
-export const MATCH_STAGES = ["local", "district", "sectional", "national"] as const;
-export type MatchStage = (typeof MATCH_STAGES)[number];
-export const LINE_COMPLETIONS = ["completed", "retired", "default"] as const;
-export type LineCompletion = (typeof LINE_COMPLETIONS)[number];
-/**
- * Per-team NTRP standing for championship and Early Start rules (USTA 2.04B, 2.05B(3)):
- * - normal: standard rating check against team level
- * - early_start_bumped: bumped up at year-end (not "clearly above") in an Early Start League
- * - clearly_above: year-end rating is clearly above level (must move up immediately)
- * - dynamic_dq: dynamically disqualified / NTRP grievance DQ (ineligible immediately)
- */
-export const ELIGIBILITY_STATUSES = ["normal", "early_start_bumped", "clearly_above", "dynamic_dq"] as const;
-export type EligibilityStatus = (typeof ELIGIBILITY_STATUSES)[number];
 
 /** One row per human, across every team they belong to. */
 export const person = pgTable(
@@ -55,7 +54,7 @@ export const person = pgTable(
     email: text("email"),
     /** NTRP level, e.g. 3.0 */
     ntrp: real("ntrp"),
-    /** C = computer, S = self, A = appeal, M = mixed exclusive (USTA rating types) */
+    /** C = computer, S = self, A = appeal, M = mixed exclusive, T = tournament, D = disqualified (USTA rating types) */
     ratingType: text("rating_type"),
     channel: text("channel", { enum: ["sms", "email"] }).notNull().default("sms"),
     smsOptOut: boolean("sms_opt_out").notNull().default(false),
@@ -91,58 +90,6 @@ export const person = pgTable(
     check("person_court_side_valid", sql`${t.courtSide} is null or ${t.courtSide} in ('deuce', 'ad', 'both')`),
   ],
 );
-
-export type ChampionshipStageRule = {
-  /** Minimum qualifying matches for Computer (C), Mixed (M), Tournament (T) players. */
-  minMatches: number;
-  /** Max defaults received that count for C/M/T players. */
-  maxDefaultsReceived: number;
-  /** Minimum qualifying matches for Self-Rated (S) and Appealed (A) players. */
-  selfRatedMinMatches: number;
-  /** Max defaults received that count for S/A players. */
-  selfRatedMaxDefaultsReceived: number;
-  /** Match stages that count toward this championship's minimum. */
-  countsStages: MatchStage[];
-};
-
-export type ChampionshipRules = {
-  /** Early Start League starting before Jan 1 year-end ratings (USTA 2.05B(3)). */
-  earlyStart: boolean;
-  /** Whether normally bumped Early Start players may play Districts at the lower level. */
-  earlyStartAllowsDistricts: boolean;
-  /** Whether normally bumped Early Start players may play Sectionals at the lower level. */
-  earlyStartAllowsSectionals: boolean;
-  districts: ChampionshipStageRule;
-  sectionals: ChampionshipStageRule;
-  nationals: ChampionshipStageRule;
-};
-
-export const DEFAULT_CHAMPIONSHIP_RULES: ChampionshipRules = {
-  earlyStart: false,
-  earlyStartAllowsDistricts: false,
-  earlyStartAllowsSectionals: false,
-  districts: {
-    minMatches: 2,
-    maxDefaultsReceived: 1,
-    selfRatedMinMatches: 2,
-    selfRatedMaxDefaultsReceived: 0,
-    countsStages: ["local"],
-  },
-  sectionals: {
-    minMatches: 2,
-    maxDefaultsReceived: 1,
-    selfRatedMinMatches: 3,
-    selfRatedMaxDefaultsReceived: 0,
-    countsStages: ["local"],
-  },
-  nationals: {
-    minMatches: 3,
-    maxDefaultsReceived: 1,
-    selfRatedMinMatches: 4,
-    selfRatedMaxDefaultsReceived: 0,
-    countsStages: ["local", "district", "sectional"],
-  },
-};
 
 export type TeamSettings = {
   /** Ask each match this many days ahead (default 10). */

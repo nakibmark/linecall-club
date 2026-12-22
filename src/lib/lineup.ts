@@ -3,8 +3,9 @@ import {
   type ChampionshipRules,
   type EligibilityStatus,
   type MatchStage,
-} from "@/db/schema";
-import { STAGE_LABEL, evaluateRatingForStage } from "./eligibility";
+  STAGE_LABEL,
+  evaluateRatingForStage,
+} from "./championship-rules";
 import { type Format, playableLines, playersPerLine, formatNtrp } from "./usta";
 
 export type Answer = "yes" | "maybe" | "no" | null;
@@ -20,7 +21,10 @@ export type Candidate = {
   ustaExpires: string | null; // YYYY-MM-DD
   onTennisLink: boolean;
   eligibilityStatus?: EligibilityStatus;
-  /** Qualifying matches already played for this match's championship stage (when stage !== "local"). */
+  /**
+   * Qualifying matches before this one for its championship stage (when stage !== "local"),
+   * counting published lineups whose results aren't entered yet.
+   */
   stageQualifying?: number;
   /** Minimum qualifying matches required for this match's championship stage. */
   stageRequired?: number;

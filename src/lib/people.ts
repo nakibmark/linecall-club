@@ -146,16 +146,9 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
     if (fields.eligibilityStatus !== undefined && !eligibilityStatusSchema.safeParse(fields.eligibilityStatus).success) {
       return { error: "Choose a valid eligibility status." };
     }
-    const memberUpdate = fields.eligibilityStatus !== undefined ? fields : {
-      role: fields.role,
-      prefers: fields.prefers,
-      ustaExpires: fields.ustaExpires,
-      onTennisLink: fields.onTennisLink,
-      active: fields.active,
-      statusNote: fields.statusNote,
-    };
+    // Drizzle skips undefined fields, so leaving out eligibilityStatus keeps the current one.
     await tx.update(person).set({ ...other, ...(allowContact ? contact : {}) }).where(eq(person.id, personId));
-    await tx.update(membership).set(memberUpdate).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
+    await tx.update(membership).set(fields).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
     return { message: contact && !allowContact ? "Profile saved. Protected contact details stayed unchanged." : "Profile saved." };
   });
 }

@@ -11,7 +11,7 @@ import type { EventKind, Match } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { inTz, scheduleWindowWarning, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
-import { STAGE_LABEL } from "@/lib/eligibility";
+import { STAGE_LABEL } from "@/lib/championship-rules";
 import { countAnswers } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
 import { ActionForm, SubmitButton } from "@/components/forms";

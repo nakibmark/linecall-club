@@ -7,11 +7,8 @@ import { Download, Mail, MessageSquare, Phone, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { ELIGIBILITY_STATUSES } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
-import {
-  ELIGIBILITY_STATUS_LABEL,
-  type StageEligibility,
-  teamChampionshipEligibility,
-} from "@/lib/eligibility";
+import { ELIGIBILITY_STATUS_LABEL } from "@/lib/championship-rules";
+import { type StageEligibility, teamChampionshipEligibility } from "@/lib/eligibility";
 import { teamStats } from "@/lib/stats";
 import { rosterFlags, rosterRow } from "@/lib/roster";
 import { getFormat, formatNtrp } from "@/lib/usta";
@@ -266,7 +263,7 @@ async function RosterContent({ params, searchParams }: RosterProps) {
                     <div className="flex gap-2">
                       <input id="f-ntrp" name="ntrp" defaultValue={selected.p.ntrp ?? ""} className="input" inputMode="decimal" />
                       <select name="ratingType" defaultValue={selected.p.ratingType ?? ""} className="input" aria-label="NTRP rating type">
-                        <option value="">–</option><option value="C">C</option><option value="S">S</option><option value="A">A</option><option value="M">M</option><option value="T">T</option>
+                        <option value="">–</option><option value="C">C</option><option value="S">S</option><option value="A">A</option><option value="M">M</option><option value="T">T</option><option value="D">D</option>
                       </select>
                     </div>
                   </Field>

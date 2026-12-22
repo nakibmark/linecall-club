@@ -202,7 +202,7 @@ export default async function Settings({
               </label>
             </div>
             <p className="text-xs text-muted">
-              Normally bumped players may finish local Early Start play, but cannot advance to Nationals at the lower level (2.5 teams excepted). Players rated clearly above level or dynamically DQ&apos;d are ineligible immediately.
+              Normally bumped players may finish local Early Start play, but cannot advance to Nationals at the lower level. Players rated clearly above level or dynamically DQ&apos;d are ineligible immediately.
             </p>
           </fieldset>
         </section>
