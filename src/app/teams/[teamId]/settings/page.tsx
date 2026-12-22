@@ -3,9 +3,10 @@ import { notFound } from "next/navigation";
 import { getTeam } from "@/lib/team-data";
 import { settingsOf } from "@/lib/availability";
 import { getFormat } from "@/lib/usta";
+import { resolveChampionshipRules } from "@/lib/eligibility";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { updateTeamSettingsAction } from "@/app/actions";
 import { PageHeader } from "@/components/kit";
+import { updateTeamSettingsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
 export default async function Settings({
@@ -20,7 +21,12 @@ export default async function Settings({
   const t = await getTeam(teamId);
   if (!t) notFound();
   const s = settingsOf(t);
-  const num = (name: keyof typeof s, label: string, hint: string) => (
+  const rules = resolveChampionshipRules(t);
+  const num = (
+    name: "askDaysAhead" | "firstReminderAfterHours" | "finalReminderHoursBefore" | "captainAlertHoursBefore" | "matchFee",
+    label: string,
+    hint: string,
+  ) => (
     <div>
       <label className="label" htmlFor={name}>
         {label}
@@ -36,17 +42,23 @@ export default async function Settings({
       <p className="mt-1 text-xs text-muted">{hint}</p>
     </div>
   );
+  const stageRows = [
+    { key: "districts" as const, label: "Districts", rule: rules.districts },
+    { key: "sectionals" as const, label: "Sectionals", rule: rules.sectionals },
+    { key: "nationals" as const, label: "Nationals", rule: rules.nationals },
+  ];
   return (
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        description="Team format, home courts, reminder timing and fees."
+        description="Team format, home courts, reminder timing, championship eligibility and fees."
       />
       <ActionForm
         action={updateTeamSettingsAction}
-        className="max-w-3xl space-y-6"
+        className="max-w-3xl space-y-8"
       >
         <input type="hidden" name="teamId" value={teamId} />
+        <input type="hidden" name="championshipRulesPresent" value="1" />
         <div>
           <h2 className="h2">Format</h2>
           <p className="muted">
@@ -89,16 +101,112 @@ export default async function Settings({
             "Defaulting 48+ hours ahead avoids court fees.",
           )}
           {num(
-            "playoffMinMatches",
-            "Matches needed for playoffs",
-            "NCT: 2 on the team for computer-rated players.",
-          )}
-          {num(
             "matchFee",
             "Match fee per player ($)",
             "Shown in lineup messages and the desk list.",
           )}
         </div>
+
+        <section className="space-y-4 border-t border-line pt-6" aria-labelledby="elig-h">
+          <div>
+            <h2 id="elig-h" className="h2">Championship eligibility</h2>
+            <p className="muted">
+              USTA match requirements vary by section for Districts and Sectionals and are uniform for Nationals (Reg 2.03A).
+              {t.section ? ` Pre-filled from ${[t.section, t.district].filter(Boolean).join(" · ")}.` : ""}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="table-head">
+                <tr>
+                  <th scope="col" className="px-3 py-2">Stage</th>
+                  <th scope="col" className="px-3 py-2">C / M / T matches</th>
+                  <th scope="col" className="px-3 py-2">Max defaults</th>
+                  <th scope="col" className="px-3 py-2">S / A matches</th>
+                  <th scope="col" className="px-3 py-2">Max defaults</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {stageRows.map(({ key, label, rule }) => (
+                  <tr key={key}>
+                    <th scope="row" className="px-3 py-2 text-left font-medium">{label}</th>
+                    <td className="px-3 py-2">
+                      <input
+                        name={`${key}_minMatches`}
+                        type="number"
+                        min={0}
+                        max={20}
+                        defaultValue={rule.minMatches}
+                        aria-label={`${label} computer-rated minimum matches`}
+                        className="input w-20"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        name={`${key}_maxDefaultsReceived`}
+                        type="number"
+                        min={0}
+                        max={10}
+                        defaultValue={rule.maxDefaultsReceived}
+                        aria-label={`${label} computer-rated max defaults received`}
+                        className="input w-20"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        name={`${key}_selfRatedMinMatches`}
+                        type="number"
+                        min={0}
+                        max={20}
+                        defaultValue={rule.selfRatedMinMatches}
+                        aria-label={`${label} self-rated or appealed minimum matches`}
+                        className="input w-20"
+                      />
+                    </td>
+                    <td className="px-3 py-2">
+                      <input
+                        name={`${key}_selfRatedMaxDefaultsReceived`}
+                        type="number"
+                        min={0}
+                        max={10}
+                        defaultValue={rule.selfRatedMaxDefaultsReceived}
+                        aria-label={`${label} self-rated or appealed max defaults received`}
+                        className="input w-20"
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-muted">
+            Retired matches count for both sides. Defaults given never count. Nationals counts local, District and Sectional matches played on this team.
+          </p>
+
+          <fieldset className="space-y-2 border-t border-line pt-4">
+            <legend className="text-sm font-semibold">Early Start League (USTA 2.05B(3))</legend>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="earlyStart" defaultChecked={rules.earlyStart} className="mt-0.5" />
+              <span>
+                This team plays in an Early Start League (starts before Jan 1 year-end ratings)
+              </span>
+            </label>
+            <div className="space-y-1.5 pl-6 text-sm">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="earlyStartAllowsDistricts" defaultChecked={rules.earlyStartAllowsDistricts} />
+                Allow normally bumped players in Districts
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="earlyStartAllowsSectionals" defaultChecked={rules.earlyStartAllowsSectionals} />
+                Allow normally bumped players in Sectionals
+              </label>
+            </div>
+            <p className="text-xs text-muted">
+              Normally bumped players may finish local Early Start play, but cannot advance to Nationals at the lower level. Players rated clearly above level or dynamically DQ&apos;d are ineligible immediately.
+            </p>
+          </fieldset>
+        </section>
+
         <SubmitButton>Save settings</SubmitButton>
       </ActionForm>
     </div>

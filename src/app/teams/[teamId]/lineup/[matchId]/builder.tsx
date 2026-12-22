@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from "react";
 import { GripVertical, Pencil, Save, Search, Send, Sparkles, X } from "lucide-react";
-import { type Candidate, type Slots, type Strategy, scoreSheetText, slotKeys, suggestLineup, validateLineup } from "@/lib/lineup";
-import { type Format, formatNtrp, isRatingEligible, playableLines, playersPerLine, totalSlots } from "@/lib/usta";
+import type { ChampionshipRules, MatchStage } from "@/db/schema";
+import { type Candidate, type Slots, type Strategy, isCandidateEligible, scoreSheetText, slotKeys, suggestLineup, validateLineup } from "@/lib/lineup";
+import { type Format, formatNtrp, playableLines, playersPerLine, totalSlots } from "@/lib/usta";
 import { ActionForm, CopyButton, SubmitButton } from "@/components/forms";
 import { AnswerBadge, AnswerMark, Badge, ConfirmationBadge, cn } from "@/components/kit";
 import { saveLineupAction } from "@/app/actions";
@@ -20,6 +21,8 @@ type Props = {
   when: string;
   venue: string | null;
   matchDate: string;
+  matchStage: MatchStage;
+  championshipRules: ChampionshipRules;
   matchFee?: number;
   format: Format;
   players: BuilderPlayer[];
@@ -58,9 +61,23 @@ export function LineupBuilder(p: Props) {
   const byId = useMemo(() => new Map(p.players.map((c) => [c.personId, c])), [p.players]);
   const keys = slotKeys(p.format);
   const used = new Map(Object.entries(slots).filter((e): e is [string, string] => !!e[1]).map(([k, v]) => [v, k]));
-  const issues = validateLineup({ format: p.format, teamLevel: p.teamLevel, matchDate: p.matchDate, candidates: p.players, slots });
+  const issues = validateLineup({
+    format: p.format,
+    teamLevel: p.teamLevel,
+    matchDate: p.matchDate,
+    matchStage: p.matchStage,
+    championshipRules: p.championshipRules,
+    candidates: p.players,
+    slots,
+  });
   const errors = issues.filter((i) => i.level === "error");
-  const eligible = (c: Candidate) => isRatingEligible(c.ntrp, p.teamLevel) && c.onTennisLink && !(c.ustaExpires && c.ustaExpires < p.matchDate);
+  const eligible = (c: Candidate) =>
+    isCandidateEligible(c, {
+      teamLevel: p.teamLevel,
+      matchDate: p.matchDate,
+      matchStage: p.matchStage,
+      championshipRules: p.championshipRules,
+    });
   const availableCount = p.players.filter((c) => (c.answer === "yes" || c.answer === "maybe") && eligible(c)).length;
   const plan = playableLines(p.format, availableCount);
   const dirty = JSON.stringify(clean(slots)) !== initialSlotsKey;
@@ -91,7 +108,17 @@ export function LineupBuilder(p: Props) {
     if (pid) setAnnounce(`${byId.get(pid)?.name ?? "Player"} removed from ${key.replace(/-\d$/, "")}`);
   }
   function suggest(strategy: Strategy) {
-    setSlots(suggestLineup({ format: p.format, teamLevel: p.teamLevel, matchDate: p.matchDate, candidates: p.players, strategy }));
+    setSlots(
+      suggestLineup({
+        format: p.format,
+        teamLevel: p.teamLevel,
+        matchDate: p.matchDate,
+        matchStage: p.matchStage,
+        championshipRules: p.championshipRules,
+        candidates: p.players,
+        strategy,
+      }),
+    );
     setAnnounce(`Suggested lineup filled (${strategy === "strongest" ? "strongest available" : "fair rotation"}). Review, then save or publish.`);
   }
 
@@ -339,6 +366,7 @@ function PlayerCard({
         <span className="block truncate text-xs text-muted">
           NTRP {formatNtrp(c.ntrp, c.ratingType)}
           {c.utr != null ? ` · UTR ${c.utr.toFixed(2)}` : ""} · S: {c.singles}, D: {c.doubles}
+          {c.stageRequired != null ? ` · ${c.stageQualifying ?? 0}/${c.stageRequired} qual.` : ""}
         </span>
         {playStyleShort(c) && <span className="block truncate text-xs text-muted">{playStyleShort(c)}</span>}
       </span>

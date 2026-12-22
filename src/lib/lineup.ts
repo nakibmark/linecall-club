@@ -1,4 +1,12 @@
-import { type Format, isRatingEligible, playableLines, playersPerLine, formatNtrp } from "./usta";
+import {
+  DEFAULT_CHAMPIONSHIP_RULES,
+  type ChampionshipRules,
+  type EligibilityStatus,
+  type MatchStage,
+  STAGE_LABEL,
+  evaluateRatingForStage,
+} from "./championship-rules";
+import { type Format, playableLines, playersPerLine, formatNtrp } from "./usta";
 
 export type Answer = "yes" | "maybe" | "no" | null;
 
@@ -12,6 +20,14 @@ export type Candidate = {
   matchesPlayed: number;
   ustaExpires: string | null; // YYYY-MM-DD
   onTennisLink: boolean;
+  eligibilityStatus?: EligibilityStatus;
+  /**
+   * Qualifying matches before this one for its championship stage (when stage !== "local"),
+   * counting published lineups whose results aren't entered yet.
+   */
+  stageQualifying?: number;
+  /** Minimum qualifying matches required for this match's championship stage. */
+  stageRequired?: number;
 };
 
 /** Slot key is `${line}-${position}`, e.g. "S1-1", "D2-2". */
@@ -25,15 +41,48 @@ export function slotKeys(format: Format) {
 
 export type Issue = { level: "error" | "warning"; slot?: string; message: string };
 
+/** Whether a candidate passes all hard eligibility rules for a specific match. */
+export function isCandidateEligible(
+  c: Pick<Candidate, "ntrp" | "ratingType" | "eligibilityStatus" | "onTennisLink" | "ustaExpires" | "stageQualifying" | "stageRequired">,
+  opts: {
+    teamLevel: number;
+    matchDate: string;
+    matchStage?: MatchStage;
+    championshipRules?: ChampionshipRules;
+  },
+): boolean {
+  const stage = opts.matchStage ?? "local";
+  const rules = opts.championshipRules ?? DEFAULT_CHAMPIONSHIP_RULES;
+  const rating = evaluateRatingForStage({
+    ntrp: c.ntrp,
+    ratingType: c.ratingType,
+    eligibilityStatus: c.eligibilityStatus ?? "normal",
+    teamLevel: opts.teamLevel,
+    stage,
+    rules,
+  });
+  if (!rating.eligible) return false;
+  if (!c.onTennisLink) return false;
+  if (c.ustaExpires && c.ustaExpires < opts.matchDate) return false;
+  if (stage !== "local" && c.stageRequired != null && (c.stageQualifying ?? 0) < c.stageRequired) {
+    return false;
+  }
+  return true;
+}
+
 /** Lineup rule checks shown inline before publishing. */
 export function validateLineup(opts: {
   format: Format;
   teamLevel: number;
   matchDate: string; // YYYY-MM-DD in team timezone
+  matchStage?: MatchStage;
+  championshipRules?: ChampionshipRules;
   candidates: Candidate[];
   slots: Slots;
 }): Issue[] {
   const { format, teamLevel, matchDate, candidates, slots } = opts;
+  const matchStage = opts.matchStage ?? "local";
+  const championshipRules = opts.championshipRules ?? DEFAULT_CHAMPIONSHIP_RULES;
   const byId = new Map(candidates.map((c) => [c.personId, c]));
   const issues: Issue[] = [];
   const seen = new Map<string, string>();
@@ -56,11 +105,32 @@ export function validateLineup(opts: {
       });
     }
     seen.set(pid, key);
-    if (!isRatingEligible(c.ntrp, teamLevel)) {
+    const status = c.eligibilityStatus ?? "normal";
+    const rating = evaluateRatingForStage({
+      ntrp: c.ntrp,
+      ratingType: c.ratingType,
+      eligibilityStatus: status,
+      teamLevel,
+      stage: matchStage,
+      rules: championshipRules,
+    });
+    if (!rating.eligible) {
       issues.push({
         level: "error",
         slot: key,
-        message: `${c.name} (${formatNtrp(c.ntrp, c.ratingType)}) isn't eligible for a ${teamLevel.toFixed(1)} team`,
+        message:
+          status === "normal"
+            ? `${c.name} (${formatNtrp(c.ntrp, c.ratingType)}) isn't eligible for a ${teamLevel.toFixed(1)} team`
+            : `${c.name}: ${rating.reason}`,
+      });
+    } else if (rating.note) {
+      issues.push({ level: "warning", slot: key, message: `${c.name}: ${rating.note}` });
+    }
+    if (matchStage !== "local" && c.stageRequired != null && (c.stageQualifying ?? 0) < c.stageRequired) {
+      issues.push({
+        level: "error",
+        slot: key,
+        message: `${c.name} has ${c.stageQualifying ?? 0} of ${c.stageRequired} qualifying matches needed for ${STAGE_LABEL[matchStage]}`,
       });
     }
     if (c.answer === "no") {
@@ -125,6 +195,8 @@ export function suggestLineup(opts: {
   format: Format;
   teamLevel: number;
   matchDate: string;
+  matchStage?: MatchStage;
+  championshipRules?: ChampionshipRules;
   candidates: Candidate[];
   /**
    * rotation (default): fewest matches played first, for fair playing time.
@@ -132,14 +204,12 @@ export function suggestLineup(opts: {
    */
   strategy?: Strategy;
 }): Slots {
-  const { format, teamLevel, matchDate } = opts;
+  const { format, teamLevel, matchDate, matchStage, championshipRules } = opts;
   const pool = opts.candidates
     .filter(
       (c) =>
         (c.answer === "yes" || c.answer === "maybe") &&
-        isRatingEligible(c.ntrp, teamLevel) &&
-        c.onTennisLink &&
-        !(c.ustaExpires && c.ustaExpires < matchDate),
+        isCandidateEligible(c, { teamLevel, matchDate, matchStage, championshipRules }),
     )
     .sort((a, b) =>
       opts.strategy === "strongest"

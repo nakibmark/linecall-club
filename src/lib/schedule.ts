@@ -15,6 +15,7 @@ import {
   team,
   type EventKind,
   type Match,
+  type MatchStage,
   type Person,
   type Response,
   type Team,
@@ -31,6 +32,7 @@ const DAY = 86400_000;
 
 export type EventUpdateInput = {
   kind: EventKind;
+  stage?: MatchStage;
   title: string | null;
   opponent: string;
   homeAway: "home" | "away";
@@ -461,7 +463,8 @@ export async function updateEvent(
       .for("update");
     if (!before) return null;
 
-    const nextCandidate: Match = { ...before, ...input };
+    const nextStage: MatchStage = input.kind === "match" ? (input.stage ?? before.stage) : "local";
+    const nextCandidate: Match = { ...before, ...input, stage: nextStage };
     const analysis = classifyScheduleChange(before, nextCandidate, now);
     const includeNoResponders = analysis.change === "rescheduled" || analysis.change === "reopened";
 
@@ -479,6 +482,7 @@ export async function updateEvent(
       .update(match)
       .set({
         ...input,
+        stage: nextStage,
         ...(analysis.resetCaptainAlert ? { captainAlertedAt: null } : {}),
       })
       .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))

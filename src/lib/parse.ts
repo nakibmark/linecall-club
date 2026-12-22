@@ -96,7 +96,7 @@ export function parseRoster(text: string): { rows: RosterRow[]; skipped: string[
     let ratingType: string | null = null;
     const nameParts: string[] = [];
     for (const p of parts) {
-      const rating = p.match(/^(?:ntrp\s*)?([1-7]\.[05])\s*([csamd])?$/i);
+      const rating = p.match(/^(?:ntrp\s*)?([1-7]\.[05])\s*([csamtd])?$/i);
       if (!email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p)) email = p.toLowerCase();
       else if (!phone && normalizePhone(p) && /\d{3}.*\d{4}/.test(p)) phone = normalizePhone(p);
       else if (ntrp == null && rating) {
