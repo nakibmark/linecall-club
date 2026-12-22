@@ -314,7 +314,7 @@ export function AnswerDeck({
     <>
       <section aria-labelledby="ask-h" className="space-y-4">
         <div className="space-y-1.5">
-          <h1 id="ask-h" className="text-[2rem] leading-tight font-semibold tracking-[-0.03em]">
+          <h1 id="ask-h" className="font-display text-[2rem] leading-tight font-medium tracking-[-0.015em]">
             {count || refused ? `${question}, ${first}?` : `You’re all set, ${first}.`}
           </h1>
           <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
@@ -393,7 +393,7 @@ export function AnswerDeck({
                   (expanded || depth <= VISIBLE_BEHIND) && "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_10px_24px_-14px_rgb(0_0_0/0.25)]",
                 )}
               >
-                <h2 id={`date-${c.id}`} className="text-[1.4rem] leading-snug font-semibold tracking-[-0.02em]">
+                <h2 id={`date-${c.id}`} className="font-display text-[1.4rem] leading-snug font-medium tracking-[-0.01em]">
                   {c.date}
                 </h2>
                 <p className="font-medium">

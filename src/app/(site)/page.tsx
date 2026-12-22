@@ -131,7 +131,7 @@ function SignIn({ expired }: { expired: boolean }) {
   return (
     <div className="mx-auto grid max-w-3xl gap-8 py-6 sm:grid-cols-2">
       <div className="space-y-3">
-        <h1 className="text-3xl font-bold tracking-tight">Who can play Saturday?</h1>
+        <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">Who can play Saturday?</h1>
         <p className="text-muted">
           Line Call Club asks your team for you. Players answer with one tap or a Y/N text, with no app and no password.
           Reminders go only to the people who haven&apos;t answered, and you build the lineup from a live grid.
