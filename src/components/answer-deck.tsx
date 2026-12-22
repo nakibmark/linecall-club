@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Response } from "@/db/schema";
 import { AnswerQueue, DECK_COOKIE, deckOrder, postAnswer, type DeckState } from "@/lib/answer-deck";
+import { needsCaptain, spotNote, type PlayerSpot } from "@/lib/player-spot";
 import { CHOICE, Tick } from "./choice";
 import { cn } from "./kit";
 import { MiniMonth } from "./mini-month";
@@ -18,6 +19,8 @@ export type AnswerCard = {
   name: string;
   place: string;
   answer: Response | null;
+  /** The player's own place in this match's published lineup, if they have or gave up one. */
+  spot?: PlayerSpot | null;
 };
 
 const CHOICES = [
@@ -52,6 +55,9 @@ const stacked = (depth: number) => {
  */
 const SPREAD =
   "gap-4 md:mx-[calc(50%-min(50vw-2.5rem,43.5rem))] md:grid-cols-[repeat(auto-fit,21rem)] md:justify-center";
+
+/** Three across where they fit, wrapping when the text is larger. */
+const ANSWERS = "grid grid-cols-[repeat(auto-fit,minmax(min(100%,4.6rem),1fr))] gap-2";
 
 const cardsIn = (list: HTMLUListElement | null) => [...(list?.children ?? [])] as HTMLElement[];
 
@@ -95,10 +101,13 @@ export function AnswerDeck({
   /** Shown between the stack and the events answered before. */
   children?: React.ReactNode;
 }) {
-  const [queue] = useState(() => new AnswerQueue((id, to) => postAnswer(token, id, to), start.unsaved));
-  const { unsaved, saved, failing, refused } = useSyncExternalStore(queue.subscribe, queue.get, queue.get);
+  const [queue] = useState(() => new AnswerQueue((id, to, givingUp) => postAnswer(token, id, to, givingUp), start.unsaved));
+  const { unsaved, saved, failing, refused, spots, asking } = useSyncExternalStore(queue.subscribe, queue.get, queue.get);
 
   const answerOf = (c: AnswerCard) => unsaved[c.id]?.to ?? saved[c.id] ?? c.answer;
+  const spotOf = (c: AnswerCard) => (spots && c.id in spots ? spots[c.id] : (c.spot ?? null));
+  const noteOf = (c: AnswerCard) => spotNote(spotOf(c), answerOf(c));
+  const askCaptain = (c: AnswerCard | undefined) => !!c && needsCaptain(spotOf(c), answerOf(c));
   const byId = new Map(cards.map((c) => [c.id, c]));
   const answered = (id: string) => !!answerOf(byId.get(id)!);
   // An answer that was turned down (say, the match was cancelled) doesn't hold up the stack.
@@ -106,14 +115,24 @@ export function AnswerDeck({
   const waiting = cards.map((c) => c.id).filter((id) => !settled(id));
   const othersWait = (id: string) => waiting.some((w) => w !== id);
 
+  /** A No that costs this player their place is checked with them before it counts. */
+  const costs = (id: string, to: Response) => {
+    const c = byId.get(id)!;
+    const spot = spotOf(c);
+    return to === "no" && answerOf(c) !== "no" && spot?.state === "playing" ? spot.line : null;
+  };
+  // The same goes for a No tapped in an old email.
+  const [tapLine] = useState(() => (tap ? costs(tap.id, tap.to) : null));
+  const counted = tapLine ? undefined : tap;
+
   const [front, setFront] = useState(start.front);
-  const [done, setDone] = useState(tap ? [...start.done.filter((id) => id !== tap.id), tap.id] : start.done);
+  const [done, setDone] = useState(counted ? [...start.done.filter((id) => id !== counted.id), counted.id] : start.done);
   const [spread, setSpread] = useState(start.expanded);
-  const [last, setLast] = useState(tap?.id);
-  const [leaving, setLeaving] = useState(tap && othersWait(tap.id) ? { id: tap.id, hold: HOLD_LINK_MS, untilSaved: true } : null);
+  const [last, setLast] = useState(counted?.id);
+  const [leaving, setLeaving] = useState(counted && othersWait(counted.id) ? { id: counted.id, hold: HOLD_LINK_MS, untilSaved: true } : null);
   const [landing, setLanding] = useState(false);
 
-  const order = deckOrder(cards.map((c) => c.id), settled, { front, done }).filter((id) => byId.has(id));
+  const order = deckOrder(cards.map((c) => c.id), settled, { front: asking?.id && !spread ? asking.id : front, done }).filter((id) => byId.has(id));
   const expanded = spread && order.length > 1;
   const inDeck = cards.filter((c) => order.includes(c.id));
   const rest = cards.filter((c) => !order.includes(c.id));
@@ -123,15 +142,22 @@ export function AnswerDeck({
   /** Where the cards were before a change, so they can glide from there. */
   const before = useRef<{ rects: Map<string, DOMRect>; toBack?: string; focus?: boolean } | null>(null);
 
-  function answer(id: string, to: Response) {
-    queue.put(id, to, answerOf(byId.get(id)!));
+  function answer(id: string, to: Response, givingUp = false) {
+    const line = givingUp ? null : costs(id, to);
+    if (line) {
+      setLeaving(null);
+      queue.ask(id, line);
+      return;
+    }
+    queue.put(id, to, answerOf(byId.get(id)!), givingUp);
     setLast(id);
     if (!order.includes(id)) return;
     setDone((d) => [...d.filter((x) => x !== id), id]);
     if (expanded) return;
     setFront(id);
     // With nothing left to bring up, the card stays with its answer showing.
-    setLeaving(othersWait(id) ? { id, hold: HOLD_MS, untilSaved: false } : null);
+    // So does one that says to check with the captain, until they tap Next.
+    setLeaving(othersWait(id) && !needsCaptain(spotOf(byId.get(id)!), to) ? { id, hold: HOLD_MS, untilSaved: false } : null);
   }
 
   /** Leave an answered card as it is and go on to one that's waiting. */
@@ -170,7 +196,7 @@ export function AnswerDeck({
   // screen counts, so it can't leave while the player is in another app.
   const saving = !!leaving?.untilSaved && !!unsaved[leaving.id] && !failing.includes(leaving.id);
   useEffect(() => {
-    if (!leaving || saving) return;
+    if (!leaving || saving || asking) return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const leave = () => {
       const card = cardsIn(list.current).find((el) => el.dataset.card === leaving.id);
@@ -189,7 +215,7 @@ export function AnswerDeck({
       clearTimeout(t);
       document.removeEventListener("visibilitychange", wait);
     };
-  }, [leaving, saving]);
+  }, [leaving, saving, asking]);
   useEffect(() => {
     if (!landing) return;
     const t = setTimeout(() => setLanding(false), LAND_MS);
@@ -244,7 +270,8 @@ export function AnswerDeck({
     // Drop ?m=&a= so loading the page again doesn't repeat the answer over a
     // later change, or bring that card back to the top.
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
-    if (tap) queue.put(tap.id, tap.to, start.unsaved[tap.id]?.to ?? cards.find((c) => c.id === tap.id)?.answer ?? null);
+    if (tap && tapLine) queue.ask(tap.id, tapLine);
+    else if (tap) queue.put(tap.id, tap.to, start.unsaved[tap.id]?.to ?? cards.find((c) => c.id === tap.id)?.answer ?? null);
     // A browser puts back the scroll position of a tab it reloads. A Home
     // Screen app that starts again opens at the top.
     const items = cardsIn(list.current);
@@ -300,6 +327,43 @@ export function AnswerDeck({
   };
   const lastSaid = said(last);
   const failed = said(failing[0]);
+  const sending = Object.keys(unsaved).length;
+  const answers = (n: number) => (n === 1 ? "1 answer" : `${n} answers`);
+  // Finished means the server has every answer, and nobody is left wondering whether they're playing.
+  const [heading, detail] = count
+    ? [`${question}, ${first}?`, count === 1 ? `1 ${noun} left to answer` : `${count} ${noun}${noun === "match" ? "es" : "s"} left to answer`]
+    : refused
+      ? [`One answer didn’t save, ${first}`, sending ? "We’re still saving the others" : "Your other answers are saved"]
+      : failing.length
+        ? [`${answers(failing.length)} ${failing.length === 1 ? "hasn’t" : "haven’t"} saved yet`, "We’ll keep trying"]
+        : sending
+          ? [`Saving ${answers(sending)}…`, "This only takes a moment"]
+          : cards.some(askCaptain)
+            ? [`Check with your captain, ${first}`, "Your answers are saved, but you’re not back in the lineup"]
+            : [`You’re all set, ${first}`, "You can change an answer here anytime"];
+
+  /** What became of an answer changed on this page, for beside the answer itself. */
+  const outcome = (id: string) =>
+    failing.includes(id) ? "Not saved yet" : unsaved[id] ? "Saving…" : refused?.id === id ? "Not saved" : saved[id] ? "✓ Saved" : null;
+
+  /** The answers to one event, or the question a costly No has to answer first. */
+  const choices = (c: AnswerCard, size: string, tick: boolean, still = false) =>
+    asking?.id === c.id ? (
+      <GiveUp
+        line={asking.line}
+        size={size}
+        onGiveUp={() => answer(c.id, "no", true)}
+        onKeep={queue.keep}
+      />
+    ) : (
+      <div data-answers role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={still} className={ANSWERS}>
+        {CHOICES.map(([value, label]) => (
+          <button key={value} type="button" aria-pressed={answerOf(c) === value} onClick={() => answer(c.id, value)} className={cn(size, CHOICE)}>
+            {tick && <Tick />} {label}
+          </button>
+        ))}
+      </div>
+    );
 
   if (!top) {
     return (
@@ -315,28 +379,27 @@ export function AnswerDeck({
       <section aria-labelledby="ask-h" className="space-y-4">
         <div className="space-y-1.5">
           <h1 id="ask-h" className="font-display text-[2rem] leading-tight font-medium tracking-[-0.015em]">
-            {count || refused ? `${question}, ${first}?` : `You’re all set, ${first}`}
+            {heading}
           </h1>
           <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
             <div>
-              <p className="text-muted">
-                {count === 0 ? "You can change an answer here anytime" : count === 1 ? `1 ${noun} left to answer` : `${count} ${noun}${noun === "match" ? "es" : "s"} left to answer`}
-              </p>
+              <p className="text-muted">{detail}</p>
               <div role="status">
-                {failed ? (
+                {failed && count > 0 ? (
                   <p>
-                    Still trying to save{" "}
                     {failing.length > 1 ? (
-                      `${failing.length} answers`
+                      `${failing.length} answers haven’t`
                     ) : (
                       <>
-                        <b className="font-semibold">{failed.answer}</b> for {failed.date}
+                        <b className="font-semibold">{failed.answer}</b> for {failed.date} hasn’t
                       </>
-                    )}
+                    )}{" "}
+                    saved yet. We’ll keep trying
                   </p>
-                ) : lastSaid && !refused ? (
+                ) : lastSaid && !refused && !failed ? (
                   <p>
                     {last && unsaved[last] ? "Saving" : "✓ Saved"} <b className="font-semibold">{lastSaid.answer}</b> for {lastSaid.date}
+                    {last && !unsaved[last] && askCaptain(byId.get(last)) && <span className="block">{noteOf(byId.get(last)!)}</span>}
                   </p>
                 ) : missed ? (
                   <p>That event was cancelled or already started, so your answer wasn’t recorded</p>
@@ -349,7 +412,7 @@ export function AnswerDeck({
               )}
             </div>
             <div className="flex shrink-0 gap-2">
-              {!expanded && !leaving && answered(top.id) && waiting.length > 0 && (
+              {!expanded && !leaving && !asking && answered(top.id) && waiting.length > 0 && (
                 <button type="button" className="btn min-h-11" onClick={() => skip(top.id)}>
                   Next
                 </button>
@@ -377,7 +440,6 @@ export function AnswerDeck({
           {inDeck.map((c, i) => {
             const depth = order.indexOf(c.id);
             const isFront = depth === 0;
-            const given = answerOf(c);
             return (
               <li
                 key={c.id}
@@ -393,28 +455,29 @@ export function AnswerDeck({
                   (expanded || depth <= VISIBLE_BEHIND) && "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_10px_24px_-14px_rgb(0_0_0/0.25)]",
                 )}
               >
-                <h2 id={`date-${c.id}`} className="font-display text-[1.4rem] leading-snug font-medium tracking-[-0.01em]">
-                  {c.date}
-                </h2>
-                <p className="font-medium">
-                  {c.time} · {c.name}
-                </p>
-                {c.place && <p className="text-sm text-muted">{c.place}</p>}
+                {/* On a short screen the answers come right after this, so it keeps its height from card to card. */}
+                <div className="short:mb-2 short:min-h-25">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 id={`date-${c.id}`} className="font-display text-[1.4rem] leading-snug font-medium tracking-[-0.01em]">
+                      {c.date}
+                    </h2>
+                    {expanded && <Outcome text={outcome(c.id)} />}
+                  </div>
+                  <p className="font-medium">
+                    {c.time} · {c.name}
+                  </p>
+                  {c.place && <p className="text-sm text-muted">{c.place}</p>}
+                  {noteOf(c) && <p className="mt-1 text-sm font-medium">{noteOf(c)}</p>}
+                </div>
                 <MiniMonth
                   day={c.day}
                   label={c.date}
                   // From this one on, so events on the same day take turns.
                   others={[...inDeck.slice(i + 1), ...inDeck.slice(0, i)].map((o) => ({ id: o.id, day: o.day, label: `${o.date}, ${o.name}` }))}
                   onPick={(id) => show(c.id, id)}
-                  className="mt-3 mb-1"
+                  className="mt-3 mb-1 short:order-last short:mb-0"
                 />
-                <div data-answers role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={isFront && landing && !expanded} className="mt-auto grid grid-cols-3 gap-2 pt-1">
-                  {CHOICES.map(([value, label]) => (
-                    <button key={value} type="button" aria-pressed={given === value} onClick={() => answer(c.id, value)} className={cn("min-h-14 rounded-2xl px-1 text-[0.95rem]", CHOICE)}>
-                      <Tick /> {label}
-                    </button>
-                  ))}
-                </div>
+                <div className="mt-auto pt-1 short:mt-0">{choices(c, "min-h-14 rounded-2xl px-1 text-[0.95rem] max-[22rem]:text-sm", true, isFront && landing && !expanded)}</div>
               </li>
             );
           })}
@@ -433,23 +496,63 @@ export function AnswerDeck({
             {rest.map((c) => (
               <li key={c.id} className="space-y-2 py-3">
                 <div>
-                  <div>
-                    {c.date}, {c.time}
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span>
+                      {c.date}, {c.time}
+                    </span>
+                    <Outcome text={outcome(c.id)} />
                   </div>
                   <div className="text-sm text-muted">{[c.name, c.place].filter(Boolean).join(" · ")}</div>
+                  {noteOf(c) && <div className="text-sm font-medium">{noteOf(c)}</div>}
                 </div>
-                <div role="group" aria-label={`Answer for ${c.date}, ${c.name}`} className="grid grid-cols-3 gap-2">
-                  {CHOICES.map(([value, label]) => (
-                    <button key={value} type="button" aria-pressed={answerOf(c) === value} onClick={() => answer(c.id, value)} className={cn("min-h-11 rounded-full px-2 text-sm", CHOICE)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                {choices(c, "min-h-11 rounded-full px-2 text-sm", false)}
               </li>
             ))}
           </ul>
         </section>
       )}
     </>
+  );
+}
+
+function Outcome({ text }: { text: string | null }) {
+  return text && <span className={cn("shrink-0 text-sm", text.startsWith("Not") ? "font-medium" : "text-muted")}>{text}</span>;
+}
+
+/** In place of the answers when No would give up the player's spot. Says what happens before it does. */
+function GiveUp({ line, size, onGiveUp, onKeep }: { line: string; size: string; onGiveUp: () => void; onKeep: () => void }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const card = keep.current?.closest("li");
+    keep.current?.focus({ preventScroll: true });
+    return () => {
+      // The answers come back in its place, so the keyboard goes back to them.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) card?.querySelector<HTMLElement>("[data-answers] [aria-pressed=true]")?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+  return (
+    <div
+      data-answers
+      role="group"
+      aria-labelledby="give-up"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onKeep();
+      }}
+      className="space-y-2"
+    >
+      <p id="give-up" className="font-medium">
+        Give up {line} and tell your captain?
+      </p>
+      <div className={cn(ANSWERS, "grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))]")}>
+        <button ref={keep} type="button" onClick={onKeep} className={cn(size, CHOICE)}>
+          Keep {line}
+        </button>
+        <button type="button" onClick={onGiveUp} className={cn(size, CHOICE)}>
+          Give up {line}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -21,7 +21,7 @@ export function answerStyle(answer: Response | null) {
 export function Counts({ c }: { c: { yes: number; maybe: number; no: number; none: number } }) {
   const items: [Response | null, number, string][] = [
     ["yes", c.yes, "yes"],
-    ["maybe", c.maybe, "maybe"],
+    ["maybe", c.maybe, "if needed"],
     ["no", c.no, "no"],
     [null, c.none, "no answer"],
   ];

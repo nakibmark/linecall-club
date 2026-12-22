@@ -10,7 +10,7 @@ const savedDeck = z.object({
   finished: z.boolean(),
   expanded: z.boolean(),
   at: z.string().nullable(),
-  unsaved: z.record(z.string(), z.object({ to: response, from: z.array(response.nullable()) })),
+  unsaved: z.record(z.string(), z.object({ to: response, from: z.array(response.nullable()), givingUp: z.boolean().optional() })),
 });
 
 function parse(cookie: string | undefined): DeckState | null {

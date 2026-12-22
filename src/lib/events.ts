@@ -30,3 +30,8 @@ export function formatPrice(cents: number | null | undefined) {
 export function isMatch(m: { kind: EventKind }) {
   return m.kind === "match";
 }
+
+/** An event can't end before it starts. Null when the times are fine. */
+export function eventTimesError(startsAt: Date, endsAt: Date | null) {
+  return endsAt && endsAt <= startsAt ? "The end time must be after the start." : null;
+}

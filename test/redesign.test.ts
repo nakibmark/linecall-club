@@ -229,13 +229,14 @@ describe("captainActions", () => {
       ineligiblePlayers: 2,
     });
     expect(actions.map((x) => x.text)).toEqual([
-      expect.stringMatching(/^5 players haven't answered/),
-      expect.stringMatching(/^2 “maybe” answers/),
-      expect.stringMatching(/isn't published yet$/),
       "Dan Reyes dropped out of D2",
+      expect.stringMatching(/isn't published yet$/),
+      expect.stringMatching(/^5 players haven't answered/),
+      expect.stringMatching(/^2 “if needed” answers/),
       "2 roster players have an eligibility issue",
     ]);
-    expect(actions[2].tone).toBe("red");
+    expect(actions[0]).toMatchObject({ tone: "red", cta: "Find a sub" });
+    expect(actions[1].tone).toBe("red");
   });
 });
 

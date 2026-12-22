@@ -37,7 +37,7 @@ export default async function Preferences() {
         <p className="muted mt-1 mb-5">
           Shown in team messages and lineups
         </p>
-        <ActionForm action={saveMyNameAction} keepValues>
+        <ActionForm action={saveMyNameAction}>
           <label className="sr-only" htmlFor="my-name">Your name</label>
           <div className="flex flex-wrap gap-2">
             <input id="my-name" name="name" className="input max-w-xs" autoComplete="name" required maxLength={80} defaultValue={user.name} placeholder="First and last name" />

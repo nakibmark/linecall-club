@@ -125,7 +125,7 @@ async function publishSuggested(db: DB, matchId: string, at: Date) {
     matchDate: ymd(ctx.match.startsAt, ctx.team.timezone),
     candidates: ctx.candidates,
   });
-  const r = await publishLineup(db, matchId, slots, at);
+  const r = await publishLineup(db, matchId, slots, { now: at });
   if (!r.ok) throw new Error(`Demo lineup didn't validate: ${r.errors.map((e) => e.message).join("; ")}`);
   return slots;
 }

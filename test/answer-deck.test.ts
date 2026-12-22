@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Response as Answer } from "@/db/schema";
 import { AnswerQueue, deckOrder, postAnswer, type DeckState, type SaveResult } from "@/lib/answer-deck";
 import { restoreDeck } from "@/lib/answer-deck-restore";
+import { needsCaptain, spotNote } from "@/lib/player-spot";
 
 // The stack on a player's page has to survive anything a phone does while the
 // player checks a calendar: these are the rules for putting it back.
@@ -140,6 +141,50 @@ describe("AnswerQueue", () => {
   });
 });
 
+describe("giving up a place in the lineup", () => {
+  const playing = { state: "playing", line: "D2" } as const;
+  const gaveUp = { state: "gave-up", line: "D2" } as const;
+
+  it("asks first when the server says a No costs a place, then sends it once agreed", async () => {
+    const send = vi.fn(async (_: string, __: Answer, givingUp?: boolean): Promise<SaveResult> => (givingUp ? { ok: true, spot: gaveUp } : { ok: false, error: "You’re playing D2", spot: playing }));
+    const q = new AnswerQueue(send);
+    q.put("a", "no", "yes");
+    await vi.waitFor(() => expect(q.get().asking).toEqual({ id: "a", line: "D2" }));
+    // Not an error, not saved, and the saved answer still shows.
+    expect(q.get()).toMatchObject({ unsaved: {}, saved: {}, refused: null, spots: { a: playing } });
+    q.put("a", "no", "yes", true);
+    expect(q.get().asking).toBeUndefined();
+    expect(q.get().unsaved.a).toEqual({ to: "no", from: ["yes"], givingUp: true });
+    await vi.waitFor(() => expect(q.get()).toMatchObject({ unsaved: {}, saved: { a: "no" }, spots: { a: gaveUp } }));
+    expect(send.mock.calls).toEqual([["a", "no"], ["a", "no", true]]);
+  });
+
+  it("keeps the place when the player backs out", () => {
+    const send = vi.fn();
+    const q = new AnswerQueue(send);
+    q.ask("a", "D2");
+    q.keep();
+    expect(q.get().asking).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("remembers that the player agreed when the page loads again before it saved", () => {
+    const left = cookie({ front: "a", unsaved: { a: { to: "no", from: ["yes"], givingUp: true } } });
+    expect(restoreDeck(left, cards({ a: "yes" })).unsaved).toEqual({ a: { to: "no", from: ["yes"], givingUp: true } });
+  });
+
+  it("says what the player needs to know, and never that they're back in", () => {
+    expect(spotNote(null, "yes")).toBeNull();
+    expect(spotNote(playing, "yes")).toBe("You’re playing D2");
+    expect(spotNote(gaveUp, "no")).toBe("You gave up D2");
+    expect(spotNote(gaveUp, "yes")).toBe("You’re available again. Check with your captain about D2");
+    expect(spotNote({ state: "replaced" }, "yes")).toMatch(/^You’re available again\. The lineup has changed/);
+    expect(needsCaptain(playing, "yes")).toBe(false);
+    expect(needsCaptain(gaveUp, "no")).toBe(false);
+    expect(needsCaptain(gaveUp, "maybe")).toBe(true);
+  });
+});
+
 describe("postAnswer", () => {
   afterEach(() => void vi.unstubAllGlobals());
   const reply = (status: number, body: unknown) => vi.stubGlobal("fetch", vi.fn(async () => Response.json(body, { status })));
@@ -150,6 +195,12 @@ describe("postAnswer", () => {
     expect(fetch).toHaveBeenCalledWith("/api/answer", expect.objectContaining({ method: "POST", keepalive: true, body: '{"token":"t","matchId":"m","response":"yes"}' }));
     reply(409, { error: "This event was cancelled." });
     await expect(postAnswer("t", "m", "yes")).resolves.toEqual({ ok: false, error: "This event was cancelled." });
+    reply(200, { ok: true, spot: { state: "gave-up", line: "D2" } });
+    await expect(postAnswer("t", "m", "no", true)).resolves.toEqual({ ok: true, spot: { state: "gave-up", line: "D2" } });
+    expect(fetch).toHaveBeenCalledWith("/api/answer", expect.objectContaining({ body: '{"token":"t","matchId":"m","response":"no"}' }));
+    reply(409, { error: "You’re playing D2.", spot: { state: "playing", line: "D2" } });
+    await expect(postAnswer("t", "m", "no")).resolves.toMatchObject({ ok: false, spot: { state: "playing", line: "D2" } });
+    expect(fetch).toHaveBeenCalledWith("/api/answer", expect.objectContaining({ body: '{"token":"t","matchId":"m","response":"no","askBeforeDropout":true}' }));
     for (const [status, body] of [[500, {}], [429, { error: "slow down" }], [409, {}]] as const) {
       reply(status, body);
       await expect(postAnswer("t", "m", "yes")).rejects.toThrow();

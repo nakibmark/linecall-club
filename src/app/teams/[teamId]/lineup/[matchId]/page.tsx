@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,22 +9,32 @@ import { getDb } from "@/db";
 import { LINE_COMPLETIONS, lineupDraft } from "@/db/schema";
 import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/championship-rules";
 import { effectiveCompletion } from "@/lib/eligibility";
-import { lineupNoticeStatus, loadMatchContext } from "@/lib/lineup-service";
+import { lineupNoticeStatus, loadMatchContext, savedSlots } from "@/lib/lineup-service";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
 import { getEvents, getTeamStats } from "@/lib/team-data";
+import { teamPageTitle } from "@/lib/page-title";
 import { headToHead, matchOutcome } from "@/lib/stats";
 import { inTz, longWhen, scheduleWindowWarning, shortWhen, ymd } from "@/lib/time";
 import { formatNtrp } from "@/lib/usta";
 import type { Slots } from "@/lib/lineup";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerBadge, cn } from "@/components/kit";
+import { ScrollableTable } from "@/components/scrollable-table";
 import { deleteDraftAction, retryLineupNoticesAction, saveResultsAction } from "@/app/actions";
 import { LineupBuilder } from "./builder";
 import { captainOrRedirect } from "@/lib/auth";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
+
+export async function generateMetadata({ params }: PageProps<"/teams/[teamId]/lineup/[matchId]">): Promise<Metadata> {
+  const { teamId, matchId } = await params;
+  return teamPageTitle(params, async () => {
+    const m = (await getEvents(teamId)).find((e) => e.id === matchId);
+    return m ? `Lineup vs ${m.opponent}` : null;
+  });
+}
 
 export default async function LineupPage({ params, searchParams }: PageProps<"/teams/[teamId]/lineup/[matchId]">) {
   await io();
@@ -204,12 +215,12 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
 
       {drafts.length > 0 && (
         <nav aria-label="Lineup drafts" className="flex flex-wrap items-center gap-1">
-          <Link href={base} aria-current={!draft ? "page" : undefined} className={cn("rounded-full px-3 py-1.5 text-sm font-medium", !draft ? "bg-subtle text-foreground" : "text-muted hover:text-foreground")}>
+          <Link href={base} aria-current={!draft ? "page" : undefined} className={cn("rounded-full px-3 py-1.5 text-sm font-medium pointer-coarse:py-3", !draft ? "bg-subtle text-foreground" : "text-muted hover:text-foreground")}>
             {ctx.lineup?.publishedAt ? "Published lineup" : "Working lineup"}
           </Link>
           {drafts.map((d) => (
             <span key={d.id} className="flex items-center">
-              <Link href={`${base}?draft=${d.id}`} aria-current={draft?.id === d.id ? "page" : undefined} className={cn("rounded-full px-3 py-1.5 text-sm font-medium", draft?.id === d.id ? "bg-subtle text-foreground" : "text-muted hover:text-foreground")}>
+              <Link href={`${base}?draft=${d.id}`} aria-current={draft?.id === d.id ? "page" : undefined} className={cn("rounded-full px-3 py-1.5 text-sm font-medium pointer-coarse:py-3", draft?.id === d.id ? "bg-subtle text-foreground" : "text-muted hover:text-foreground")}>
                 {d.name}
               </Link>
               {draft?.id === d.id && (
@@ -217,7 +228,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
                   <input type="hidden" name="teamId" value={teamId} />
                   <input type="hidden" name="matchId" value={m.id} />
                   <input type="hidden" name="draftId" value={d.id} />
-                  <button className="rounded p-1 text-muted hover:text-no" aria-label={`Delete draft ${d.name}`}>
+                  <button className="grid size-8 place-items-center rounded-full text-muted hover:text-no pointer-coarse:size-11" aria-label={`Delete draft ${d.name}`}>
                     <Trash2 aria-hidden className="h-3.5 w-3.5" />
                   </button>
                 </form>
@@ -228,7 +239,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
       )}
 
       <LineupBuilder
-        key={draft?.id ?? "lineup"}
+        key={`${m.id}:${draft?.id ?? ""}`}
         teamId={teamId}
         matchId={m.id}
         teamName={t.name}
@@ -247,6 +258,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         draft={draft ? { id: draft.id, name: draft.name, revision: draft.revision } : null}
         confirmations={draft ? {} : confirmations}
         published={ctx.lineup?.publishedAt ? { version: ctx.lineup.version } : null}
+        saved={savedSlots(ctx.slotRows)}
         locked={locked && !draft}
         scouting={scouting}
       />
@@ -271,7 +283,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
       </details>
 
       {m.startsAt <= now && (
-      <section id="results" className="card scroll-mt-44 space-y-3 lg:scroll-mt-8" aria-labelledby="results-h">
+      <section id="results" className="card space-y-3" aria-labelledby="results-h">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="results-h" className="h2">Results</h2>
           {outcome.result && <span className={cn("text-sm font-semibold", outcome.result === "L" && "text-no")}>{outcome.result === "W" ? "Won" : "Lost"} {outcome.won}–{outcome.lost}</span>}
@@ -279,14 +291,14 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         {!ctx.lineup?.publishedAt ? (
           <p className="muted">Publish the lineup that played before entering results so scores credit to the right players</p>
         ) : (
-          <ActionForm action={saveResultsAction} className="space-y-3" keepValues>
+          <ActionForm action={saveResultsAction} className="space-y-3">
             <input type="hidden" name="teamId" value={teamId} />
             <input type="hidden" name="matchId" value={m.id} />
-            <div className="overflow-x-auto">
+            <ScrollableTable>
               <table className="w-full text-sm">
                 <thead className="table-head">
                   <tr>
-                    <th scope="col" className="px-3 py-2">Line</th>
+                    <th scope="col" className="sticky-col py-2 pr-3">Line</th>
                     <th scope="col" className="px-3 py-2">Players</th>
                     <th scope="col" className="px-3 py-2">Outcome</th>
                     <th scope="col" className="px-3 py-2">Score</th>
@@ -300,7 +312,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
                     const names = ctx.slotRows.filter((x) => x.line === l.key).sort((a, b) => a.position - b.position).map((x) => ctx.candidates.find((c) => c.personId === x.personId)?.name ?? "?");
                     return (
                       <tr key={l.key}>
-                        <th scope="row" className="px-3 py-2 text-left">
+                        <th scope="row" className="sticky-col py-2 pr-3 text-left">
                           {l.key}
                           <input type="hidden" name="line" value={l.key} />
                         </th>
@@ -327,7 +339,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
                   })}
                 </tbody>
               </table>
-            </div>
+            </ScrollableTable>
             <SubmitButton>Save results</SubmitButton>
             <p className="text-xs text-muted">Retired matches count for both players, won defaults count as defaults received, and entering results locks the lineup</p>
           </ActionForm>

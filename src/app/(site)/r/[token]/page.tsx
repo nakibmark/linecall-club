@@ -11,7 +11,7 @@ import { format } from "date-fns";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
 import { availability, broadcast, broadcastRecipient, lineup, lineupSlot, match, person, team, RESPONSES, type Response } from "@/db/schema";
-import { resolveToken } from "@/lib/availability";
+import { playerSpots, resolveToken } from "@/lib/availability";
 import { DECK_COOKIE } from "@/lib/answer-deck";
 import { restoreDeck } from "@/lib/answer-deck-restore";
 import { inTz, longWhen, ymd } from "@/lib/time";
@@ -219,7 +219,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                   Can&apos;t make it <Tick />
                 </SubmitButton>
               </form>
-              {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain was notified and may find a sub</p>}
+              {mine.confirmation === "declined" && <p className="text-sm text-muted">Your captain may find a sub. If you can play after all, tap Confirm soon</p>}
             </>
           )}
         </div>
@@ -236,6 +236,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, new Date())))
       .orderBy(asc(match.startsAt)),
   ]);
+  const spots = await playerSpots(db, p.id, rows.map((r) => r.match.id));
   const cards: AnswerCard[] = rows.map(({ match: m, answer }) => {
     const at = inTz(m.startsAt, t.timezone);
     return {
@@ -248,6 +249,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       name: eventName(m),
       place: [m.kind === "match" ? (m.homeAway === "home" ? "Home" : "Away") : null, m.venue].filter(Boolean).join(", "),
       answer: answer?.response ?? null,
+      spot: spots.get(m.id) ?? null,
     };
   });
   const tapped = cards.find((c) => c.id === tapMatch);

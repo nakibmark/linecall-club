@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -5,6 +6,7 @@ import { differenceInCalendarDays, format } from "date-fns";
 import { CircleCheck } from "lucide-react";
 import { getDb } from "@/db";
 import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
+import { teamPageTitle } from "@/lib/page-title";
 import { inTz } from "@/lib/time";
 import { eventName, formatPrice } from "@/lib/events";
 import { getFormat } from "@/lib/usta";
@@ -18,13 +20,17 @@ import { captainOrRedirect } from "@/lib/auth";
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
 
+export function generateMetadata({ params }: PageProps<"/teams/[teamId]">): Promise<Metadata> {
+  return teamPageTitle(params, "Overview");
+}
+
 export default async function Overview({ params }: PageProps<"/teams/[teamId]">) {
   await io();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
   // page's data from streaming.
-  await captainOrRedirect(teamId);
+  const captain = await captainOrRedirect(teamId);
   const db = await getDb();
   const now = new Date();
   const [t, members, events, stats, waiting] = await Promise.all([
@@ -61,6 +67,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
     nextMatchPublished: !!nmLineup?.publishedAt,
     nextMatchSlots: nmSlots,
     nameOf,
+    answerOf: (id) => data.answers.find((a) => a.matchId === nextMatch?.id && a.personId === id)?.response ?? null,
     results: stats.perMatch,
     pendingBroadcasts: waiting,
     ineligiblePlayers: roster.filter(
@@ -76,26 +83,47 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
     ).length,
   });
 
-  if (!roster.length || !events.length) {
+  // Creating a team puts its captain on the roster, so the roster only counts once there's someone else.
+  const teammates = roster.filter((r) => r.person.id !== captain.id).length;
+  if (!teammates || !events.length) {
+    const steps = [
+      {
+        done: teammates > 0,
+        title: "Add your roster",
+        text: teammates ? `${roster.length} players on the team` : roster.length ? "Just you so far. Paste names, phones, emails, and NTRP from TeamReach or a spreadsheet" : "Paste names, phones, emails, and NTRP from TeamReach or a spreadsheet",
+        href: `/teams/${teamId}/roster?add=1#add-players`,
+        cta: teammates ? "Add more" : "Add players",
+      },
+      {
+        done: events.length > 0,
+        title: "Add your schedule",
+        text: events.length ? `${events.length} event${events.length === 1 ? "" : "s"} on the schedule` : "Paste from TennisLink, or add matches and practices one by one",
+        href: `/teams/${teamId}/schedule?add=match#add-event`,
+        cta: events.length ? "Add more" : "Add events",
+      },
+      { done: false, title: "Ask who can play", text: "Opens once you have teammates and an event. They answer with one tap, no app or password needed", href: null, cta: null },
+    ];
+    const next = steps.find((x) => !x.done);
     return (
       <div className="space-y-6">
         <div>
           <h1 className="h1">Welcome to {t.name}</h1>
-          <p className="text-muted">Three quick steps to get set up</p>
+          <p className="mt-1 text-muted">Add your players and your schedule, in whichever order suits you</p>
         </div>
-        <ol className="grid gap-4 md:grid-cols-3">
-          {[
-            { done: roster.length > 0, title: "Add your roster", text: "Paste names, phones, emails, and NTRP from TeamReach or a spreadsheet", href: `/teams/${teamId}/roster?add=1`, cta: "Add players" },
-            { done: events.length > 0, title: "Add your schedule", text: "Paste from TennisLink or add matches and practices one by one", href: `/teams/${teamId}/schedule?add=match#add-event`, cta: "Add events" },
-            { done: false, title: "Ask who can play", text: "Players reply with one tap or a Y/N text, no app or password needed", href: `/teams/${teamId}/availability`, cta: "Collect availability" },
-          ].map((s, i) => (
-            <li key={s.title} className="card space-y-2">
+        <ol className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {steps.map((x, i) => (
+            <li key={x.title} className="card space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
-                {s.done ? <CircleCheck aria-hidden className="h-5 w-5" /> : <span className="flex h-5 w-5 items-center justify-center rounded-full border border-current text-xs">{i + 1}</span>}
-                {s.title}
+                {x.done ? <CircleCheck aria-hidden className="h-5 w-5" /> : <span aria-hidden className="flex h-5 w-5 items-center justify-center rounded-full border border-current text-xs">{i + 1}</span>}
+                {x.title}
+                {x.done && <span className="sr-only">(done)</span>}
               </div>
-              <p className="muted">{s.text}</p>
-              <Link href={s.href} className={s.done ? "btn" : "btn-primary"}>{s.cta}</Link>
+              <p className="muted">{x.text}</p>
+              {x.href && (
+                <Link href={x.href} className={x === next ? "btn-primary" : "btn"}>
+                  {x.cta}
+                </Link>
+              )}
             </li>
           ))}
         </ol>
@@ -125,7 +153,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
             <Link href={`/teams/${teamId}/lineup/${nextMatch.id}`} className="btn-primary">
               {nmLineup?.publishedAt ? "Open lineup" : nmSlots.length ? "Finish lineup" : "Build lineup"}
             </Link>
-            <Link href={`/teams/${teamId}/communications?new=announcement`} className="btn">
+            <Link href={`/teams/${teamId}/communications?new=announcement#compose`} className="btn">
               Message team
             </Link>
           </div>
@@ -139,15 +167,15 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         </header>
       )}
 
-      <div className="grid gap-12 xl:grid-cols-2 xl:gap-14">
+      <div className="grid grid-cols-1 gap-12 xl:grid-cols-2 xl:gap-14">
         <div className="space-y-10">
           <section aria-labelledby="needs">
             <h2 id="needs" className="h2 mb-2">Needs you</h2>
             {actions.length ? (
               <ul className="group-box divide-y divide-line">
                 {actions.map((a) => (
-                  <li key={a.text} className="flex items-center justify-between gap-4 py-3">
-                    <span className={`min-w-0 text-[0.95rem] ${a.tone === "red" ? "text-no" : ""}`}>{a.text}</span>
+                  <li key={a.text} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+                    <span className={`min-w-[min(8rem,100%)] flex-1 text-[0.95rem] ${a.tone === "red" ? "text-no" : ""}`}>{a.text}</span>
                     <Link href={a.href} className="btn btn-sm shrink-0 bg-card">
                       {a.cta}
                     </Link>
@@ -163,7 +191,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
             <section aria-labelledby="who">
               <div className="mb-3 flex items-baseline justify-between gap-2">
                 <h2 id="who" className="h2">Who can play</h2>
-                <Link href={`/teams/${teamId}/availability`} className="text-sm text-muted underline-offset-4 hover:text-foreground hover:underline">
+                <Link href={`/teams/${teamId}/availability?event=${nextMatch.id}`} className="text-link">
                   All answers
                 </Link>
               </div>
@@ -171,7 +199,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
                 {(
                   [
                     ["yes", nm.yes, "yes"],
-                    ["maybe", nm.maybe, "maybe"],
+                    ["maybe", nm.maybe, "if needed"],
                     ["no", nm.no, "no"],
                     [null, nm.none, "no answer"],
                   ] as const
@@ -196,7 +224,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
                 <h2 id="lineup" className="h2">
                   Lineup{nmLineup?.publishedAt ? "" : nmSlots.length ? ", draft" : ""}
                 </h2>
-                <Link href={`/teams/${teamId}/lineup/${nextMatch.id}`} className="text-sm text-muted underline-offset-4 hover:text-foreground hover:underline">
+                <Link href={`/teams/${teamId}/lineup/${nextMatch.id}`} className="text-link">
                   Open builder
                 </Link>
               </div>
@@ -206,7 +234,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
                   return (
                     <li key={line.key} className="flex items-center gap-4 py-3">
                       <span className="w-8 shrink-0 font-semibold text-muted">{line.key}</span>
-                      <span className={`min-w-0 flex-1 truncate ${ss.length ? "" : "text-muted"}`}>
+                      <span className={`min-w-0 flex-1 ${ss.length ? "" : "text-muted"}`}>
                         {ss.length
                           ? ss.map((s, i) => (
                               <span key={s.id}>
@@ -243,7 +271,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
           <section aria-labelledby="coming">
             <div className="mb-1 flex items-baseline justify-between gap-2">
               <h2 id="coming" className="h2">Coming up</h2>
-              <Link href={`/teams/${teamId}/schedule`} className="text-sm text-muted underline-offset-4 hover:text-foreground hover:underline">
+              <Link href={`/teams/${teamId}/schedule`} className="text-link">
                 Schedule
               </Link>
             </div>
@@ -256,7 +284,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
                     <li key={e.id} className="flex items-center justify-between gap-4 py-3">
                       <span className="min-w-0">
                         <span className="block">{when(e.startsAt)}</span>
-                        <span className="block truncate text-sm text-muted">
+                        <span className="block text-sm text-muted">
                           {[eventName(e), e.kind === "match" ? (e.homeAway === "home" ? "home" : "away") : e.venue, formatPrice(e.priceCents)].filter(Boolean).join(", ")}
                         </span>
                       </span>

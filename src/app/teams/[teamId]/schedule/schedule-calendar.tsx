@@ -74,7 +74,7 @@ export function ScheduleCalendar({
                 return (
                   <div
                     key={d.key}
-                    className={cn("flex h-11 flex-col items-center justify-start pt-1.5", !d.inMonth && "text-muted/45")}
+                    className={cn("flex h-11 flex-col items-center justify-start pt-1.5", d.inMonth ? "font-medium" : "text-muted")}
                   >
                     <span className="inline-flex size-7 items-center justify-center rounded-full">{d.num}</span>
                   </div>
@@ -90,7 +90,7 @@ export function ScheduleCalendar({
                   onClick={() => setSelectedDay((cur) => (cur === d.key ? null : d.key))}
                   className={cn(
                     "flex h-11 cursor-pointer flex-col items-center justify-start pt-1.5",
-                    !d.inMonth && "text-muted/60",
+                    !d.inMonth && "text-muted",
                   )}
                 >
                   <span
@@ -147,10 +147,10 @@ export function ScheduleCalendar({
                       <div className="mt-0.5 text-[11px] text-muted">{e.weekday}</div>
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className={cn("truncate text-sm font-semibold", e.cancelled && "line-through")}>
+                      <div className={cn("text-sm font-semibold", e.cancelled && "line-through")}>
                         {e.name}
                       </div>
-                      <div className="mt-0.5 truncate text-xs text-muted">
+                      <div className="mt-0.5 text-xs text-muted">
                         {e.time}{e.meta ? ` · ${e.meta}` : ""}
                       </div>
                     </div>
@@ -171,7 +171,7 @@ export function ScheduleCalendar({
           <div key={d} className="bg-card px-2 py-1.5 text-xs font-medium text-muted">{d}</div>
         ))}
         {days.map((d) => (
-          <div key={d.key} className={cn("min-h-24 bg-card p-1.5", !d.inMonth && "text-muted/60")}>
+          <div key={d.key} className={cn("min-h-24 p-1.5", d.inMonth ? "bg-card" : "bg-subtle text-muted")}>
             <div className="text-xs">{d.num}</div>
             <ul className="mt-1 space-y-1">
               {(byDay.get(d.key) ?? []).map((e) => (
@@ -179,8 +179,8 @@ export function ScheduleCalendar({
                   <Link
                     href={e.href}
                     className={cn(
-                      "block truncate rounded px-1.5 py-0.5 text-xs font-medium",
-                      e.isMatch ? "bg-foreground text-background" : "bg-subtle text-foreground",
+                      "block rounded px-1.5 py-0.5 text-xs font-medium wrap-anywhere",
+                      e.isMatch ? "bg-foreground text-background" : cn("text-foreground", inMonthKeys.has(d.key) ? "bg-subtle" : "bg-card"),
                       e.cancelled && "line-through",
                     )}
                   >

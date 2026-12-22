@@ -29,6 +29,8 @@ export function captainActions(input: {
   nextMatchPublished: boolean;
   nextMatchSlots: Pick<LineupSlot, "line" | "personId" | "confirmation">[];
   nameOf: (personId: string) => string;
+  /** The player's current answer for the next match. Someone who gave up a spot may have changed their mind. */
+  answerOf?: (personId: string) => Response | null;
   results: { match: Match; outcome: MatchOutcome }[];
   pendingBroadcasts: { title: string; pending: number }[];
   ineligiblePlayers: number;
@@ -38,15 +40,21 @@ export function captainActions(input: {
   const base = `/teams/${teamId}`;
   if (m && c) {
     // The Overview shows these under the next match's heading, so they don't repeat its name.
-    if (c.none) out.push({ tone: "amber", text: `${c.none} player${c.none === 1 ? " hasn't" : "s haven't"} answered yet`, href: `${base}/availability?event=${m.id}`, cta: "Follow up" });
-    if (c.maybe) out.push({ tone: "amber", text: `${c.maybe} “maybe” answer${c.maybe === 1 ? "" : "s"} to firm up`, href: `${base}/availability?event=${m.id}`, cta: "Review" });
+    // An empty court comes before anything that's only unanswered or unfinished.
+    for (const s of input.nextMatchSlots.filter((x) => x.confirmation === "declined")) {
+      const answer = input.answerOf?.(s.personId);
+      out.push(
+        answer === "yes" || answer === "maybe"
+          ? { tone: "red", text: `${input.nameOf(s.personId)} gave up ${s.line} but can play again`, href: `${base}/lineup/${m.id}`, cta: "Fill the spot" }
+          : { tone: "red", text: `${input.nameOf(s.personId)} dropped out of ${s.line}`, href: `${base}/lineup/${m.id}`, cta: "Find a sub" },
+      );
+    }
     if (!input.nextMatchPublished) {
       const days = (m.startsAt.getTime() - now.getTime()) / 86400_000;
       out.push({ tone: days <= 3 ? "red" : "blue", text: `The lineup isn't published yet`, href: `${base}/lineup/${m.id}`, cta: "Build lineup" });
     }
-    for (const s of input.nextMatchSlots.filter((x) => x.confirmation === "declined")) {
-      out.push({ tone: "red", text: `${input.nameOf(s.personId)} dropped out of ${s.line}`, href: `${base}/lineup/${m.id}`, cta: "Find a sub" });
-    }
+    if (c.none) out.push({ tone: "amber", text: `${c.none} player${c.none === 1 ? " hasn't" : "s haven't"} answered yet`, href: `${base}/availability?event=${m.id}`, cta: "Follow up" });
+    if (c.maybe) out.push({ tone: "amber", text: `${c.maybe} “if needed” answer${c.maybe === 1 ? "" : "s"}`, href: `${base}/availability?event=${m.id}`, cta: "Review" });
   }
   const needScores = input.results.filter(
     (r) =>

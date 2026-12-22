@@ -79,9 +79,10 @@ export type RosterRow = {
  * order. Phone, email and NTRP (e.g. "3.0C") are recognized by shape; the
  * remaining text is the name.
  */
-export function parseRoster(text: string): { rows: RosterRow[]; skipped: string[] } {
+export function parseRoster(text: string): { rows: RosterRow[]; skipped: string[]; /** Skipped lines worth fixing: not headings. */ unread: string[] } {
   const rows: RosterRow[] = [];
   const skipped: string[] = [];
+  const unread: string[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -107,11 +108,12 @@ export function parseRoster(text: string): { rows: RosterRow[]; skipped: string[
     const name = nameParts.join(" ").replace(/\s+/g, " ").trim();
     if (!name || /^name$/i.test(name)) {
       skipped.push(line);
+      if (!name) unread.push(line);
       continue;
     }
     rows.push({ name, phone, email, ntrp, ratingType });
   }
-  return { rows, skipped };
+  return { rows, skipped, unread };
 }
 
 export type ScheduleRow = {
@@ -137,9 +139,10 @@ const MONTHS: Record<string, number> = {
 export function parseSchedule(
   text: string,
   opts: { timezone: string; reference: Date; homeVenue?: string | null },
-): { rows: ScheduleRow[]; errors: string[] } {
+): { rows: ScheduleRow[]; errors: string[]; /** The lines behind `errors`, as pasted, to fix and add again. */ rejected: string[] } {
   const rows: ScheduleRow[] = [];
   const errors: string[] = [];
+  const rejected: string[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
     let line = rawLine.trim();
     if (!line) continue;
@@ -158,12 +161,14 @@ export function parseSchedule(
       line = line.replace(named[0], " ");
     } else {
       errors.push(`No date found: "${rawLine.trim()}"`);
+      rejected.push(rawLine.trim());
       continue;
     }
 
     const time = line.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)\b/i) ?? line.match(/\b(\d{1,2}):(\d{2})\b/);
     if (!time) {
       errors.push(`No time found: "${rawLine.trim()}"`);
+      rejected.push(rawLine.trim());
       continue;
     }
     let hour = Number(time[1]);
@@ -212,6 +217,7 @@ export function parseSchedule(
     if (!opponent && venue && homeAway === "away") opponent = venue;
     if (!opponent) {
       errors.push(`No opponent found: "${rawLine.trim()}"`);
+      rejected.push(rawLine.trim());
       continue;
     }
 
@@ -226,9 +232,10 @@ export function parseSchedule(
     }
     if (d.getMonth() !== month - 1 || d.getDate() !== day) {
       errors.push(`Invalid date: "${rawLine.trim()}"`);
+      rejected.push(rawLine.trim());
       continue;
     }
     rows.push({ startsAt: new Date(d.getTime()), opponent, homeAway, venue });
   }
-  return { rows, errors };
+  return { rows, errors, rejected };
 }

@@ -1,53 +1,93 @@
 "use client";
 
-import { startTransition, useActionState, useEffect, useRef } from "react";
+import { startTransition, useActionState, useEffect, useEffectEvent, useId, useRef } from "react";
 import { useFormStatus } from "react-dom";
 import type { FormState } from "@/app/actions";
 
+const FIELD_ERROR = "data-field-error";
+
+/** Take the error mark off a field, once it's fixed or the form is sent again. */
+function clearFieldErrors(form: HTMLFormElement) {
+  for (const el of form.querySelectorAll(`[${FIELD_ERROR}]`)) {
+    el.removeAttribute(FIELD_ERROR);
+    el.removeAttribute("aria-invalid");
+    el.removeAttribute("aria-describedby");
+  }
+}
+
+/**
+ * A form for a server action. What people typed stays through every error,
+ * and the field an error is about (`field` in the result) gets the focus and
+ * the message. Only `resetOnSuccess` empties it, once everything was saved;
+ * an action that saved part of the input puts back the rest with `values`.
+ */
 export function ActionForm({
   action,
   children,
   className,
   resetOnSuccess,
-  keepValues,
+  onResult,
+  noValidate,
 }: {
   action: (state: FormState, fd: FormData) => Promise<FormState>;
   children: React.ReactNode;
   className?: string;
+  /** For forms that add something, so the next one starts empty. */
   resetOnSuccess?: boolean;
-  /** Keep field values after submit (React resets forms after an action by default). */
-  keepValues?: boolean;
+  /** Runs once per result, for screens that keep track of what's unsaved. */
+  onResult?: (state: NonNullable<FormState>) => void;
+  /** Leave checking the fields to the action. */
+  noValidate?: boolean;
 }) {
   const [state, formAction] = useActionState(action, undefined);
   const ref = useRef<HTMLFormElement>(null);
+  const messageId = useId();
+  const told = useEffectEvent((s: NonNullable<FormState>) => onResult?.(s));
   useEffect(() => {
-    if (resetOnSuccess && state?.message && !state.error) ref.current?.reset();
-  }, [state, resetOnSuccess]);
+    const form = ref.current;
+    if (!form || !state) return;
+    if (resetOnSuccess && state.message && !state.error) form.reset();
+    for (const [name, value] of Object.entries(state.values ?? {})) {
+      const el = form.elements.namedItem(name);
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.value = value;
+    }
+    const named = state.error && state.field ? form.elements.namedItem(state.field) : null;
+    const field = named instanceof RadioNodeList ? named[0] : named;
+    if (field instanceof HTMLElement) {
+      field.setAttribute(FIELD_ERROR, "");
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", messageId);
+      field.focus();
+    }
+    told(state);
+  }, [state, resetOnSuccess, messageId]);
   return (
     <form
       ref={ref}
       action={formAction}
       className={className}
-      onSubmit={
-        keepValues
-          ? (e) => {
-              e.preventDefault();
-              const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
-              startTransition(() => formAction(fd));
-            }
-          : undefined
-      }
+      noValidate={noValidate}
+      onInput={(e) => {
+        if (e.target instanceof HTMLElement && e.target.hasAttribute(FIELD_ERROR)) clearFieldErrors(e.currentTarget);
+      }}
+      onSubmit={(e) => {
+        // React empties a form after its action unless the submit is taken over here.
+        e.preventDefault();
+        clearFieldErrors(e.currentTarget);
+        const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
+        startTransition(() => formAction(fd));
+      }}
     >
       {children}
-      <FormStatusMessage state={state} />
+      <FormStatusMessage state={state} id={messageId} />
     </form>
   );
 }
 
-export function FormStatusMessage({ state }: { state: FormState }) {
+export function FormStatusMessage({ state, id }: { state: FormState; id?: string }) {
   if (!state) return null;
   return (
-    <div className="mt-2 space-y-1 text-sm" role="status">
+    <div id={id} className="mt-2 space-y-1 text-sm" role="status">
       {state.message && <p>{state.message}</p>}
       {state.error && <p className="text-no">{state.error}</p>}
       {state.devLink && (

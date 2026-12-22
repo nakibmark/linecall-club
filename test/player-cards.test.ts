@@ -42,6 +42,23 @@ describe("the stack of cards", () => {
     expect(shaded).toEqual([["Date b, vs Aces"], ["Date a, vs Aces"], []]);
   });
 
+  it("says who to check with instead of all set when a place in the lineup was given up", () => {
+    const html = render([{ ...card("a", "yes"), spot: { state: "gave-up", line: "D2" } }]);
+    expect(html).toContain("Check with your captain, Dana");
+    expect(html).toContain("You’re available again. Check with your captain about D2");
+    expect(html).not.toContain("all set");
+    expect(render([{ ...card("a", "yes"), spot: { state: "playing", line: "D2" } }])).toMatch(/You’re all set, Dana[\s\S]*You’re playing D2/);
+    // Someone who can't play has nothing to follow up.
+    expect(render([{ ...card("a", "no"), spot: { state: "gave-up", line: "D2" } }])).toContain("You’re all set, Dana");
+  });
+
+  it("doesn't say all set while an answer is unsaved", () => {
+    const left = JSON.stringify({ front: "a", done: ["a"], finished: true, expanded: false, at: null, unsaved: { a: { to: "no", from: [null] } } });
+    const html = render([card("a")], left);
+    expect(html).toContain("Saving 1 answer…");
+    expect(html).not.toContain("all set");
+  });
+
   it("fits its words to what is left", () => {
     expect(render([card("a", null, false), card("b")])).toContain("2 events left to answer");
     const one = render([card("a", null, false)]);

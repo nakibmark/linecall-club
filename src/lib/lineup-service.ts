@@ -14,7 +14,7 @@ import {
   type Match,
   type Team,
 } from "@/db/schema";
-import { type Candidate, type Slots, slotKeys, validateLineup } from "./lineup";
+import { type Candidate, type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup } from "./lineup";
 import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
 import { getFormat } from "./usta";
 import { issueToken, responseUrl, settingsOf } from "./availability";
@@ -130,7 +130,15 @@ async function writeLineupSlots(tx: Tx, ctx: MatchContext, slots: Slots, now: Da
     const pid = slots[key];
     const cur = existing.get(key);
     const wanted = pid && rosterIds.has(pid) ? pid : undefined;
-    if (cur && cur.personId === wanted) continue;
+    if (cur && cur.personId === wanted) {
+      // They gave this spot up and the captain is keeping them in it anyway, so
+      // they can play after all: ask them to confirm again. (Publishing with a
+      // player whose answer is No is refused before this.)
+      if (cur.confirmation === "declined") {
+        await tx.update(lineupSlot).set({ confirmation: "pending", notifiedVersion: null }).where(eq(lineupSlot.id, cur.id));
+      }
+      continue;
+    }
     if (cur) await tx.delete(lineupSlot).where(eq(lineupSlot.id, cur.id));
     if (wanted) inserts.push({ key, personId: wanted });
   }
@@ -237,12 +245,35 @@ export type PublishLineupOptions = {
   now?: Date;
   expectedRevision?: number;
   teamId?: string;
+  /** The captain has seen which positions are open and publishes them as defaults on purpose. */
+  acceptOpenings?: boolean;
 };
+
+export const EMPTY_LINEUP_ERROR = "Add at least one player before you publish. Nobody was notified.";
+
+/** Saved slots in the shape publishAudience takes. */
+export function savedSlots(rows: Pick<typeof lineupSlot.$inferSelect, "line" | "position" | "personId" | "notifiedVersion" | "confirmation">[]) {
+  return rows.map((r) => ({
+    key: `${r.line}-${r.position}`,
+    personId: r.personId,
+    told: r.notifiedVersion != null,
+    gaveUp: r.confirmation === "declined",
+  }));
+}
+
+/** "S2, D3 (1 open)": the lines a publish would leave open. */
+export function openingsText({ open }: Pick<ReturnType<typeof lineupOpenings>, "open">) {
+  return open.map((l) => (l.open < l.of ? `${l.line} (${l.open} open)` : l.line)).join(", ");
+}
 
 /**
  * Publish: bump the version and notify only players whose spot is new or
  * changed since they were last told, plus anyone taken off the lineup.
  * On the first publish, the rest of the team gets the lineup for information.
+ *
+ * A first publish with nobody in it is always refused: it could only tell the
+ * whole team they're sitting out. Open positions are refused unless the
+ * caller passes `acceptOpenings` (see ADR 0005).
  */
 export async function publishLineup(
   db: DB,
@@ -301,18 +332,29 @@ export async function publishLineup(
     }
 
     const wasPublished = !!current.lineup?.publishedAt;
+    const openings = lineupOpenings(current.format, slots);
+    if (!wasPublished && !openings.players) {
+      return { ok: false as const, conflict: false as const, errors: [{ message: EMPTY_LINEUP_ERROR }] };
+    }
+    if (openings.open.length && !opts.acceptOpenings) {
+      return {
+        ok: false as const,
+        conflict: false as const,
+        openings,
+        errors: [{ message: `Still open: ${openingsText(openings)}. Fill them, or choose to publish them as defaults.` }],
+      };
+    }
     const l = await writeLineupSlots(tx, current, slots, now);
     const next = l.version + 1;
     const rows = await tx.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id));
-    const assigned = new Set(rows.map((r) => r.personId));
+    const audience = publishAudience({
+      firstPublish: !wasPublished,
+      saved: savedSlots(current.slotRows),
+      slots: Object.fromEntries(rows.map((r) => [`${r.line}-${r.position}`, r.personId])),
+      rosterIds: current.candidates.map((c) => c.personId),
+    });
     const kinds = new Map<string, typeof lineupNotice.$inferInsert.kind>();
-    for (const row of rows) if (row.notifiedVersion == null) kinds.set(row.personId, "assignment");
-    for (const row of current.slotRows) {
-      if (row.notifiedVersion != null && !assigned.has(row.personId)) kinds.set(row.personId, "removal");
-    }
-    if (!wasPublished) {
-      for (const c of current.candidates) if (!assigned.has(c.personId)) kinds.set(c.personId, "info");
-    }
+    for (const kind of ["assignment", "removal", "info"] as const) for (const id of audience[kind]) kinds.set(id, kind);
     await tx.update(lineup).set({ version: next, publishedAt: now, updatedAt: now }).where(eq(lineup.id, l.id));
     if (kinds.size) {
       await tx
@@ -327,7 +369,9 @@ export async function publishLineup(
     };
   });
 
-  if (!committed.ok) return { ok: false as const, conflict: committed.conflict, errors: committed.errors };
+  if (!committed.ok) {
+    return { ok: false as const, conflict: committed.conflict, errors: committed.errors, openings: committed.openings };
+  }
   const result = await sendLineupNotices(db, matchId, committed.version, "queued");
   return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
 }

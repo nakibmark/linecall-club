@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { availability, availabilityEvent, match, responseToken } from "@/db/schema";
+import { availability, availabilityEvent, match, membership, person, responseToken } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { issueToken } from "@/lib/availability";
 import { hashToken } from "@/lib/tokens";
+import { publishLineup } from "@/lib/lineup-service";
 
 // The endpoint behind the cards on a player's page. Its address and its request
 // and reply shapes must stay the same: pages opened before a deploy still use them.
@@ -44,6 +45,22 @@ describe("POST /api/answer", () => {
     expect(used.lastUsedAt).toBeInstanceOf(Date);
     expect((await send({ ...input, response: "no" })).status).toBe(200);
     expect(await answers()).toMatchObject([{ response: "no" }]);
+  });
+
+  it("checks a No that gives up a lineup place only for pages that ask, and reports the place", async () => {
+    const token = await invite();
+    const matchId = a.matches[0].id;
+    const id = a.players[0].id;
+    await db.update(person).set({ ntrp: 3, ratingType: "C" }).where(eq(person.id, id));
+    await db.update(membership).set({ onTennisLink: true, ustaExpires: null }).where(eq(membership.personId, id));
+    const pub = await publishLineup(db, matchId, { "S1-1": id }, { acceptOpenings: true, now: new Date(a.matches[0].startsAt.getTime() - 86400_000) });
+    expect(pub.ok).toBe(true);
+    const no = { token, matchId, response: "no" };
+    expect(await send({ ...no, askBeforeDropout: true })).toEqual({ status: 409, body: { error: expect.stringContaining("S1"), spot: { state: "playing", line: "S1" } } });
+    expect(await answers()).toHaveLength(0);
+    // A page opened before this existed doesn't ask, and still works.
+    expect(await send(no)).toEqual({ status: 200, body: { ok: true, spot: { state: "gave-up", line: "S1" } } });
+    expect(await send({ ...no, response: "yes" })).toEqual({ status: 200, body: { ok: true, spot: { state: "gave-up", line: "S1" } } });
   });
 
   it("refuses another team's match", async () => {

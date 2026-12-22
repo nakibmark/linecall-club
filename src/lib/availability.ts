@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -7,6 +7,7 @@ import {
   delivery,
   inboundMessage,
   lineup,
+  lineupNotice,
   lineupSlot,
   match,
   membership,
@@ -22,6 +23,9 @@ import {
   DEFAULT_TEAM_SETTINGS,
 } from "@/db/schema";
 import { appUrl, notifyPerson } from "./messaging/notify";
+import { channelsFor, deliveryMode } from "./messaging/channels";
+import type { Outcome } from "./messaging/outcomes";
+import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
 import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
@@ -29,6 +33,7 @@ import { isCandidateEligible } from "./lineup";
 import { inTz, shortWhen, ymd } from "./time";
 import { getFormat, totalSlots } from "./usta";
 import { eventLine } from "./events";
+import { NotOnTeamError } from "./guards";
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -97,6 +102,17 @@ type ResponseInput = {
   note?: string | null;
 };
 
+/** Now, or just after this player's last history entry: two changes in the same millisecond still need an order. */
+async function nextEntryTime(tx: Tx, matchId: string, personId: string) {
+  const [last] = await tx
+    .select({ at: availabilityEvent.createdAt })
+    .from(availabilityEvent)
+    .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)))
+    .orderBy(desc(availabilityEvent.createdAt))
+    .limit(1);
+  return new Date(Math.max(Date.now(), last ? last.at.getTime() + 1 : 0));
+}
+
 /** Write the current availability row and its append-only history inside a caller's transaction. */
 async function writeResponse(tx: Tx, input: ResponseInput) {
   const [prev] = await tx
@@ -104,10 +120,14 @@ async function writeResponse(tx: Tx, input: ResponseInput) {
     .from(availability)
     .where(and(eq(availability.matchId, input.matchId), eq(availability.personId, input.personId)));
   const note = input.note ?? null;
+  const respondedAt = new Date();
   if (prev && prev.response === input.response && note === (prev.note ?? null)) {
+    // The player has now said it themselves, so a captain can't undo it as their own slip.
+    if (prev.source === "captain" && input.source !== "captain") {
+      await tx.update(availability).set({ source: input.source, respondedAt }).where(eq(availability.id, prev.id));
+    }
     return { changed: false as const };
   }
-  const respondedAt = new Date();
   await tx
     .insert(availability)
     .values({ ...input, note, respondedAt })
@@ -115,65 +135,188 @@ async function writeResponse(tx: Tx, input: ResponseInput) {
       target: [availability.matchId, availability.personId],
       set: { response: input.response, note, source: input.source, respondedAt },
     });
-  await tx.insert(availabilityEvent).values({
-    matchId: input.matchId,
-    personId: input.personId,
-    response: input.response,
-    previous: prev?.response ?? null,
-    source: input.source,
-  });
-  return { changed: true as const, previous: prev?.response ?? null };
+  const [event] = await tx
+    .insert(availabilityEvent)
+    .values({
+      matchId: input.matchId,
+      personId: input.personId,
+      response: input.response,
+      previous: prev?.response ?? null,
+      previousNote: prev?.note ?? null,
+      previousSource: prev?.source ?? null,
+      previousAt: prev?.respondedAt ?? null,
+      source: input.source,
+      createdAt: await nextEntryTime(tx, input.matchId, input.personId),
+    })
+    .returning({ id: availabilityEvent.id });
+  return { changed: true as const, previous: prev?.response ?? null, eventId: event.id };
+}
+
+/** This player's slot in the match's published lineup, if they have one. */
+async function publishedSlot(db: DB | Tx, matchId: string, personId: string) {
+  const [row] = await db
+    .select({ slot: lineupSlot })
+    .from(lineupSlot)
+    .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+    .where(and(eq(lineup.matchId, matchId), eq(lineupSlot.personId, personId), isNotNull(lineup.publishedAt)));
+  return row?.slot ?? null;
 }
 
 /**
  * Record a player's answer for a match. Keeps one current row plus an
  * append-only history in a single transaction. If a player who is in the
  * published lineup says No, their slot is marked declined in the same
- * transaction and captains are told after commit.
+ * transaction and captains are told after commit. With `askBeforeDropout`,
+ * that No is turned down with a SpotAtStakeError instead, so the player can
+ * be told what it means first.
  */
-export async function recordResponse(db: DB, input: ResponseInput) {
+export async function recordResponse(db: DB, { askBeforeDropout, ...input }: ResponseInput & { askBeforeDropout?: boolean }) {
   const result = await db.transaction(async (tx) => {
     // Serialize per-match writes with lineup edits/publishes and slot confirmations.
     const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, input.matchId)).for("update");
     if (!m) throw new Error("Match not found");
 
-    const change = await writeResponse(tx, input);
-    if (!change.changed) return { changed: false as const, dropoutLine: null as string | null };
+    const slot = input.response === "no" ? await publishedSlot(tx, input.matchId, input.personId) : null;
+    const giving = slot && slot.confirmation !== "declined" ? slot : null;
+    if (giving && askBeforeDropout) throw new SpotAtStakeError(giving.line);
 
-    let dropoutLine: string | null = null;
-    if (input.response === "no") {
-      const slots = await tx
-        .select({ slot: lineupSlot, lineup })
-        .from(lineupSlot)
-        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-        .where(and(eq(lineup.matchId, input.matchId), eq(lineupSlot.personId, input.personId)));
-      const published = slots.filter((s) => s.lineup.publishedAt && s.slot.confirmation !== "declined");
-      if (published.length) {
-        await tx
-          .update(lineupSlot)
-          .set({ confirmation: "declined" })
-          .where(inArray(lineupSlot.id, published.map((s) => s.slot.id)));
-        dropoutLine = published[0].slot.line;
-      }
+    const change = await writeResponse(tx, input);
+    if (!change.changed) return { changed: false as const, dropoutLine: null };
+    if (giving) {
+      await tx.update(lineupSlot).set({ confirmation: "declined" }).where(eq(lineupSlot.id, giving.id));
+      await tx
+        .update(availabilityEvent)
+        .set({ gaveUpConfirmation: giving.confirmation === "confirmed" ? "confirmed" : "pending" })
+        .where(eq(availabilityEvent.id, change.eventId));
     }
-    return { changed: true as const, previous: change.previous, dropoutLine };
+    return { ...change, dropoutLine: giving?.line ?? null };
   });
 
   if (result.dropoutLine) {
     await alertCaptainsOfDropout(db, input.matchId, input.personId, result.dropoutLine);
   }
-  return result.changed ? { changed: true, previous: result.previous } : { changed: false };
+  return result.changed
+    ? { changed: true as const, previous: result.previous, eventId: result.eventId, dropoutLine: result.dropoutLine }
+    : { changed: false as const };
+}
+
+export type UndoAnswerResult =
+  | { ok: false; error: string }
+  | { ok: true; restored: Response | null; /** The lineup spot this put back, if the mistaken No had given one up. */ spotBack: string | null };
+
+/**
+ * Take back an answer a captain just entered by mistake, including back to no
+ * answer at all. Names the exact history entry, and only works while that is
+ * still the player's latest answer: anything the player or another captain has
+ * said since stays. History keeps both the entry and the correction. Messages
+ * already triggered (a dropout alert) can't be recalled.
+ */
+export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string): Promise<UndoAnswerResult> {
+  const newer: UndoAnswerResult = { ok: false, error: "This answer has changed since, so it was left as it is" };
+  return db.transaction(async (tx): Promise<UndoAnswerResult> => {
+    const [found] = await tx
+      .select({ event: availabilityEvent })
+      .from(availabilityEvent)
+      .innerJoin(match, eq(match.id, availabilityEvent.matchId))
+      .where(and(eq(availabilityEvent.id, eventId), eq(match.teamId, teamId)));
+    if (!found) throw new NotOnTeamError("That answer isn't on this team.");
+    const { event } = found;
+    const { matchId, personId } = event;
+    // Same lock as every other write about this match.
+    await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
+    const [[latest], [current]] = await Promise.all([
+      tx
+        .select({ id: availabilityEvent.id })
+        .from(availabilityEvent)
+        .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)))
+        .orderBy(desc(availabilityEvent.createdAt))
+        .limit(1),
+      tx.select().from(availability).where(and(eq(availability.matchId, matchId), eq(availability.personId, personId))),
+    ]);
+    if (event.source !== "captain" || !event.response || latest.id !== event.id) return newer;
+    if (!current || current.source !== "captain" || current.response !== event.response) return newer;
+
+    const slot = await publishedSlot(tx, matchId, personId);
+    if (event.previous === "no" && slot && slot.confirmation !== "declined") {
+      return { ok: false, error: "They’re in the published lineup now, so take them out of it before putting back their No" };
+    }
+    if (event.previous) {
+      await tx
+        .update(availability)
+        .set({
+          response: event.previous,
+          note: event.previousNote,
+          source: event.previousSource ?? "captain",
+          respondedAt: event.previousAt ?? new Date(),
+        })
+        .where(eq(availability.id, current.id));
+    } else {
+      await tx.delete(availability).where(eq(availability.id, current.id));
+    }
+    await tx.insert(availabilityEvent).values({
+      matchId,
+      personId,
+      response: event.previous,
+      previous: event.response,
+      previousNote: current.note,
+      previousSource: current.source,
+      previousAt: current.respondedAt,
+      source: "captain",
+      createdAt: await nextEntryTime(tx, matchId, personId),
+    });
+    const back = event.gaveUpConfirmation && slot?.confirmation === "declined" ? slot : null;
+    if (back) await tx.update(lineupSlot).set({ confirmation: event.gaveUpConfirmation! }).where(eq(lineupSlot.id, back.id));
+    return { ok: true, restored: event.previous, spotBack: back?.line ?? null };
+  });
+}
+
+/** This player's own place in each published lineup. Matches with nothing to say are left out. */
+export async function playerSpots(db: DB, personId: string, matchIds: string[]): Promise<Map<string, PlayerSpot>> {
+  const spots = new Map<string, PlayerSpot>();
+  if (!matchIds.length) return spots;
+  const [slots, told, history] = await Promise.all([
+    db
+      .select({ matchId: lineup.matchId, line: lineupSlot.line, confirmation: lineupSlot.confirmation })
+      .from(lineupSlot)
+      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+      .where(and(eq(lineupSlot.personId, personId), inArray(lineup.matchId, matchIds), isNotNull(lineup.publishedAt))),
+    db
+      .selectDistinct({ matchId: lineup.matchId })
+      .from(lineupNotice)
+      .innerJoin(lineup, eq(lineup.id, lineupNotice.lineupId))
+      .where(and(eq(lineupNotice.personId, personId), eq(lineupNotice.kind, "assignment"), inArray(lineup.matchId, matchIds), isNotNull(lineup.publishedAt))),
+    db
+      .select({ matchId: availabilityEvent.matchId, previous: availabilityEvent.previous })
+      .from(availabilityEvent)
+      .where(and(eq(availabilityEvent.personId, personId), inArray(availabilityEvent.matchId, matchIds)))
+      .orderBy(asc(availabilityEvent.createdAt)),
+  ]);
+  // They were given a place, said No, and took it back, but the place is gone.
+  const backFromNo = new Map(history.map((h) => [h.matchId, h.previous === "no"]));
+  for (const { matchId } of told) if (backFromNo.get(matchId)) spots.set(matchId, { state: "replaced" });
+  for (const s of slots) spots.set(s.matchId, { state: s.confirmation === "declined" ? "gave-up" : "playing", line: s.line });
+  return spots;
 }
 
 /** An answer that can't be accepted, with a reason to show the player. Trying again won't help. */
 export class AnswerRefusedError extends Error {}
+
+/** A No that would give up a place in the published lineup, from a page that asks the player first. */
+export class SpotAtStakeError extends AnswerRefusedError {
+  constructor(readonly line: string) {
+    super(`You’re playing ${line}. Tap No again to give it up and tell your captain`);
+  }
+}
 
 /**
  * Record an answer from a one-tap link. The link's token is the only
  * authorization, so the match is checked against the token's team (and match,
  * for lineup links). Safe to repeat: the same answer twice changes nothing.
  */
-export async function answerFromLink(db: DB, input: { token: string; matchId: string; response: Response; note?: string | null }) {
+export async function answerFromLink(
+  db: DB,
+  input: { token: string; matchId: string; response: Response; note?: string | null; askBeforeDropout?: boolean },
+): Promise<{ spot: PlayerSpot | null }> {
   const tok = await resolveToken(db, input.token);
   if (!tok) throw new AnswerRefusedError("This link has expired. Ask your captain for a new one.");
   const [m] = await db.select().from(match).where(eq(match.id, input.matchId));
@@ -183,12 +326,14 @@ export async function answerFromLink(db: DB, input: { token: string; matchId: st
     if (tok.matchId !== m.id) throw new AnswerRefusedError("Wrong match");
     await setSlotConfirmation(db, m.id, tok.personId, input.response === "yes" ? "confirmed" : "declined", "web");
   } else if (tok.kind === "availability") {
-    await recordResponse(db, { matchId: m.id, personId: tok.personId, response: input.response, source: "web", note: input.note ?? null });
+    await recordResponse(db, { matchId: m.id, personId: tok.personId, response: input.response, source: "web", note: input.note ?? null, askBeforeDropout: input.askBeforeDropout });
   } else {
     // Broadcast links only grant reading and answering that broadcast (ADR 0006).
     throw new AnswerRefusedError("This link can't record availability.");
   }
   await db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id));
+  if (tok.kind !== "availability") return { spot: null };
+  return { spot: (await playerSpots(db, tok.personId, [m.id])).get(m.id) ?? null };
 }
 
 export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: string, line: string) {
@@ -358,18 +503,22 @@ async function activeMembers(db: DB, teamId: string) {
   return rows;
 }
 
+/** How a captain's send went: one outcome per message tried, and who had no channel that works. */
+export type SendReport = { outcomes: Outcome[]; unreachable: string[] };
+
+const canReach = (t: Team, p: Person) => channelsFor(p, deliveryMode(p.demo || t.demo)).length > 0;
+
 /**
- * Send "can you play?" for the given matches (or, by default, every scheduled
- * match inside the team's ask window that hasn't been asked yet). Each player
- * gets ONE message covering all their unasked matches. Players who already
- * answered a match aren't asked about it.
+ * Who still has to be asked about which matches: the given ones, or by
+ * default every scheduled match inside the team's ask window. Players who
+ * already answered a match, or were asked about it, aren't included.
  */
-export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
-  const now = opts.now ?? new Date();
+async function openAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now: Date }) {
+  const { now } = opts;
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   if (!t) throw new Error("Team not found");
   const s = settingsOf(t);
-  const matches = await db
+  const matches = opts.matchIds?.length === 0 ? [] : await db
     .select()
     .from(match)
     .where(
@@ -377,30 +526,65 @@ export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string
         eq(match.teamId, teamId),
         eq(match.status, "scheduled"),
         gt(match.startsAt, now),
-        opts.matchIds
-          ? inArray(match.id, opts.matchIds.length ? opts.matchIds : ["00000000-0000-0000-0000-000000000000"])
-          : lte(match.startsAt, new Date(now.getTime() + s.askDaysAhead * DAY)),
+        opts.matchIds ? inArray(match.id, opts.matchIds) : lte(match.startsAt, new Date(now.getTime() + s.askDaysAhead * DAY)),
       ),
     )
     .orderBy(asc(match.startsAt));
-  if (!matches.length) return { asked: 0, messages: 0 };
+  if (!matches.length) return { team: t, matches, targets: [] };
 
   const matchIds = matches.map((m) => m.id);
-  const answered = await db
-    .select({ matchId: availability.matchId, personId: availability.personId })
-    .from(availability)
-    .where(inArray(availability.matchId, matchIds));
-  const requested = await db
-    .select({ matchId: availabilityRequest.matchId, personId: availabilityRequest.personId })
-    .from(availabilityRequest)
-    .where(inArray(availabilityRequest.matchId, matchIds));
+  const [answered, requested, members] = await Promise.all([
+    db
+      .select({ matchId: availability.matchId, personId: availability.personId })
+      .from(availability)
+      .where(inArray(availability.matchId, matchIds)),
+    db
+      .select({ matchId: availabilityRequest.matchId, personId: availabilityRequest.personId })
+      .from(availabilityRequest)
+      .where(inArray(availabilityRequest.matchId, matchIds)),
+    activeMembers(db, teamId),
+  ]);
   const skip = new Set([...answered, ...requested].map((r) => `${r.matchId}:${r.personId}`));
+  const targets = members
+    .map(({ person: p }) => ({ person: p, matches: matches.filter((m) => !skip.has(`${m.id}:${p.id}`)) }))
+    .filter((x) => x.matches.length);
+  return { team: t, matches, targets };
+}
 
+/** Every scheduled event of the team's, for asking about the rest of the season. */
+export async function seasonEventIds(db: DB, teamId: string) {
+  const rows = await db.select({ id: match.id }).from(match).where(and(eq(match.teamId, teamId), eq(match.status, "scheduled")));
+  return rows.map((m) => m.id);
+}
+
+/** What askPlayers would send right now, for a captain to look over first. */
+export async function askPlan(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
+  const { team: t, matches, targets } = await openAsks(db, teamId, { ...opts, now: opts.now ?? new Date() });
+  return {
+    /** Events in the range, asked about or not. */
+    events: matches.length,
+    ask: targets.filter((x) => canReach(t, x.person)).map((x) => ({ id: x.person.id, name: x.person.name, events: x.matches.length })),
+    unreachable: targets.filter((x) => !canReach(t, x.person)).map((x) => x.person.name),
+  };
+}
+
+/**
+ * Send "can you play?" for the given matches (or, by default, every scheduled
+ * match inside the team's ask window that hasn't been asked yet). Each player
+ * gets ONE message covering all their unasked matches. Players who already
+ * answered a match aren't asked about it.
+ */
+export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
+  const now = opts.now ?? new Date();
+  const { team: t, targets } = await openAsks(db, teamId, { ...opts, now });
+  const report: SendReport = { outcomes: [], unreachable: [] };
   let asked = 0;
   let messages = 0;
-  for (const { person: p } of await activeMembers(db, teamId)) {
-    const unasked = matches.filter((m) => !skip.has(`${m.id}:${p.id}`));
-    if (!unasked.length) continue;
+  for (const { person: p, matches: unasked } of targets) {
+    if (!canReach(t, p)) {
+      report.unreachable.push(p.name);
+      continue;
+    }
     // Claim before sending: the unique (match, person) row lets only one
     // overlapping run or duplicate submission ask about each match.
     const claimed = await db
@@ -425,6 +609,7 @@ export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string
       ...msg,
       context: { type: "availability", matchIds: mine.map((m) => m.id) },
     });
+    report.outcomes.push(sent?.status ?? "failed");
     if (!sent) {
       // Nothing went out, so let the next run ask again.
       await db.delete(availabilityRequest).where(inArray(availabilityRequest.id, claimed.map((c) => c.id)));
@@ -433,6 +618,12 @@ export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string
     asked += mine.length;
     messages += 1;
   }
+  return { asked, messages, ...report };
+}
+
+/** askPlayers for the scheduler, which only counts what it sent. */
+export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
+  const { asked, messages } = await askPlayers(db, teamId, opts);
   return { asked, messages };
 }
 
@@ -774,10 +965,16 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
     await recordResponse(db, { matchId: m.id, personId: p.id, response: reply, source: "sms" });
   }
   await log("answered");
+  const spots = await playerSpots(db, p.id, activePairs.map(({ m }) => m.id));
+  const notes = activePairs.flatMap(({ m, reply }) => {
+    const spot = spots.get(m.id);
+    const note = needsCaptain(spot, reply) || (reply === "no" && spot?.state === "gave-up") ? spotNote(spot, reply) : null;
+    return note ? [` ${activePairs.length > 1 ? `${shortWhen(m.startsAt, t.timezone)}: ` : ""}${note.replaceAll("’", "'")}.`] : [];
+  });
   return (
     "Got it: " +
     activePairs.map(({ m, reply }) => `${shortWhen(m.startsAt, t.timezone)} ${ANSWER_LABEL[reply]}`).join("; ") +
-    ". Text again anytime to change."
+    `.${notes.join("")} Text again anytime to change.`
   );
 }
 
@@ -833,13 +1030,45 @@ export async function setSlotConfirmation(
  */
 export const REMIND_NOW_COOLDOWN_MS = 10 * 60_000;
 
+type Named = { id: string; name: string };
+
+/**
+ * Who a captain's request about one event would reach right now, for them to
+ * look over first. Someone never asked gets a first request, the rest a
+ * reminder. `ifNeeded` and unanswered players are kept apart because asking
+ * the first group again is the captain's choice.
+ */
+export async function requestPlan(db: DB, teamId: string, matchId: string, now = new Date()) {
+  const [[t], [m], answers, asks, members] = await Promise.all([
+    db.select().from(team).where(eq(team.id, teamId)),
+    db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId))),
+    db.select().from(availability).where(eq(availability.matchId, matchId)),
+    db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, matchId)),
+    activeMembers(db, teamId),
+  ]);
+  if (!t || !m || m.startsAt <= now || m.status !== "scheduled") return null;
+  const plan = { first: [] as Named[], again: [] as Named[], ifNeeded: [] as (Named & { asked: boolean })[], justAsked: [] as string[], unreachable: [] as Named[] };
+  for (const { person: p } of members) {
+    const a = answers.find((x) => x.personId === p.id);
+    if (a && a.response !== "maybe") continue;
+    const req = asks.find((x) => x.personId === p.id);
+    if (!canReach(t, p)) {
+      if (!a) plan.unreachable.push({ id: p.id, name: p.name });
+    } else if (req && (req.lastRemindedAt ?? req.sentAt).getTime() > now.getTime() - REMIND_NOW_COOLDOWN_MS) {
+      if (!a) plan.justAsked.push(p.name);
+    } else if (a) plan.ifNeeded.push({ id: p.id, name: p.name, asked: !!req });
+    else plan[req ? "again" : "first"].push({ id: p.id, name: p.name });
+  }
+  return plan;
+}
+
 /**
  * Captain-triggered nudge for one event: everyone who hasn't answered (plus
  * "if needed" answers when includeMaybe), or just the given people. Players
  * never asked get the normal ask; the rest get a reminder. Players asked or
  * nudged within REMIND_NOW_COOLDOWN_MS are skipped.
  */
-export async function remindNow(
+export async function nudgePlayers(
   db: DB,
   teamId: string,
   matchId: string,
@@ -848,7 +1077,8 @@ export async function remindNow(
   const now = opts.now ?? new Date();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
-  if (!t || !m || m.startsAt <= now || m.status !== "scheduled") return { messages: 0 };
+  const report: SendReport = { outcomes: [], unreachable: [] };
+  if (!t || !m || m.startsAt <= now || m.status !== "scheduled") return { messages: 0, ...report };
   const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
   const asks = await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id));
   let messages = 0;
@@ -856,6 +1086,10 @@ export async function remindNow(
     if (opts.personIds && !opts.personIds.includes(p.id)) continue;
     const a = answers.find((x) => x.personId === p.id);
     if (!opts.personIds && a && !(opts.includeMaybe && a.response === "maybe")) continue;
+    if (!canReach(t, p)) {
+      report.unreachable.push(p.name);
+      continue;
+    }
     const req = asks.find((x) => x.personId === p.id);
     // Claim before sending. An ask row is claimed only if this player wasn't
     // asked or nudged within the cooldown; a missing one is claimed by
@@ -895,6 +1129,7 @@ export async function remindNow(
       ...msg,
       context: { type: "availability", matchIds: [m.id] },
     });
+    report.outcomes.push(sent?.status ?? "failed");
     if (!sent) {
       // Nothing went out: put the row back so the captain can try again.
       if (req) {
@@ -909,5 +1144,11 @@ export async function remindNow(
     }
     messages++;
   }
+  return { messages, ...report };
+}
+
+/** nudgePlayers, returning only how many messages went out. */
+export async function remindNow(...args: Parameters<typeof nudgePlayers>) {
+  const { messages } = await nudgePlayers(...args);
   return { messages };
 }

@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import { refresh, revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { getDb } from "@/db";
 import {
   BROADCAST_KINDS,
@@ -33,11 +34,14 @@ import {
 import { createDemoTeam, demoCodeMatches, demoPlayerLink, demoTeamCap, demoTeamCount } from "@/lib/demo";
 import {
   answerFromLink,
+  askPlayers,
   handleInboundSms,
+  nudgePlayers,
   recordResponse,
-  remindNow,
   runScheduled,
-  sendAsks,
+  seasonEventIds,
+  undoCaptainAnswer,
+  type UndoAnswerResult,
 } from "@/lib/availability";
 import {
   LINEUP_RESULTS_LOCKED,
@@ -51,7 +55,7 @@ import {
   saveLineup,
   saveLineupDraft,
 } from "@/lib/lineup-service";
-import { deliverySummary } from "@/lib/messaging/outcomes";
+import { deliverySummary, sendSummary } from "@/lib/messaging/outcomes";
 import { suggestLineup, type Slots } from "@/lib/lineup";
 import {
   answerBroadcast,
@@ -59,11 +63,13 @@ import {
   markBroadcastOpened,
   pingNonResponders,
   saveBroadcast,
-  sendBroadcast,
-  validateBroadcast,
+  broadcastProblem,
+  previewBroadcast,
+  type BroadcastPreview,
 } from "@/lib/broadcast";
 import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
-import { fromLocalInput, ymd } from "@/lib/time";
+import { fromLocalInput, sendWhen, shortWhen, ymd } from "@/lib/time";
+import { eventTimesError } from "@/lib/events";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
 import { deleteEvent, updateEvent } from "@/lib/schedule";
@@ -80,7 +86,25 @@ import {
   withDistrictMinimum,
 } from "@/lib/eligibility";
 
-export type FormState = { error?: string; message?: string; devLink?: string } | undefined;
+export type BroadcastReview = BroadcastPreview & {
+  intent: "send" | "schedule";
+  /** "Monday at 6:30 PM ET" in the team's time zone. Null sends right away. */
+  when: string | null;
+};
+
+export type FormState =
+  | {
+      error?: string;
+      message?: string;
+      devLink?: string;
+      /** The form field `error` is about. */
+      field?: string;
+      /** New field values, e.g. the pasted lines that still need fixing. */
+      values?: Record<string, string>;
+      /** A message to look over before it goes out. */
+      review?: BroadcastReview;
+    }
+  | undefined;
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -150,7 +174,7 @@ export async function createTeamAction(_: FormState, fd: FormData): Promise<Form
   const name = str(fd, "name");
   const level = Number(str(fd, "level"));
   const gender = str(fd, "gender") === "women" ? "women" : "men";
-  if (!name) return { error: "Give the team a name" };
+  if (!name) return { error: "Give the team a name", field: "name" };
   if (!(level >= 2.5 && level <= 5)) return { error: "Pick an NTRP level" };
   const db = await getDb();
   const section = str(fd, "section") || null;
@@ -231,20 +255,25 @@ export async function updateTeamSettingsAction(_: FormState, fd: FormData): Prom
 export async function addRosterAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
-  const { rows, skipped } = parseRoster(str(fd, "roster"));
-  if (!rows.length) return { error: "No players found (put one player per line)" };
+  const { rows, unread } = parseRoster(str(fd, "roster"));
+  if (!rows.length) return { error: "No players found (put one player per line)", field: "roster" };
   const { added, updated, conflicts } = await importRoster(await getDb(), teamId, rows);
   revalidatePath(`/teams/${teamId}`, "layout");
+  const done = `Added ${added} player${added === 1 ? "" : "s"}${updated ? `, updated ${updated}` : ""}.${
+    conflicts ? ` Skipped ${conflicts} requiring contact or role review.` : ""
+  }`;
+  if (!unread.length) return { message: done };
   return {
-    message: `Added ${added} player${added === 1 ? "" : "s"}${updated ? `, updated ${updated}` : ""}.${
-      skipped.length ? ` Skipped ${skipped.length} line${skipped.length === 1 ? "" : "s"}.` : ""
-    }${conflicts ? ` Skipped ${conflicts} requiring contact or role review.` : ""}`,
+    message: done,
+    error: `${unread.length === 1 ? "1 line has" : `${unread.length} lines have`} no name. Fix what's left in the box and add again.`,
+    field: "roster",
+    values: { roster: unread.join("\n") },
   };
 }
 
 export async function addPlayerAction(_: FormState, fd: FormData): Promise<FormState> {
   const row = [str(fd, "name"), str(fd, "phone"), str(fd, "email"), str(fd, "ntrp")].filter(Boolean).join(", ");
-  if (!str(fd, "name")) return { error: "Enter the player's name" };
+  if (!str(fd, "name")) return { error: "Enter the player's name", field: "name" };
   const next = new FormData();
   next.set("teamId", str(fd, "teamId"));
   next.set("roster", row);
@@ -306,17 +335,22 @@ export async function addScheduleAction(_: FormState, fd: FormData): Promise<For
   await requireCaptain(teamId);
   const db = await getDb();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
-  const { rows, errors } = parseSchedule(str(fd, "schedule"), {
+  const { rows, errors, rejected } = parseSchedule(str(fd, "schedule"), {
     timezone: t.timezone,
     reference: new Date(),
     homeVenue: t.homeVenue,
   });
-  if (!rows.length) return { error: errors.join(" ") || "No matches found" };
+  if (!rows.length) return { error: errors.join(" ") || "No matches found", field: "schedule" };
   await db.insert(match).values(rows.map((r) => ({ teamId, ...r })));
   revalidatePath(`/teams/${teamId}`, "layout");
+  const done = `Added ${rows.length} match${rows.length === 1 ? "" : "es"}: ${rows.map((r) => `${shortWhen(r.startsAt, t.timezone)} vs ${r.opponent}`).join(", ")}.`;
+  if (!errors.length) return { message: done };
   return {
-    message: `Added ${rows.length} match${rows.length === 1 ? "" : "es"}.`,
-    error: errors.length ? `Couldn't read: ${errors.join(" ")}` : undefined,
+    message: done,
+    // Only the lines that didn't work stay in the box, so adding again can't repeat the others.
+    error: `Still in the box to fix: ${errors.join(" ")}`,
+    field: "schedule",
+    values: { schedule: rejected.join("\n") },
   };
 }
 
@@ -326,10 +360,12 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   const db = await getDb();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
-  if (!startsAt) return { error: "Pick a date and time" };
+  if (!startsAt) return { error: "Pick a date and time", field: "startsAt" };
   const status = str(fd, "status");
   const fields = eventFields(fd, t.timezone);
-  if ("error" in fields) return { error: fields.error };
+  if ("error" in fields) return fields;
+  const times = eventTimesError(startsAt, fields.endsAt);
+  if (times) return { error: times, field: "endsAt" };
   const r = await updateEvent(db, teamId, str(fd, "matchId"), {
     ...fields,
     startsAt,
@@ -354,9 +390,9 @@ function eventFields(fd: FormData, tz: string) {
   const kind: EventKind = (EVENT_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as EventKind) : "match";
   const stageRaw = str(fd, "stage");
   const stageParsed = stageRaw ? matchStageSchema.safeParse(stageRaw) : null;
-  if (stageParsed && !stageParsed.success) return { error: "Choose a valid match stage." };
+  if (stageParsed && !stageParsed.success) return { error: "Choose a valid match stage.", field: "stage" };
   const opponent = str(fd, "opponent");
-  if (kind === "match" && !opponent) return { error: "Enter the opponent" };
+  if (kind === "match" && !opponent) return { error: "Enter the opponent", field: "opponent" };
   const price = str(fd, "price").replace(/[$,]/g, "");
   const priceNum = Number(price);
   const capacity = Number(str(fd, "capacity"));
@@ -384,10 +420,11 @@ export async function createEventAction(_: FormState, fd: FormData): Promise<For
   const db = await getDb();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
-  if (!startsAt) return { error: "Pick a date and time" };
+  if (!startsAt) return { error: "Pick a date and time", field: "startsAt" };
   const fields = eventFields(fd, t.timezone);
-  if ("error" in fields) return { error: fields.error };
-  if (fields.endsAt && fields.endsAt <= startsAt) return { error: "The end time must be after the start." };
+  if ("error" in fields) return fields;
+  const times = eventTimesError(startsAt, fields.endsAt);
+  if (times) return { error: times, field: "endsAt" };
   await db.insert(match).values({ teamId, startsAt, ...fields });
   revalidatePath(`/teams/${teamId}`, "layout");
   return { message: `Added ${fields.kind === "match" ? `the match vs ${fields.opponent}` : `the ${fields.kind}`}.` };
@@ -405,27 +442,27 @@ export async function deleteMatchAction(_: FormState, fd: FormData): Promise<For
 
 // --- Availability -------------------------------------------------------------
 
+/** Ask everyone who hasn't been asked yet about the events in a range the captain just looked over. */
 export async function askNowAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  const scope = str(fd, "scope");
-  let matchIds: string[] | undefined;
-  if (scope === "season") {
-    matchIds = (
-      await db.select({ id: match.id }).from(match).where(and(eq(match.teamId, teamId), eq(match.status, "scheduled")))
-    ).map((m) => m.id);
-  } else if (scope) {
-    matchIds = [scope];
-  }
-  const r = await sendAsks(db, teamId, { matchIds });
+  const season = str(fd, "scope") === "season";
+  const matchIds = season ? await seasonEventIds(db, teamId) : undefined;
+  const r = await askPlayers(db, teamId, { matchIds });
   revalidatePath(`/teams/${teamId}`, "layout");
-  if (!r.messages) return { message: "Everyone has already been asked or has answered" };
-  return { message: `Sent ${r.messages} message${r.messages === 1 ? "" : "s"} covering ${r.asked} answer${r.asked === 1 ? "" : "s"} needed` };
+  return { message: sendSummary(r) || "Nobody new to ask. Everyone has been asked already or has answered" };
 }
 
+export type SetAnswerResult = {
+  /** Names this entry for undoAnswerAction. Null when the answer was already that. */
+  eventId: string | null;
+  /** The published lineup spot a No just gave up. Captains have been messaged about it. */
+  dropoutLine: string | null;
+};
+
 /** Captain records an answer on a player's behalf (e.g. told in person). */
-export async function captainSetAnswerAction(fd: FormData) {
+export async function captainSetAnswerAction(fd: FormData): Promise<SetAnswerResult | undefined> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const response = str(fd, "response") as Response;
@@ -433,23 +470,33 @@ export async function captainSetAnswerAction(fd: FormData) {
   const db = await getDb();
   const m = await eventOnTeam(db, teamId, str(fd, "matchId"));
   const ms = await personOnTeam(db, teamId, str(fd, "personId"));
-  await recordResponse(db, { matchId: m.id, personId: ms.personId, response, source: "captain" });
+  const r = await recordResponse(db, { matchId: m.id, personId: ms.personId, response, source: "captain" });
   revalidatePath(`/teams/${teamId}`, "layout");
+  return { eventId: r.changed ? r.eventId : null, dropoutLine: (r.changed && r.dropoutLine) || null };
 }
 
-/** Captain nudges one event's non-responders (or one player) right now. */
+/** Take back an answer this captain just entered by mistake. */
+export async function undoAnswerAction(teamId: string, eventId: string): Promise<UndoAnswerResult> {
+  await requireCaptain(teamId);
+  const id = z.uuid().safeParse(eventId);
+  if (!id.success) return { ok: false, error: "Reload and try again" };
+  const r = await undoCaptainAnswer(await getDb(), teamId, id.data);
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return r;
+}
+
+/** Captain asks or reminds one event's players (or one player) right now. */
 export async function remindAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
   const personId = str(fd, "personId");
-  const r = await remindNow(db, teamId, str(fd, "matchId"), {
+  const r = await nudgePlayers(db, teamId, str(fd, "matchId"), {
     personIds: personId ? [personId] : undefined,
     includeMaybe: str(fd, "includeMaybe") === "1",
   });
   revalidatePath(`/teams/${teamId}`, "layout");
-  if (!r.messages) return { message: "Nobody needed a reminder" };
-  return { message: `Sent ${r.messages} reminder${r.messages === 1 ? "" : "s"}` };
+  return { message: sendSummary(r) || "Nobody to message. Everyone has answered or was asked in the last few minutes" };
 }
 
 /** Captain records an answer from a form with a response select (no-JS friendly). */
@@ -513,7 +560,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   if (intent === "publish") {
     const expectedRevision = parseRevision(str(fd, "lineupRevision"));
     if (expectedRevision === null) return { error: STALE_LINEUP_ERROR };
-    const r = await publishLineup(db, matchId, slots, { expectedRevision, teamId });
+    const r = await publishLineup(db, matchId, slots, { expectedRevision, teamId, acceptOpenings: str(fd, "acceptOpenings") === "1" });
     if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
     revalidatePath(`/teams/${teamId}`, "layout");
     const summary = deliverySummary(r.outcomes);
@@ -653,6 +700,7 @@ function broadcastInput(fd: FormData, tz: string, userId: string) {
   };
 }
 
+/** Save a draft, or review a message and then send or schedule it. */
 export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   const user = await requireCaptain(teamId);
@@ -660,29 +708,31 @@ export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<F
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const input = broadcastInput(fd, t.timezone, user.id);
   const intent = str(fd, "intent");
-  const error = validateBroadcast(input);
-  if (error && intent !== "draft") return { error };
-  if (!input.title) return { error: "Give it a title" };
-  if (intent === "schedule" && (!input.scheduledFor || input.scheduledFor <= new Date())) {
-    return { error: "Pick a time in the future to schedule it" };
+  const id = str(fd, "broadcastId") || undefined;
+  const done = (what: string) => {
+    revalidatePath(`/teams/${teamId}`, "layout");
+    redirect(`/teams/${teamId}/communications?done=${what}`);
+  };
+  if (intent === "draft") {
+    if (!input.title) return { error: "Give it a title", field: "title" };
+    await saveBroadcast(db, teamId, input, { id, intent: "draft" });
+    done("draft");
   }
-  const r = await saveBroadcast(db, teamId, input, {
-    id: str(fd, "broadcastId") || undefined,
-    intent: intent === "send" ? "send" : intent === "schedule" ? "schedule" : "draft",
-  });
-  revalidatePath(`/teams/${teamId}`, "layout");
-  redirect(
-    `/teams/${teamId}/communications?done=${intent === "send" ? `sent-${r.sent}` : intent === "schedule" ? "scheduled" : "draft"}`,
-  );
-}
-
-export async function sendBroadcastNowAction(_: FormState, fd: FormData): Promise<FormState> {
-  const teamId = str(fd, "teamId");
-  await requireCaptain(teamId);
-  const db = await getDb();
-  const r = await sendBroadcast(db, teamId, str(fd, "broadcastId"));
-  revalidatePath(`/teams/${teamId}`, "layout");
-  return { message: `Sent to ${r.sent} player${r.sent === 1 ? "" : "s"}` };
+  const problem = broadcastProblem(input);
+  if (problem) return problem;
+  const now = new Date();
+  if (str(fd, "scheduledFor") && (!input.scheduledFor || input.scheduledFor <= now)) {
+    return { error: "Pick a time in the future, or clear it to send right away", field: "scheduledFor" };
+  }
+  const next = input.scheduledFor ? "schedule" : "send";
+  // Anything but the button under a review comes back as a review. So Return
+  // in a field, or a page opened before reviews existed, never sends.
+  if (intent !== next || str(fd, "reviewed") !== "1") {
+    const preview = await previewBroadcast(db, teamId, input);
+    return { review: { ...preview, intent: next, when: input.scheduledFor && sendWhen(input.scheduledFor, t.timezone, now) } };
+  }
+  const r = await saveBroadcast(db, teamId, input, { id, intent: next });
+  done(next === "send" ? `sent-${r.sent}` : "scheduled");
 }
 
 export async function pingAction(_: FormState, fd: FormData): Promise<FormState> {

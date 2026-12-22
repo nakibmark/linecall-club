@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import { notFound } from "next/navigation";
 import { getTeam } from "@/lib/team-data";
@@ -8,9 +9,14 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { PageHeader } from "@/components/kit";
 import { updateTeamSettingsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
+import { teamPageTitle } from "@/lib/page-title";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
+
+export function generateMetadata({ params }: PageProps<"/teams/[teamId]/settings">): Promise<Metadata> {
+  return teamPageTitle(params, "Settings");
+}
 
 export default async function Settings({
   params,
@@ -54,7 +60,6 @@ export default async function Settings({
     <div className="space-y-6">
       <PageHeader
         title="Settings"
-        description="Team format, home courts, reminder timing, championship eligibility, and fees"
       />
       <ActionForm
         action={updateTeamSettingsAction}
@@ -82,7 +87,7 @@ export default async function Settings({
             className="input"
           />
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {num(
             "askDaysAhead",
             "Ask this many days ahead",
@@ -112,7 +117,7 @@ export default async function Settings({
 
         <section className="space-y-4 border-t border-line pt-6" aria-labelledby="elig-h">
           <div>
-            <h2 id="elig-h" className="h2 scroll-mt-44 lg:scroll-mt-8">Championship eligibility</h2>
+            <h2 id="elig-h" className="h2">Championship eligibility</h2>
             <p className="muted">
               Match minimums vary by section for Districts and Sectionals and are uniform for Nationals under USTA Reg 2.03A
               {t.section ? ` (pre-filled from ${[t.section, t.district].filter(Boolean).join(" · ")})` : ""}
@@ -187,8 +192,8 @@ export default async function Settings({
           </p>
 
           <fieldset className="space-y-2 border-t border-line pt-4">
-            <legend className="text-sm font-semibold">Early Start League (USTA 2.05B(3))</legend>
-            <label className="flex items-start gap-2 text-sm">
+            <legend className="float-left mb-2 w-full text-sm font-semibold">Early Start League (USTA 2.05B(3))</legend>
+            <label className="clear-both flex items-start gap-2 text-sm">
               <input type="checkbox" name="earlyStart" defaultChecked={rules.earlyStart} className="mt-0.5" />
               <span>
                 This team plays in an Early Start League (starts before Jan 1 year-end ratings)
