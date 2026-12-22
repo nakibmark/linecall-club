@@ -148,25 +148,32 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               const lc = lastContact(p.id);
               const via = channelsFor(p)[0];
               return (
-                <li key={p.id} className="flex flex-wrap items-center gap-x-6 gap-y-1.5 py-3 text-sm">
-                  <span className="min-w-36 flex-1 font-medium">{p.name}</span>
-                  <span className="w-40">
-                    <AnswerBadge answer={a?.response ?? null} />
-                    {a?.note && <span className="ml-1.5 text-xs text-muted">“{a.note}”</span>}
-                  </span>
-                  <span className="w-28 text-xs text-muted">{lc ? `Asked ${format(inTz(lc.createdAt, tz), "MMM d")}` : "Not contacted"}</span>
-                  {via ? (
-                    <ActionForm action={remindAction}>
-                      <input type="hidden" name="teamId" value={teamId} />
-                      <input type="hidden" name="matchId" value={selected.id} />
-                      <input type="hidden" name="personId" value={p.id} />
-                      <SubmitButton className="btn btn-sm bg-card">{a ? "Follow up" : "Remind"}</SubmitButton>
-                    </ActionForm>
-                  ) : (
-                    <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-xs text-no underline underline-offset-4">
-                      Add email
-                    </Link>
-                  )}
+                <li key={p.id} className="flex items-center justify-between gap-4 py-3 text-sm">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-6">
+                    <span className="truncate font-medium md:flex-1">{p.name}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted md:w-72 md:gap-x-6">
+                      <span className="inline-flex items-center gap-1.5">
+                        <AnswerBadge answer={a?.response ?? null} />
+                        {a?.note && <span>“{a.note}”</span>}
+                      </span>
+                      <span aria-hidden className="md:hidden">·</span>
+                      <span>{lc ? `Asked ${format(inTz(lc.createdAt, tz), "MMM d")}` : "Not contacted"}</span>
+                    </span>
+                  </div>
+                  <div className="shrink-0">
+                    {via ? (
+                      <ActionForm action={remindAction}>
+                        <input type="hidden" name="teamId" value={teamId} />
+                        <input type="hidden" name="matchId" value={selected.id} />
+                        <input type="hidden" name="personId" value={p.id} />
+                        <SubmitButton className="btn btn-sm bg-card">{a ? "Follow up" : "Remind"}</SubmitButton>
+                      </ActionForm>
+                    ) : (
+                      <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-xs whitespace-nowrap text-no underline underline-offset-4">
+                        Add email
+                      </Link>
+                    )}
+                  </div>
                 </li>
               );
             })}
@@ -193,7 +200,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             <table className="w-full text-sm">
               <thead className="table-head">
                 <tr>
-                  <th scope="col" className="sticky left-0 bg-card py-2.5 pr-4">Player</th>
+                  <th scope="col" className="sticky left-0 z-10 bg-card py-2.5 pr-4">Player</th>
                   {matrixEvents.map((e) => (
                     <th key={e.id} scope="col" className="px-2 py-2.5 font-normal whitespace-nowrap">
                       <div className="font-semibold text-foreground">{format(inTz(e.startsAt, tz), "EEE, MMM d")}</div>
@@ -205,7 +212,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <tbody className="divide-y divide-line">
                 {roster.map(({ person: p }) => (
                   <tr key={p.id}>
-                    <th scope="row" className="sticky left-0 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">
+                    <th scope="row" className="sticky left-0 z-10 bg-card py-2 pr-4 text-left font-normal whitespace-nowrap">
                       {p.name}
                     </th>
                     {matrixEvents.map((e) => {
