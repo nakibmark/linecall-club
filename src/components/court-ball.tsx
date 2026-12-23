@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import type { Response } from "@/db/schema";
 import { AT_REST, pixelsPerMetre, rollBall, seamPath, throwBall, type Turn } from "@/lib/ball";
 import { PLACES, type Court } from "@/lib/courts";
@@ -151,32 +151,38 @@ const KNOCKS: Record<"wide" | "phone", readonly Spot[]> = {
   wide: [[0, 0], [82, 30], [-39, -134], [36, -100]],
   phone: [[0, 0], [70, -26], [-84, 34], [-60, -18]],
 };
-/** The ball comes in once per visit. Going back to Overview from another tab finds it where it stopped. */
-let served = false;
-
 // Read the same container query that positions the ball, including at larger text sizes.
 const wideCourt = (root: HTMLElement) => getComputedStyle(root).getPropertyValue("--court-wide") === "1";
 
-/** The ball on Overview's court. Clicking it knocks it somewhere else, just for fun. */
+/**
+ * The ball on Overview's court. It comes in every time the page is shown, and
+ * again on a new court. Clicking it knocks it somewhere else, just for fun.
+ */
 export function HeroBall({ court }: { court: Court }) {
-  const [at] = useState<Spot | null>(() => (served ? [0, 0] : null));
   const ref = useRef<HTMLDivElement>(null);
-  const { send } = useThrow(ref, { radius: 15, court, at });
+  const { send, hide } = useThrow(ref, { radius: 15, court, at: null });
   const knock = useRef(0);
 
-  useEffect(() => {
+  const serve = useEffectEvent(() => {
     const root = ref.current;
     const scene = root?.offsetParent;
-    if (served || !root || !scene) return;
-    served = true;
+    if (!root || !scene) return;
+    knock.current = 0;
     send([0, 0], { from: [scene.clientWidth - root.offsetLeft + 40, wideCourt(root) ? 96 : 24], height: 0.34 });
   });
+  const clear = useEffectEvent(hide);
+
+  // Next.js hides a page that's left instead of removing it, and runs this again when it's back.
+  useEffect(() => {
+    serve();
+    return () => clear();
+  }, [court]);
 
   return (
     <Ball
       ref={ref}
       radius={15}
-      at={at}
+      at={null}
       className="right-[220px] bottom-[72px] @3xl/team:right-[300px] @3xl/team:bottom-[110px] @3xl/team:[--court-wide:1]"
       onClick={() => {
         const spots = KNOCKS[ref.current && wideCourt(ref.current) ? "wide" : "phone"];
