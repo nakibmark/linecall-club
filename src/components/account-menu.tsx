@@ -18,7 +18,7 @@ export function AccountMenu({ name, role, outbox }: { name: string; role?: strin
           <span className="sr-only">{title}. Account menu</span>
         </>
       }
-      panelClassName="absolute right-0 z-30 mt-1 w-52 rounded-xl border border-line bg-card p-1 shadow-lg"
+      panelClassName="absolute right-0 z-30 mt-1 max-h-[70dvh] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl border border-line bg-card p-1 shadow-lg"
     >
       <div className="mx-3 truncate border-b border-line py-2.5 text-sm font-semibold">{name}</div>
       <Link href="/" className={item}>

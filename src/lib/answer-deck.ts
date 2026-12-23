@@ -19,7 +19,7 @@ export const DECK_COOKIE = "deck";
  * may replace. `givingUp` means the player knows this No costs them their
  * place in the lineup.
  */
-export type Unsaved = { to: Response; from: (Response | null)[]; givingUp?: boolean };
+export type Unsaved = { to: Response; from: (Response | null)[]; givingUp?: string };
 
 export type DeckState = {
   /** The card on top. Null means the first one still waiting. */
@@ -51,22 +51,23 @@ function readSpot(spot: unknown): PlayerSpot | undefined {
 }
 
 /** Rejects when it's worth trying again (offline, timed out, server trouble). */
-export async function postAnswer(token: string, matchId: string, response: Response, givingUp = false): Promise<SaveResult> {
+export async function postAnswer(token: string, matchId: string, response: Response, givingUp?: string): Promise<SaveResult> {
   const res = await fetch("/api/answer", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // The lineup may have come out after this page loaded, so a No the player
     // wasn't warned about is checked with them before it gives up a place.
-    body: JSON.stringify({ token, matchId, response, ...(response === "no" && !givingUp && { askBeforeDropout: true }) }),
+    body: JSON.stringify({ token, matchId, response, ...(response === "no" && { askBeforeDropout: true, giveUpLine: givingUp }) }),
     // Finish sending even if the player switches apps or closes the page now.
     keepalive: true,
     signal: AbortSignal.timeout(20_000),
   });
-  // Saved, whatever becomes of the rest of the reply.
+  // A redirect to a sign-in page or a truncated reply is not a confirmed save.
   const reply: unknown = res.ok || res.status === 400 || res.status === 409 ? await res.json().catch(() => null) : null;
-  const { error, spot: raw } = (typeof reply === "object" && reply !== null ? reply : {}) as { error?: unknown; spot?: unknown };
-  const spot = readSpot(raw);
-  if (res.ok) return { ok: true, ...(spot && { spot }) };
+  if (!reply || typeof reply !== "object") throw new Error(`Answer not saved (${res.status})`);
+  const error = "error" in reply ? reply.error : undefined;
+  const spot = readSpot("spot" in reply ? reply.spot : null);
+  if (res.ok && "ok" in reply && reply.ok === true) return { ok: true, ...(spot && { spot }) };
   if (typeof error === "string") return { ok: false, error, ...(spot && { spot }) };
   throw new Error(`Answer not saved (${res.status})`);
 }
@@ -98,7 +99,7 @@ export class AnswerQueue {
   private failures = 0;
 
   constructor(
-    private send: (id: string, to: Response, givingUp?: boolean) => Promise<SaveResult>,
+    private send: (id: string, to: Response, givingUp?: string) => Promise<SaveResult>,
     unsaved: Record<string, Unsaved> = {},
   ) {
     this.state = { unsaved, saved: {}, failing: [], refused: null };
@@ -119,19 +120,19 @@ export class AnswerQueue {
   }
 
   /** `shown` is the answer on screen before this tap. */
-  put(id: string, to: Response, shown: Response | null, givingUp = false) {
+  put(id: string, to: Response, shown: Response | null, givingUp?: string) {
     if (this.state.asking) this.set({ asking: undefined });
     const waiting = this.state.unsaved[id];
     if (!waiting && shown === to) return;
     // A superseded answer may still have reached the server, so it's one we may replace.
     const from = waiting ? [...new Set([...waiting.from, waiting.to])] : [shown];
-    this.set({ unsaved: { ...this.state.unsaved, [id]: { to, from, ...(givingUp && { givingUp }) } }, refused: null });
+    this.set({ unsaved: { ...this.state.unsaved, [id]: { to, from, ...(givingUp && { givingUp }) } }, refused: this.state.refused?.id === id ? null : this.state.refused });
     void this.flush(id);
   }
 
   /** Hold a No until the player agrees to give up their place. Nothing is sent. */
   ask(id: string, line: string) {
-    this.set({ asking: { id, line }, refused: null });
+    this.set({ asking: { id, line } });
   }
 
   keep = () => this.set({ asking: undefined });
@@ -153,7 +154,7 @@ export class AnswerQueue {
     this.sending.add(id);
     try {
       for (let item = this.state.unsaved[id]; item; item = this.state.unsaved[id]) {
-        const result = await (item.givingUp ? this.send(id, item.to, true) : this.send(id, item.to));
+        const result = await (item.givingUp ? this.send(id, item.to, item.givingUp) : this.send(id, item.to));
         this.failures = 0;
         const changed = this.state.unsaved[id] !== item;
         const failing = this.state.failing.filter((f) => f !== id);
@@ -165,7 +166,7 @@ export class AnswerQueue {
         } else if (result.spot?.state === "playing") {
           if (changed) this.set({ unsaved, failing });
           else this.set({ unsaved, failing, spots: { ...this.state.spots, [id]: result.spot }, asking: { id, line: result.spot.line } });
-        } else this.set({ unsaved, failing, refused: changed ? null : { id, error: result.error } });
+        } else this.set({ unsaved, failing, refused: changed ? this.state.refused : { id, error: result.error } });
       }
     } catch {
       this.set({ failing: [...new Set([...this.state.failing, id])] });

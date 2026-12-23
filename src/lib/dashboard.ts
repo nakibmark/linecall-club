@@ -45,7 +45,7 @@ export function captainActions(input: {
       const answer = input.answerOf?.(s.personId);
       out.push(
         answer === "yes" || answer === "maybe"
-          ? { tone: "red", text: `${input.nameOf(s.personId)} gave up ${s.line} but can play again`, href: `${base}/lineup/${m.id}`, cta: "Fill the spot" }
+          ? { tone: "red", text: `${input.nameOf(s.personId)} gave up ${s.line} but ${answer === "maybe" ? "can play if needed" : "can play again"}`, href: `${base}/lineup/${m.id}`, cta: "Fill the spot" }
           : { tone: "red", text: `${input.nameOf(s.personId)} dropped out of ${s.line}`, href: `${base}/lineup/${m.id}`, cta: "Find a sub" },
       );
     }

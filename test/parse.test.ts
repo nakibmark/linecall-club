@@ -73,6 +73,13 @@ describe("parseSchedule", () => {
   const tz = "America/New_York";
   const reference = new Date("2026-12-03T12:00:00Z");
 
+  it("keeps invalid and skipped local times for correction", () => {
+    const bad = ["3/14/2027 2:30am vs Hawks", "1/8 14pm vs Aces", "1/9 6:72pm vs Foxes"];
+    const parsed = parseSchedule(bad.join("\n"), { timezone: tz, reference });
+    expect(parsed.rows).toEqual([]);
+    expect(parsed.rejected).toEqual(bad);
+  });
+
   it("parses common formats", () => {
     const { rows, errors, rejected } = parseSchedule(
       [

@@ -20,9 +20,9 @@ import { AnswerCell } from "@/components/answer-cell";
 import { AnswerUndo } from "@/components/answer-undo";
 import { FilterForm } from "@/components/filter-form";
 import { Menu } from "@/components/menu";
-import { RequestReview, ReviewLine } from "@/components/request-review";
+import { RequestReview, ReviewLine, SingleRequest } from "@/components/request-review";
 import { ScrollableTable } from "@/components/scrollable-table";
-import { askNowAction, remindAction } from "@/app/actions";
+import { askNowAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
@@ -81,7 +81,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
     db
       .select({ personId: delivery.personId, createdAt: delivery.createdAt })
       .from(delivery)
-      .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
+      .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), inArray(delivery.status, ["outbox", "sent"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
       .orderBy(desc(delivery.createdAt)),
     requestPlan(db, teamId, selected.id, now),
     range && askPlan(db, teamId, { matchIds: range === "season" ? await seasonEventIds(db, teamId) : undefined, now }),
@@ -149,6 +149,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             <ActionForm action={askNowAction} className="space-y-4">
               <input type="hidden" name="teamId" value={teamId} />
               <input type="hidden" name="scope" value={range ?? ""} />
+              <input type="hidden" name="review" value={bulk.review} />
               {!bulk.events ? (
                 <p className="text-muted">{range === "season" ? "No events left this season" : `No events in ${window}`}</p>
               ) : !bulk.ask.length && !bulk.unreachable.length ? (
@@ -196,7 +197,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
           </p>
           <Counts c={counts} />
         </div>
-        {plan && <RequestReview key={selected.id} teamId={teamId} matchId={selected.id} eventLabel={`${format(start, "EEE, MMM d")} ${eventName(selected)}`} plan={plan} />}
+        {plan && <RequestReview key={selected.id} teamId={teamId} matchId={selected.id} startsAt={selected.startsAt.toISOString()} eventLabel={`${shortWhen(selected.startsAt, tz)} ${eventName(selected)}`} plan={plan} />}
         <div className={cn("gap-x-12", columns.length > 1 ? "lg:grid lg:grid-cols-2" : "lg:max-w-xl")}>
           {columns.map((column) => (
           <div key={column[0].answer ?? "none"}>
@@ -222,16 +223,14 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                       </div>
                       {open &&
                         (channelsFor(p).length ? (
-                          <ActionForm action={remindAction} className="shrink-0 text-right">
-                            <input type="hidden" name="teamId" value={teamId} />
-                            <input type="hidden" name="matchId" value={selected.id} />
-                            <input type="hidden" name="personId" value={p.id} />
-                            <input type="hidden" name="includeMaybe" value="1" />
-                            <SubmitButton className="btn btn-sm">
-                              {a ? "Follow up" : asked ? "Remind" : "Ask"}
-                              <span className="sr-only"> {p.name}</span>
-                            </SubmitButton>
-                          </ActionForm>
+                          <SingleRequest
+                            teamId={teamId}
+                            matchId={selected.id}
+                            startsAt={selected.startsAt.toISOString()}
+                            eventLabel={`${shortWhen(selected.startsAt, tz)} ${eventName(selected)}`}
+                            person={{ id: p.id, name: p.name }}
+                            label={a ? "Follow up" : asked ? "Remind" : "Ask"}
+                          />
                         ) : (
                           <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-xs whitespace-nowrap text-no underline underline-offset-4">
                             Add email

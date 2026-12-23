@@ -26,7 +26,7 @@ import { useUnsavedWarning } from "@/components/unsaved";
 import { PlayerPicker, playerStats } from "./picker";
 import { LineupReview } from "./review";
 
-export type BuilderPlayer = Candidate & PlayStyle & { utr: number | null; singles: string; doubles: string; note: string | null };
+export type BuilderPlayer = Candidate & PlayStyle & { reachable: boolean; utr: number | null; singles: string; doubles: string; note: string | null };
 
 type Props = {
   teamId: string;
@@ -45,6 +45,7 @@ type Props = {
   initial: Slots;
   /** Current revision of the real lineup (0 if none saved yet). */
   lineupRevision: number;
+  reviewKey: string;
   /** Set when editing a saved what-if draft instead of the real lineup. */
   draft: { id: string; name: string; revision: number } | null;
   confirmations: Record<string, "pending" | "confirmed" | "declined">;
@@ -107,7 +108,7 @@ export function LineupBuilder(p: Props) {
   const availableCount = p.players.filter((c) => (c.answer === "yes" || c.answer === "maybe") && !problemOf(c)).length;
   const plan = playableLines(p.format, availableCount);
   const dirty = JSON.stringify(clean(slots)) !== initialSlotsKey;
-  const filled = keys.filter((k) => slots[k]).length;
+  const filled = keys.filter((k) => slots[k] && !(frozen && p.confirmations[`${k}:${slots[k]}`] === "declined")).length;
   const nameOf = (id: string) => byId.get(id)?.name ?? "Player";
   const pickedPlayer = picked ? byId.get(picked) : undefined;
 
@@ -125,7 +126,7 @@ export function LineupBuilder(p: Props) {
 
   /** Every edit goes through here, so every edit can be undone. */
   function change(next: Slots, what: string) {
-    if (frozen) return;
+    if (frozen || pending) return;
     setUndo((u) => [...u.slice(-49), slots]);
     setSlots(next);
     setPicked(null);
@@ -133,6 +134,7 @@ export function LineupBuilder(p: Props) {
     setAnnounce(what);
   }
   function assign(pid: string, key: string) {
+    if (!byId.has(pid)) return;
     const next = { ...slots };
     const from = used.get(pid);
     next[key] = pid;
@@ -149,7 +151,7 @@ export function LineupBuilder(p: Props) {
     change(next, `Suggested lineup filled in, ${strategy === "strongest" ? "strongest available" : "fair rotation"}`);
   }
   function undoLast() {
-    if (frozen || !undo.length) return;
+    if (frozen || pending || !undo.length) return;
     setSlots(undo[undo.length - 1]);
     setUndo(undo.slice(0, -1));
     setPicked(null);
@@ -186,6 +188,7 @@ export function LineupBuilder(p: Props) {
       teamId: p.teamId,
       matchId: p.matchId,
       lineupRevision: String(p.lineupRevision),
+      reviewKey: p.reviewKey,
       ...(p.draft && { draftId: p.draft.id, draftRevision: String(p.draft.revision) }),
       ...Object.fromEntries(keys.map((k) => [`slot:${k}`, slots[k] ?? ""])),
       intent,
@@ -295,6 +298,7 @@ export function LineupBuilder(p: Props) {
             type="button"
             className="btn-primary"
             ref={reviewButton}
+            disabled={pending}
             aria-haspopup="dialog"
             onClick={() => {
               setPicked(null);
@@ -426,13 +430,13 @@ export function LineupBuilder(p: Props) {
               const sideNote = n === 2 && ps[0] && ps[1] ? pairSideNote(ps[0], ps[1]) : null;
               const mine = issues.filter((x) => x.slot && lineOf(x.slot) === line.key);
               return (
-                <div key={line.key} data-court={line.key} className="grid grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2 border-b border-line py-3">
+                <div key={line.key} data-court={line.key} className="grid grid-cols-1 @min-[15rem]:grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2 border-b border-line py-3">
                   <div className="pt-2.5 leading-tight">
                     <span className="block font-semibold">{line.key}</span>
                     <span className="block text-xs text-muted">Court {i + 1}</span>
                   </div>
                   <div>
-                    <div className={cn("grid gap-2", n === 2 && "@min-[24rem]:grid-cols-2")}>
+                    <div className={cn("grid grid-cols-1 gap-2", n === 2 && "@min-[24rem]:grid-cols-2")}>
                       {lineKeys.map((k) => (
                         <Slot
                           key={k}
@@ -523,6 +527,7 @@ export function LineupBuilder(p: Props) {
           nameOf={nameOf}
           issues={issues}
           openings={lineupOpenings(p.format, slots)}
+          reachable={(id) => !!byId.get(id)?.reachable}
           audience={publishAudience({ firstPublish: !live, saved: p.saved, slots, rosterIds: p.players.map((c) => c.personId) })}
           version={(p.published?.version ?? 0) + 1}
           live={live}

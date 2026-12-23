@@ -9,6 +9,8 @@ const body = z.object({
   response: z.enum(RESPONSES),
   /** Sent by pages that explain what a No costs before giving up a lineup spot. Older pages don't. */
   askBeforeDropout: z.boolean().optional(),
+  /** A retry must not give up a different assignment after a captain moves the player. */
+  giveUpLine: z.string().min(1).max(64).optional(),
 });
 
 /**

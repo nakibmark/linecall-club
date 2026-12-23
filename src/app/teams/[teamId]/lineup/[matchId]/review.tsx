@@ -17,6 +17,7 @@ export function LineupReview({
   issues,
   openings,
   audience,
+  reachable,
   version,
   live,
   pending,
@@ -31,6 +32,7 @@ export function LineupReview({
   issues: Issue[];
   openings: ReturnType<typeof lineupOpenings>;
   audience: ReturnType<typeof publishAudience>;
+  reachable: (personId: string) => boolean;
   /** The version this would become. */
   version: number;
   /** Players can already see an earlier version. */
@@ -45,7 +47,11 @@ export function LineupReview({
   const warnings = issues.filter((i) => i.level === "warning");
   const empty = !live && !openings.players;
   const names = (ids: string[]) => ids.map(nameOf);
-  const messages = audience.assignment.length + audience.removal.length + audience.info.length;
+  const messages = Object.values(audience).flat();
+  const unreachable = messages.filter((id) => !reachable(id));
+  const assignment = audience.assignment.filter(reachable);
+  const removal = audience.removal.filter(reachable);
+  const info = audience.info.filter(reachable);
   const openLines = openings.open.map((l) => l.line);
   const publishLabel = live ? `Publish changes (v${version})` : "Publish lineup";
 
@@ -123,11 +129,12 @@ export function LineupReview({
           !errors.length && (
             <section>
               <h3 className="sr-only">Who hears about it</h3>
-              {messages ? (
+              {messages.length ? (
                 <dl className="space-y-3">
-                  {audience.assignment.length > 0 && <ReviewLine title="Get their line and partner to confirm" names={names(audience.assignment)} />}
-                  {audience.removal.length > 0 && <ReviewLine title="Told they’re out of the lineup" names={names(audience.removal)} />}
-                  {audience.info.length > 0 && <ReviewLine title="Told they’re sitting this one out" names={names(audience.info)} />}
+                  {assignment.length > 0 && <ReviewLine title="Get their line and partner to confirm" names={names(assignment)} />}
+                  {removal.length > 0 && <ReviewLine title="Told they’re out of the lineup" names={names(removal)} />}
+                  {info.length > 0 && <ReviewLine title="Told they’re sitting this one out" names={names(info)} />}
+                  {unreachable.length > 0 && <ReviewLine title="No way to reach" names={names(unreachable)} />}
                 </dl>
               ) : (
                 <p className="text-muted">Nobody needs a message about this change</p>

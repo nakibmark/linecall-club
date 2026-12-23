@@ -48,7 +48,8 @@ export function fromLocalInput(value: string, tz: string) {
   const m = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/);
   if (!m) return null;
   const d = new TZDate(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], tz);
-  return new Date(d.getTime());
+  // A skipped local time (spring forward) or an invalid date must not roll forward silently.
+  return Number.isFinite(d.getTime()) && toLocalInput(d, tz) === value ? new Date(d.getTime()) : null;
 }
 
 /**

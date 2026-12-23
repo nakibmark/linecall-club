@@ -114,7 +114,7 @@ async function nextEntryTime(tx: Tx, matchId: string, personId: string) {
 }
 
 /** Write the current availability row and its append-only history inside a caller's transaction. */
-async function writeResponse(tx: Tx, input: ResponseInput) {
+async function writeResponse(tx: Tx, input: ResponseInput, gaveUpConfirmation?: "confirmed" | "pending") {
   const [prev] = await tx
     .select()
     .from(availability)
@@ -145,6 +145,7 @@ async function writeResponse(tx: Tx, input: ResponseInput) {
       previousNote: prev?.note ?? null,
       previousSource: prev?.source ?? null,
       previousAt: prev?.respondedAt ?? null,
+      gaveUpConfirmation,
       source: input.source,
       createdAt: await nextEntryTime(tx, input.matchId, input.personId),
     })
@@ -170,7 +171,7 @@ async function publishedSlot(db: DB | Tx, matchId: string, personId: string) {
  * that No is turned down with a SpotAtStakeError instead, so the player can
  * be told what it means first.
  */
-export async function recordResponse(db: DB, { askBeforeDropout, ...input }: ResponseInput & { askBeforeDropout?: boolean }) {
+export async function recordResponse(db: DB, { askBeforeDropout, giveUpLine, ...input }: ResponseInput & { askBeforeDropout?: boolean; giveUpLine?: string }) {
   const result = await db.transaction(async (tx) => {
     // Serialize per-match writes with lineup edits/publishes and slot confirmations.
     const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, input.matchId)).for("update");
@@ -178,16 +179,12 @@ export async function recordResponse(db: DB, { askBeforeDropout, ...input }: Res
 
     const slot = input.response === "no" ? await publishedSlot(tx, input.matchId, input.personId) : null;
     const giving = slot && slot.confirmation !== "declined" ? slot : null;
-    if (giving && askBeforeDropout) throw new SpotAtStakeError(giving.line);
+    if (giving && (askBeforeDropout || giveUpLine !== undefined) && giving.line !== giveUpLine) throw new SpotAtStakeError(giving.line);
 
-    const change = await writeResponse(tx, input);
+    const change = await writeResponse(tx, input, giving?.confirmation === "declined" ? undefined : giving?.confirmation);
     if (!change.changed) return { changed: false as const, dropoutLine: null };
     if (giving) {
       await tx.update(lineupSlot).set({ confirmation: "declined" }).where(eq(lineupSlot.id, giving.id));
-      await tx
-        .update(availabilityEvent)
-        .set({ gaveUpConfirmation: giving.confirmation === "confirmed" ? "confirmed" : "pending" })
-        .where(eq(availabilityEvent.id, change.eventId));
     }
     return { ...change, dropoutLine: giving?.line ?? null };
   });
@@ -233,7 +230,7 @@ export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string)
         .limit(1),
       tx.select().from(availability).where(and(eq(availability.matchId, matchId), eq(availability.personId, personId))),
     ]);
-    if (event.source !== "captain" || !event.response || latest.id !== event.id) return newer;
+    if (event.source !== "captain" || !event.response || latest?.id !== event.id || (event.previous && !event.previousSource)) return newer;
     if (!current || current.source !== "captain" || current.response !== event.response) return newer;
 
     const slot = await publishedSlot(tx, matchId, personId);
@@ -286,14 +283,19 @@ export async function playerSpots(db: DB, personId: string, matchIds: string[]):
       .innerJoin(lineup, eq(lineup.id, lineupNotice.lineupId))
       .where(and(eq(lineupNotice.personId, personId), eq(lineupNotice.kind, "assignment"), inArray(lineup.matchId, matchIds), isNotNull(lineup.publishedAt))),
     db
-      .select({ matchId: availabilityEvent.matchId, previous: availabilityEvent.previous })
+      .select({ matchId: availabilityEvent.matchId, previous: availabilityEvent.previous, response: availabilityEvent.response })
       .from(availabilityEvent)
       .where(and(eq(availabilityEvent.personId, personId), inArray(availabilityEvent.matchId, matchIds)))
       .orderBy(asc(availabilityEvent.createdAt)),
   ]);
   // They were given a place, said No, and took it back, but the place is gone.
-  const backFromNo = new Map(history.map((h) => [h.matchId, h.previous === "no"]));
-  for (const { matchId } of told) if (backFromNo.get(matchId)) spots.set(matchId, { state: "replaced" });
+  // Keep the warning through further edits, including No → If needed → Yes.
+  const backFromNo = new Set<string>();
+  for (const h of history) {
+    if (!h.response || h.response === "no") backFromNo.delete(h.matchId);
+    else if (h.previous === "no") backFromNo.add(h.matchId);
+  }
+  for (const { matchId } of told) if (backFromNo.has(matchId)) spots.set(matchId, { state: "replaced" });
   for (const s of slots) spots.set(s.matchId, { state: s.confirmation === "declined" ? "gave-up" : "playing", line: s.line });
   return spots;
 }
@@ -315,7 +317,7 @@ export class SpotAtStakeError extends AnswerRefusedError {
  */
 export async function answerFromLink(
   db: DB,
-  input: { token: string; matchId: string; response: Response; note?: string | null; askBeforeDropout?: boolean },
+  input: { token: string; matchId: string; response: Response; note?: string | null; askBeforeDropout?: boolean; giveUpLine?: string },
 ): Promise<{ spot: PlayerSpot | null }> {
   const tok = await resolveToken(db, input.token);
   if (!tok) throw new AnswerRefusedError("This link has expired. Ask your captain for a new one.");
@@ -324,9 +326,10 @@ export async function answerFromLink(
   if (m.status === "cancelled") throw new AnswerRefusedError("This event was cancelled.");
   if (tok.kind === "lineup") {
     if (tok.matchId !== m.id) throw new AnswerRefusedError("Wrong match");
+    if (input.response === "maybe") throw new AnswerRefusedError("Confirm your spot or tell your captain you can’t play.");
     await setSlotConfirmation(db, m.id, tok.personId, input.response === "yes" ? "confirmed" : "declined", "web");
   } else if (tok.kind === "availability") {
-    await recordResponse(db, { matchId: m.id, personId: tok.personId, response: input.response, source: "web", note: input.note ?? null, askBeforeDropout: input.askBeforeDropout });
+    await recordResponse(db, { matchId: m.id, personId: tok.personId, response: input.response, source: "web", note: input.note ?? null, askBeforeDropout: input.askBeforeDropout, giveUpLine: input.giveUpLine });
   } else {
     // Broadcast links only grant reading and answering that broadcast (ADR 0006).
     throw new AnswerRefusedError("This link can't record availability.");
@@ -557,12 +560,20 @@ export async function seasonEventIds(db: DB, teamId: string) {
   return rows.map((m) => m.id);
 }
 
+/** Detect changes in which people would be contacted about which events between review and send. */
+function askReview(t: Team, targets: Awaited<ReturnType<typeof openAsks>>["targets"]) {
+  const pairs = targets.filter((x) => canReach(t, x.person)).flatMap(({ person, matches }) =>
+    matches.map((m) => [person.id, m.id, m.startsAt.getTime()]));
+  return hashToken(JSON.stringify(pairs.sort()));
+}
+
 /** What askPlayers would send right now, for a captain to look over first. */
 export async function askPlan(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
   const { team: t, matches, targets } = await openAsks(db, teamId, { ...opts, now: opts.now ?? new Date() });
   return {
     /** Events in the range, asked about or not. */
     events: matches.length,
+    ...(targets.length && { review: askReview(t, targets) }),
     ask: targets.filter((x) => canReach(t, x.person)).map((x) => ({ id: x.person.id, name: x.person.name, events: x.matches.length })),
     unreachable: targets.filter((x) => !canReach(t, x.person)).map((x) => x.person.name),
   };
@@ -574,10 +585,13 @@ export async function askPlan(db: DB, teamId: string, opts: { matchIds?: string[
  * gets ONE message covering all their unasked matches. Players who already
  * answered a match aren't asked about it.
  */
-export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
+export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date; review?: string } = {}) {
   const now = opts.now ?? new Date();
   const { team: t, targets } = await openAsks(db, teamId, { ...opts, now });
   const report: SendReport = { outcomes: [], unreachable: [] };
+  if (opts.review !== undefined && opts.review !== askReview(t, targets)) {
+    return { asked: 0, messages: 0, ...report, stale: true };
+  }
   let asked = 0;
   let messages = 0;
   for (const { person: p, matches: unasked } of targets) {
@@ -618,7 +632,7 @@ export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: stri
     asked += mine.length;
     messages += 1;
   }
-  return { asked, messages, ...report };
+  return { asked, messages, ...report, stale: false };
 }
 
 /** askPlayers for the scheduler, which only counts what it sent. */
@@ -1011,6 +1025,13 @@ export async function setSlotConfirmation(
         if (confirmation === "declined") alert = "dropout";
         else if (row.slot.confirmation === "declined" && confirmation === "confirmed") alert = "reconfirm";
       }
+    } else {
+      // The captain may have recorded this same answer. A player explicitly
+      // agreeing to it makes it their own, so Undo can't take it back.
+      await tx.update(availability).set({ source, respondedAt: new Date() }).where(and(
+        eq(availability.matchId, matchId), eq(availability.personId, personId),
+        eq(availability.response, confirmation === "declined" ? "no" : "yes"), eq(availability.source, "captain"),
+      ));
     }
     return { line: row.slot.line, alert };
   });
@@ -1072,20 +1093,21 @@ export async function nudgePlayers(
   db: DB,
   teamId: string,
   matchId: string,
-  opts: { personIds?: string[]; includeMaybe?: boolean; now?: Date } = {},
+  opts: { personIds?: string[]; includeMaybe?: boolean; now?: Date; reviewedStart?: string } = {},
 ) {
   const now = opts.now ?? new Date();
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
   const report: SendReport = { outcomes: [], unreachable: [] };
   if (!t || !m || m.startsAt <= now || m.status !== "scheduled") return { messages: 0, ...report };
+  if (opts.reviewedStart !== undefined && opts.reviewedStart !== m.startsAt.toISOString()) return { messages: 0, ...report, stale: true };
   const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
   const asks = await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id));
   let messages = 0;
   for (const { person: p } of await activeMembers(db, teamId)) {
     if (opts.personIds && !opts.personIds.includes(p.id)) continue;
     const a = answers.find((x) => x.personId === p.id);
-    if (!opts.personIds && a && !(opts.includeMaybe && a.response === "maybe")) continue;
+    if (a && !(opts.includeMaybe && a.response === "maybe")) continue;
     if (!canReach(t, p)) {
       report.unreachable.push(p.name);
       continue;

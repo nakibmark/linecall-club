@@ -46,7 +46,7 @@ export function PlayerPicker({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const found = players.filter((c) => c !== current && c.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const found = players.filter((c) => c !== current && c !== partner && c.name.toLowerCase().includes(query.trim().toLowerCase()));
   const groupOf = (c: BuilderPlayer) =>
     courtOf(c.personId) ? "On another court" : problemOf(c) ? "Not eligible" : c.answer === "yes" ? "Available" : c.answer === "maybe" ? "If needed" : c.answer === "no" ? "Can’t play" : "No answer yet";
   const groups = ["Available", "If needed", "No answer yet", "On another court", "Can’t play", "Not eligible"]

@@ -31,7 +31,7 @@ export function Sheet({ open, onClose, title, sub, children, footer, tall }: {
       aria-labelledby={titleId}
       closedby="closerequest"
       onClose={() => open && onClose()}
-      className={cn("m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg flex-col overflow-hidden rounded-2xl bg-card text-foreground shadow-xl open:flex backdrop:bg-black/40 max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none", tall && "h-[calc(100dvh-2rem)] sm:h-160")}
+      className={cn("m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg flex-col overflow-y-auto overscroll-contain rounded-2xl bg-card text-foreground shadow-xl open:flex backdrop:bg-black/40 max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none", tall && "h-[calc(100dvh-2rem)] sm:h-160")}
     >
       {open && (
         <>
@@ -46,7 +46,7 @@ export function Sheet({ open, onClose, title, sub, children, footer, tall }: {
               <X aria-hidden className="size-5" />
             </button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-1 pb-5">{children}</div>
+          <div className="min-h-[min(10rem,40dvh)] flex-auto overflow-y-auto overscroll-contain px-5 pt-1 pb-5">{children}</div>
           {footer && <div className="shrink-0 border-t border-line px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div>}
         </>
       )}

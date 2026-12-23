@@ -6,13 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { availability, broadcast, delivery } from "@/db/schema";
+import { availability, broadcast, broadcastRecipient, delivery, match, membership } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
-import { captainSetAnswerAction, saveBroadcastAction, undoAnswerAction } from "@/app/actions";
+import { captainSetAnswerAction, pingAction, saveBroadcastAction, undoAnswerAction } from "@/app/actions";
 import { Composer } from "@/app/teams/[teamId]/communications/composer";
 import { eligibilityProblem, isCandidateEligible } from "@/lib/lineup";
 import { sendSummary } from "@/lib/messaging/outcomes";
-import { sendWhen, timeRange, toLocalInput } from "@/lib/time";
+import { fromLocalInput, sendWhen, timeRange, toLocalInput } from "@/lib/time";
 
 const auth = vi.hoisted(() => ({ teamId: "", userId: "" }));
 let db: DB;
@@ -48,6 +48,11 @@ const form = (values: Record<string, string>) => {
   return fd;
 };
 const save = (values: Record<string, string>) => saveBroadcastAction({}, form(values));
+async function reviewed(values: Record<string, string> = {}) {
+  const r = await save({ ...values, intent: "review" });
+  if (!r?.review) throw new Error(r?.error ?? "Missing review");
+  return { ...values, intent: r.review.intent, reviewed: r.review.key, submissionId: r.review.submissionId };
+}
 const saved = () => db.select().from(broadcast);
 const sent = () => db.select().from(delivery);
 
@@ -63,7 +68,8 @@ describe("sending a message", () => {
     expect(await saved()).toHaveLength(0);
     expect(await sent()).toHaveLength(0);
 
-    await expect(save({ intent: "send", reviewed: "1" })).rejects.toThrow("done=sent-");
+    expect(await save({ intent: "send", reviewed: "1" })).toMatchObject({ review: { changed: true } });
+    await expect(save(await reviewed())).rejects.toThrow("done=sent-0-14-0-0-0");
     expect((await sent()).length).toBeGreaterThan(0);
   });
 
@@ -71,12 +77,62 @@ describe("sending a message", () => {
     const scheduledFor = toLocalInput(new Date(Date.now() + 3 * 86400_000), a.team.timezone);
     expect((await save({ intent: "send", reviewed: "1", scheduledFor }))!.review).toMatchObject({ intent: "schedule" });
     expect(await saved()).toHaveLength(0);
-    await expect(save({ intent: "schedule", reviewed: "1", scheduledFor })).rejects.toThrow("done=scheduled");
+    await expect(save(await reviewed({ scheduledFor }))).rejects.toThrow("done=scheduled");
     expect(await saved()).toMatchObject([{ status: "scheduled" }]);
     expect(await sent()).toHaveLength(0);
   });
 
+  it("won't send different content or to a different roster than the captain reviewed", async () => {
+    const button = await reviewed();
+    expect(await save({ ...button, body: "Court 6" })).toMatchObject({ review: { changed: true, body: "Court 6" } });
+    await db.update(membership).set({ active: false }).where(eq(membership.personId, a.players[0].id));
+    const next = await save(button);
+    expect(next?.review?.changed).toBe(true);
+    expect(next?.review?.recipients).toHaveLength(13);
+    expect(await saved()).toHaveLength(0);
+    expect(await sent()).toHaveLength(0);
+  });
+
+  it("one reviewed message and one reminder each go out once even on a double submission", async () => {
+    const button = await reviewed();
+    const results = await Promise.allSettled([save(button), save(button)]);
+    expect(results.filter((r) => r.status === "rejected" && /done=sent-/.test(String(r.reason)))).toHaveLength(1);
+    expect(results).toContainEqual(expect.objectContaining({ status: "fulfilled", value: { error: expect.stringContaining("Already submitted") } }));
+    expect(await saved()).toHaveLength(1);
+    expect(await sent()).toHaveLength(14);
+    const [row] = await db.select().from(broadcastRecipient);
+    const remind = () => pingAction(undefined, form({ broadcastId: row.broadcastId, reminder: `${row.id}:0` }));
+    await Promise.all([remind(), remind()]);
+    await remind();
+    expect(await sent()).toHaveLength(15);
+    expect((await sent()).at(-1)?.personId).toBe(row.personId);
+  });
+
+  it("names the RSVP event and never schedules a request for a cancelled or finished event", async () => {
+    const at = new Date(Date.now() + 86400_000);
+    const event = a.matches[0];
+    await db.update(match).set({ startsAt: at }).where(eq(match.id, event.id));
+    const input = { kind: "rsvp", matchId: event.id };
+    const button = await reviewed(input);
+    expect((await save(input))?.review?.event).toContain(event.opponent);
+    const after = toLocalInput(new Date(at.getTime() + 60_000), a.team.timezone);
+    expect((await save({ ...input, scheduledFor: after }))?.field).toBe("scheduledFor");
+    await db.update(match).set({ status: "cancelled" }).where(eq(match.id, event.id));
+    expect((await save(button))?.field).toBe("matchId");
+    expect(await sent()).toHaveLength(0);
+  });
+
+  it("keeps survey choices visible and rejects duplicates and silently truncated lists", async () => {
+    const input = { kind: "survey", options: "Monday\nTuesday" };
+    expect((await save(input))?.review?.options).toEqual(["Monday", "Tuesday"]);
+    expect((await save({ ...input, options: "A\nA" }))?.field).toBe("options");
+    expect((await save({ ...input, options: "1\n2\n3\n4\n5\n6\n7\n8\n9" }))?.field).toBe("options");
+  });
+
   it("points at the field to fix", async () => {
+    // Clocks skip this time. Saving the draft without it would lose what the captain picked.
+    expect(await save({ intent: "draft", scheduledFor: "2027-03-14T02:30" })).toMatchObject({ field: "scheduledFor" });
+    expect(await saved()).toHaveLength(0);
     expect(await save({ title: "" })).toMatchObject({ field: "title" });
     expect(await save({ scheduledFor: "2020-01-01T10:00" })).toMatchObject({ field: "scheduledFor" });
   });
@@ -97,6 +153,16 @@ describe("sending a message", () => {
     const [theirs] = await db.insert(broadcast).values({ teamId: b.team.id, kind: "announcement", title: "Theirs", body: "", channels: ["email"] }).returning();
     await expect(save({ broadcastId: theirs.id, intent: "send", reviewed: "1" })).rejects.toThrow("can't be edited");
     expect(await sent()).toHaveLength(0);
+  });
+
+  it("won't silently choose the next event if the RSVP draft's event is gone", () => {
+    const html = renderToStaticMarkup(createElement(Composer, {
+      teamId: "t", kind: "rsvp", events: [{ id: "next", label: "Another event" }],
+      draft: { id: "b", matchId: "gone", title: "RSVP", updatedAt: "", body: "", scheduled: false,
+        scheduledFor: "", options: "", includeSchedule: false },
+      channels: ["email"], reach: { sms: 1, email: 2 }, zone: "ET", closeHref: "/", startInReview: false,
+    }));
+    expect(html).toMatch(/<option value=""[^>]*selected[^>]*>Choose another event/);
   });
 
   it("puts Review first in the form, so it's what Return presses", () => {
@@ -146,6 +212,9 @@ describe("saying what happened", () => {
   it("names times with the team's zone, across a clock change", () => {
     const tz = "America/New_York";
     const now = new Date("2027-03-13T17:00:00Z");
+    expect(fromLocalInput("2027-03-14T02:30", tz)).toBeNull();
+    expect(fromLocalInput("2027-02-29T13:00", tz)).toBeNull();
+    expect(fromLocalInput("2027-03-14T03:30", tz)?.toISOString()).toBe("2027-03-14T07:30:00.000Z");
     expect(sendWhen(new Date("2027-03-13T23:30:00Z"), tz, now)).toBe("today at 6:30 PM ET");
     expect(sendWhen(new Date("2027-03-14T22:30:00Z"), tz, now)).toBe("tomorrow at 6:30 PM ET");
     expect(sendWhen(new Date("2027-03-15T22:30:00Z"), tz, now)).toBe("Monday at 6:30 PM ET");

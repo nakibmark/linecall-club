@@ -154,13 +154,13 @@ For a short usability session, ask a player who corrected a reply “Are you pla
 | --- | --- |
 | Corrected Yes | A No from someone in the lineup asks "Give up D2?" first. A later Yes says to check with the captain, on the page and by text. |
 | Pending answers | Errors and unsaved answers come before "You're all set", and an edited older row shows its own outcome. |
-| Accidental send | Review is the only button Return can press in a message. The review lists recipients, exclusions and the time, and only its own button sends. |
+| Accidental send | Review is the only button Return can press in a message. The review lists recipients, exclusions and the time, and only its own button sends. If the message, event or recipients changed since the review, it comes back for another look. A double tap sends once. |
 | Empty lineup | The publish service refuses an empty first lineup and needs open positions accepted by name. |
 | Builder keys and locked mode | Search and draft naming stand apart from saving. A published lineup is read-only until Edit lineup. Undo covers placements, removals and suggestions. |
 | Availability scopes | The chosen event drives the list, the action and the highlighted column. Wider requests are in More with their range. Every request is reviewed first and reports real outcomes. |
 | Mistaken entry | Undo after each grid entry, refused if the player has answered since. |
 | Lost work | Forms keep their values, partial pastes leave only the rejected lines, and unsaved lineups and notes survive moving around the team. |
-| Small windows and large text | No sideways page scrolling from 320 to 1440, or at 390 with the root font doubled. |
+| Small windows and large text | No sideways page scrolling from 320 to 1440, or at 320 and 390 with the root font doubled. On a sideways phone (844 × 390) the answers fit under the question. |
 | Keyboard, contrast, semantics, titles | Focus stays clear of pinned bars, tables have skip links, ineligible players give their reason in readable text, and pages have their own titles. |
 
 **Choices worth knowing.** Intentional defaults are allowed after an explicit acknowledgement, and too few lines warns without blocking ([ADR 0005](decisions/0005-configurable-competition-formats.md)). "If needed" is the one wording for the middle answer. Unsaved lineups and notes are kept in memory only, so a reload warns first and then loses them.

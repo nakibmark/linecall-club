@@ -9,7 +9,7 @@ import { getDb } from "@/db";
 import { LINE_COMPLETIONS, lineupDraft } from "@/db/schema";
 import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/championship-rules";
 import { effectiveCompletion } from "@/lib/eligibility";
-import { lineupNoticeStatus, loadMatchContext, savedSlots } from "@/lib/lineup-service";
+import { lineupNoticeStatus, lineupReviewKey, loadMatchContext, savedSlots } from "@/lib/lineup-service";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
 import { getEvents, getTeamStats } from "@/lib/team-data";
@@ -64,7 +64,9 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   const prev = idx > 0 ? matches[idx - 1] : undefined;
   const next = idx >= 0 && idx < matches.length - 1 ? matches[idx + 1] : undefined;
   const draft = drafts.find((d) => d.id === sp.draft) ?? null;
-  const initial: Slots = draft ? draft.slots : ctx.slots;
+  // Someone who left the team can't be saved back in, so their spot is really open.
+  const onRoster = new Set(ctx.candidates.map((c) => c.personId));
+  const initial: Slots = Object.fromEntries(Object.entries(draft ? draft.slots : ctx.slots).filter(([, id]) => id && onRoster.has(id)));
   const confirmations: Record<string, "pending" | "confirmed" | "declined"> = {};
   for (const r of ctx.slotRows) if (r.notifiedVersion != null) confirmations[`${r.line}-${r.position}:${r.personId}`] = r.confirmation;
   const myResults = stats.perMatch.find((x) => x.match.id === m.id);
@@ -77,6 +79,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   };
   const players = ctx.candidates.map((c) => ({
     personId: c.personId,
+    reachable: c.reachable,
     name: c.name,
     ntrp: c.ntrp,
     ratingType: c.ratingType,
@@ -254,6 +257,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         format={fmt}
         players={players}
         initial={initial}
+        reviewKey={lineupReviewKey(ctx)}
         lineupRevision={ctx.lineup?.revision ?? 0}
         draft={draft ? { id: draft.id, name: draft.name, revision: draft.revision } : null}
         confirmations={draft ? {} : confirmations}

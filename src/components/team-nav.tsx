@@ -12,7 +12,7 @@ import { Menu } from "./menu";
  * text sends more of them into the menu instead of off the screen.
  */
 const ROOM = {
-  first: { inBar: "hidden @min-[17rem]:flex", inMenu: "@min-[17rem]:hidden", label: "@min-[17rem]:hidden", more: "hidden @min-[17rem]:inline" },
+  first: { inBar: "hidden @min-[19rem]:flex", inMenu: "@min-[19rem]:hidden", label: "@min-[19rem]:hidden", more: "hidden @min-[19rem]:inline" },
   lineup: { inBar: "hidden @min-[27rem]:flex", inMenu: "@min-[27rem]:hidden", label: "@min-[27rem]:hidden", more: "hidden @min-[27rem]:inline" },
   roster: { inBar: "hidden @min-[32rem]:flex", inMenu: "@min-[32rem]:hidden", label: "@min-[32rem]:hidden", more: "hidden @min-[32rem]:inline" },
   messages: { inBar: "hidden @min-[39rem]:flex", inMenu: "@min-[39rem]:hidden", label: "@min-[39rem]:hidden", more: "hidden @min-[39rem]:inline" },
@@ -68,7 +68,7 @@ export function TeamNav({ teamId, variant }: { teamId: string; variant: "sidebar
   const current = more.find((i) => i.active);
   return (
     <nav aria-label="Team" className="@container">
-      <div className="flex items-center px-1.5 @min-[22rem]:gap-0.5 @min-[22rem]:px-2 @min-[39rem]:gap-1">
+      <div className="flex flex-wrap items-center px-1.5 @min-[22rem]:gap-0.5 @min-[22rem]:px-2 @min-[39rem]:gap-1">
         {items.map(({ href, label, active, room }) => (
           <Link key={href} href={href} aria-current={active ? "page" : undefined} className={cn(TAB, room ? room.inBar : "flex", active ? CURRENT : PENDING)}>
             {label}
@@ -76,18 +76,18 @@ export function TeamNav({ teamId, variant }: { teamId: string; variant: "sidebar
           </Link>
         ))}
         <Menu
-          className="relative ml-auto @min-[46rem]:hidden"
+          className="relative ml-auto max-w-full @min-[46rem]:hidden"
           triggerClassName={cn(
             TAB,
-            "flex cursor-pointer list-none gap-1 text-muted hover:text-foreground",
+            "flex cursor-pointer list-none gap-1 text-muted hover:text-foreground @max-[12rem]:px-0",
             // Marked as current only while the current page is tucked inside it.
-            current && cn("group/more", CURRENT),
+            current && "relative isolate",
           )}
           trigger={
             <>
               {current?.room ? (
                 <>
-                  <span className={current.room.label}>
+                  <span className={cn(current.room.label, "font-semibold text-accent before:absolute before:inset-0 before:-z-10 before:rounded-full before:bg-accent-soft")}>
                     <span className="sr-only">More, now on </span>
                     {current.label}
                   </span>
@@ -99,7 +99,7 @@ export function TeamNav({ teamId, variant }: { teamId: string; variant: "sidebar
               <ChevronDown aria-hidden className="h-3.5 w-3.5" />
             </>
           }
-          panelClassName="absolute right-0 z-30 mt-1 w-48 max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-card p-1 shadow-lg"
+          panelClassName="absolute right-0 z-30 mt-1 max-h-[60dvh] w-48 overflow-y-auto overscroll-contain max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-card p-1 shadow-lg"
         >
           {more.map(({ href, label, active, room }) => (
             <Link

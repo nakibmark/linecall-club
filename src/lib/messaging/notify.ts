@@ -87,16 +87,18 @@ export function appUrl(env: UrlEnv = process.env) {
 
 /**
  * Send on every requested channel the person can receive (used by team
- * broadcasts, where the captain picks the channels). Returns the channels
- * that went out (or landed in the outbox).
+ * broadcasts, where the captain picks the channels). Keep uncertain attempts
+ * separate from accepted and simulated deliveries.
  */
 export async function notifyOnChannels(db: DB, p: Person, msg: Outgoing, channels: ("sms" | "email")[]) {
   const used: ("sms" | "email")[] = [];
+  const outcomes: SendResult["status"][] = [];
+  const reachable = channelsFor(p, deliveryMode(p.demo || await isDemoTeam(db, msg.teamId)));
   for (const channel of new Set(channels)) {
-    if (channel === "sms" && (!p.phone || p.smsOptOut)) continue;
-    if (channel === "email" && !p.email) continue;
+    if (!reachable.includes(channel)) continue;
     const r = await notifyPerson(db, { ...p, phone: channel === "sms" ? p.phone : null, email: channel === "email" ? p.email : null }, msg);
+    outcomes.push(r?.status ?? "failed");
     if (r && r.status !== "unknown") used.push(channel);
   }
-  return used;
+  return { channels: used, outcomes };
 }

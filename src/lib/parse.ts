@@ -174,6 +174,11 @@ export function parseSchedule(
     let hour = Number(time[1]);
     const minute = Number(time[2] ?? 0);
     const ampm = time[3]?.toLowerCase();
+    if (minute > 59 || (ampm ? hour < 1 || hour > 12 : hour > 23)) {
+      errors.push(`Invalid time: "${rawLine.trim()}"`);
+      rejected.push(rawLine.trim());
+      continue;
+    }
     if (ampm?.startsWith("p") && hour < 12) hour += 12;
     if (ampm?.startsWith("a") && hour === 12) hour = 0;
     if (!ampm && hour < 8) hour += 12; // "7:30" for a league match means evening
@@ -232,6 +237,11 @@ export function parseSchedule(
     }
     if (d.getMonth() !== month - 1 || d.getDate() !== day) {
       errors.push(`Invalid date: "${rawLine.trim()}"`);
+      rejected.push(rawLine.trim());
+      continue;
+    }
+    if (d.getHours() !== hour || d.getMinutes() !== minute) {
+      errors.push(`That time doesn't exist in ${opts.timezone}: "${rawLine.trim()}"`);
       rejected.push(rawLine.trim());
       continue;
     }

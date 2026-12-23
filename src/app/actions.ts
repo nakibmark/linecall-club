@@ -48,6 +48,7 @@ import {
   LineupConflictError,
   PUBLISHED_LINEUP_LOCKED,
   STALE_DRAFT_ERROR,
+  STALE_REVIEW_ERROR,
   STALE_LINEUP_ERROR,
   loadMatchContext,
   publishLineup,
@@ -64,12 +65,13 @@ import {
   pingNonResponders,
   saveBroadcast,
   broadcastProblem,
-  previewBroadcast,
+  reviewBroadcast,
+  BroadcastChangedError,
   type BroadcastPreview,
 } from "@/lib/broadcast";
 import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
 import { fromLocalInput, sendWhen, shortWhen, ymd } from "@/lib/time";
-import { eventTimesError } from "@/lib/events";
+import { eventName, eventTimesError } from "@/lib/events";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
 import { deleteEvent, updateEvent } from "@/lib/schedule";
@@ -88,6 +90,14 @@ import {
 
 export type BroadcastReview = BroadcastPreview & {
   intent: "send" | "schedule";
+  key: string;
+  submissionId: string;
+  event: string | null;
+  title: string;
+  body: string;
+  options: string[];
+  includeSchedule: boolean;
+  changed: boolean;
   /** "Monday at 6:30 PM ET" in the team's time zone. Null sends right away. */
   when: string | null;
 };
@@ -397,6 +407,11 @@ function eventFields(fd: FormData, tz: string) {
   const priceNum = Number(price);
   const capacity = Number(str(fd, "capacity"));
   const endsRaw = str(fd, "endsAt");
+  const endsAt = endsRaw ? fromLocalInput(endsRaw, tz) : null;
+  if (endsRaw && !endsAt) return { error: "Choose a valid end time in the team’s time zone", field: "endsAt" };
+  if (price && (!/^\d*(?:\.\d{1,2})?$/.test(price) || !Number.isFinite(priceNum) || priceNum > 21474836.47)) {
+    return { error: "Enter a price in dollars and cents", field: "price" };
+  }
   return {
     kind,
     // Undefined when the form didn't send it: new matches default to local, edits keep their stage.
@@ -406,11 +421,11 @@ function eventFields(fd: FormData, tz: string) {
     homeAway: (str(fd, "homeAway") === "away" ? "away" : "home") as "home" | "away",
     venue: str(fd, "venue") || null,
     notes: str(fd, "notes") || null,
-    priceCents: price !== "" && Number.isFinite(priceNum) && priceNum >= 0 ? Math.round(priceNum * 100) : null,
+    priceCents: price ? Math.round(priceNum * 100) : null,
     priceNote: str(fd, "priceNote") || null,
     capacity: Number.isInteger(capacity) && capacity > 0 ? capacity : null,
     leader: str(fd, "leader") || null,
-    endsAt: endsRaw ? fromLocalInput(endsRaw, tz) : null,
+    endsAt,
   };
 }
 
@@ -447,10 +462,13 @@ export async function askNowAction(_: FormState, fd: FormData): Promise<FormStat
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  const season = str(fd, "scope") === "season";
+  const scope = str(fd, "scope");
+  if (scope !== "window" && scope !== "season") return { error: "Choose a date range to review first" };
+  const season = scope === "season";
   const matchIds = season ? await seasonEventIds(db, teamId) : undefined;
-  const r = await askPlayers(db, teamId, { matchIds });
+  const r = await askPlayers(db, teamId, { matchIds, review: str(fd, "review") });
   revalidatePath(`/teams/${teamId}`, "layout");
+  if (r.stale) return { error: "The events or players changed. Check the updated list before sending" };
   return { message: sendSummary(r) || "Nobody new to ask. Everyone has been asked already or has answered" };
 }
 
@@ -490,12 +508,15 @@ export async function remindAction(_: FormState, fd: FormData): Promise<FormStat
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  const personId = str(fd, "personId");
+  const people = z.array(z.uuid()).nonempty().safeParse(fd.getAll("personId"));
+  if (!people.success) return { error: "Review who to contact before sending" };
   const r = await nudgePlayers(db, teamId, str(fd, "matchId"), {
-    personIds: personId ? [personId] : undefined,
+    personIds: people.data,
+    reviewedStart: str(fd, "startsAt"),
     includeMaybe: str(fd, "includeMaybe") === "1",
   });
   revalidatePath(`/teams/${teamId}`, "layout");
+  if ("stale" in r) return { error: "The start time changed. Review this event again before sending" };
   return { message: sendSummary(r) || "Nobody to message. Everyone has answered or was asked in the last few minutes" };
 }
 
@@ -550,9 +571,12 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   const path = `/teams/${teamId}/lineup/${matchId}`;
 
   if (intent === "save-as") {
-    const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
     const name = str(fd, "draftName") || "Untitled draft";
-    await db.insert(lineupDraft).values({ matchId, name, slots: clean });
+    try {
+      await saveLineupDraft(db, teamId, matchId, null, slots, { name });
+    } catch (err) {
+      return lineupActionError(err);
+    }
     revalidatePath(path);
     return { message: `Saved “${name}” (nobody was notified)` };
   }
@@ -560,8 +584,13 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   if (intent === "publish") {
     const expectedRevision = parseRevision(str(fd, "lineupRevision"));
     if (expectedRevision === null) return { error: STALE_LINEUP_ERROR };
-    const r = await publishLineup(db, matchId, slots, { expectedRevision, teamId, acceptOpenings: str(fd, "acceptOpenings") === "1" });
-    if (!r.ok) return { error: r.errors.map((e) => e.message).join(" ") };
+    const r = await publishLineup(db, matchId, slots, {
+      expectedRevision, teamId, expectedReview: str(fd, "reviewKey"), acceptOpenings: str(fd, "acceptOpenings") === "1",
+    });
+    if (!r.ok) {
+      if (r.errors.some((e) => e.message === STALE_REVIEW_ERROR)) revalidatePath(path);
+      return { error: r.errors.map((e) => e.message).join(" ") };
+    }
     revalidatePath(`/teams/${teamId}`, "layout");
     const summary = deliverySummary(r.outcomes);
     return { message: `Published version ${r.version}${summary ? ` (${summary})` : " (nobody needed a message)"}` };
@@ -691,8 +720,7 @@ function broadcastInput(fd: FormData, tz: string, userId: string) {
     options: str(fd, "options")
       .split("\n")
       .map((o) => o.trim())
-      .filter(Boolean)
-      .slice(0, 8),
+      .filter(Boolean),
     matchId: str(fd, "matchId") || null,
     includeSchedule: fd.get("includeSchedule") === "on",
     scheduledFor: str(fd, "scheduledFor") ? fromLocalInput(str(fd, "scheduledFor"), tz) : null,
@@ -713,9 +741,17 @@ export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<F
     revalidatePath(`/teams/${teamId}`, "layout");
     redirect(`/teams/${teamId}/communications?done=${what}`);
   };
+  const expectedUpdate = z.iso.datetime().safeParse(str(fd, "updatedAt"));
+  const version = expectedUpdate.success ? new Date(expectedUpdate.data) : undefined;
   if (intent === "draft") {
     if (!input.title) return { error: "Give it a title", field: "title" };
-    await saveBroadcast(db, teamId, input, { id, intent: "draft" });
+    if (str(fd, "scheduledFor") && !input.scheduledFor) return { error: "Pick a valid date and time, or clear it", field: "scheduledFor" };
+    try {
+      await saveBroadcast(db, teamId, input, { id, intent: "draft", expectedUpdate: version });
+    } catch (e) {
+      if (e instanceof BroadcastChangedError) return { error: e.message };
+      throw e;
+    }
     done("draft");
   }
   const problem = broadcastProblem(input);
@@ -725,24 +761,45 @@ export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<F
     return { error: "Pick a time in the future, or clear it to send right away", field: "scheduledFor" };
   }
   const next = input.scheduledFor ? "schedule" : "send";
-  // Anything but the button under a review comes back as a review. So Return
-  // in a field, or a page opened before reviews existed, never sends.
-  if (intent !== next || str(fd, "reviewed") !== "1") {
-    const preview = await previewBroadcast(db, teamId, input);
-    return { review: { ...preview, intent: next, when: input.scheduledFor && sendWhen(input.scheduledFor, t.timezone, now) } };
+  const live = await reviewBroadcast(db, teamId, input, now, id);
+  if (!live.preview) return { error: live.error, field: live.field };
+  const submission = z.uuid().safeParse(str(fd, "submissionId"));
+  const reviewed = str(fd, "reviewed");
+  if (intent !== next || reviewed !== live.key || !submission.success || !live.preview.recipients.length) {
+    return {
+      review: {
+        ...live.preview, key: live.key, intent: next, submissionId: crypto.randomUUID(), changed: !!reviewed,
+        title: input.title, body: input.body, options: input.options, includeSchedule: input.includeSchedule,
+        event: live.event ? `${shortWhen(live.event.startsAt, t.timezone)} ${eventName(live.event)}` : null,
+        when: input.scheduledFor && sendWhen(input.scheduledFor, t.timezone, now),
+      },
+    };
   }
-  const r = await saveBroadcast(db, teamId, input, { id, intent: next });
-  done(next === "send" ? `sent-${r.sent}` : "scheduled");
+  try {
+    const r = await saveBroadcast(db, teamId, input, {
+      id, intent: next, expectedUpdate: version, newId: submission.data, reviewed: live.preview.recipients,
+    });
+    const counts = ["sent", "outbox", "unknown", "failed", "skipped"].map((s) => r.outcomes.filter((o) => o === s).length);
+    done(next === "send" ? `sent-${counts.join("-")}` : "scheduled");
+  } catch (e) {
+    if (e instanceof BroadcastChangedError) return { error: e.message };
+    throw e;
+  }
 }
 
 export async function pingAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  const personId = str(fd, "personId");
-  const r = await pingNonResponders(db, teamId, str(fd, "broadcastId"), { personIds: personId ? [personId] : undefined });
+  const reviewed = z.array(z.string().regex(/^[0-9a-f-]{36}:\d+$/)).nonempty().safeParse(fd.getAll("reminder"));
+  if (!reviewed.success) return { error: "Review the reminder list first" };
+  const expectedPings = new Map(reviewed.data.map((value) => {
+    const [id, n] = value.split(":");
+    return [id, Number(n)];
+  }));
+  const r = await pingNonResponders(db, teamId, str(fd, "broadcastId"), { expectedPings });
   revalidatePath(`/teams/${teamId}/communications`);
-  return { message: r.pinged ? `Sent ${r.pinged} reminder${r.pinged === 1 ? "" : "s"}` : "Everyone has already responded" };
+  return { message: r.outcomes.length ? `Reminder deliveries · ${deliverySummary(r.outcomes)}` : "No reminders needed for this list" };
 }
 
 export async function deleteBroadcastAction(fd: FormData) {

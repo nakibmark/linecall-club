@@ -11,6 +11,7 @@ import { ReviewLine } from "@/components/request-review";
 export type Draft = {
   id: string;
   scheduled: boolean;
+  updatedAt: string;
   title: string;
   body: string;
   options: string;
@@ -48,10 +49,11 @@ export function Composer({
   closeHref: string;
   startInReview: boolean;
 }) {
-  const [review, setReview] = useState<(BroadcastReview & { title: string; body: string }) | null>(null);
+  const [review, setReview] = useState<BroadcastReview | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const started = useRef(false);
+  const missingEvent = !!draft && !events.some((e) => e.id === draft.matchId);
 
   useEffect(() => {
     if (!startInReview || started.current) return;
@@ -71,23 +73,27 @@ export function Composer({
     <div ref={root}>
       <ActionForm
         action={saveBroadcastAction}
+        lockWhilePending
         // The action names what is missing. Safari can also refuse a date field that was cleared, without saying why.
         noValidate
         onResult={(r) => {
-          const typed = (name: string) => root.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[name=${name}]`)?.value.trim() ?? "";
-          if (r.review) setReview({ ...r.review, title: typed("title"), body: typed("body") });
+          if (r.review) setReview(r.review);
           else if (r.error && review) edit(r.field);
         }}
       >
         <input type="hidden" name="teamId" value={teamId} />
         <input type="hidden" name="kind" value={kind} />
         {draft && <input type="hidden" name="broadcastId" value={draft.id} />}
+        {draft && <input type="hidden" name="updatedAt" value={draft.updatedAt} />}
         <div className={cn(review ? "hidden" : "grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]")}>
           <div className="space-y-3">
             {kind === "rsvp" && (
               <div>
                 <label className="label" htmlFor="b-event">Event</label>
-                <select id="b-event" name="matchId" defaultValue={draft?.matchId ?? events[0]?.id} className="input" required>
+                <select id="b-event" name="matchId" defaultValue={missingEvent ? "" : draft?.matchId ?? events[0]?.id} className="input" required>
+                  {(!events.length || missingEvent) && (
+                    <option value="" disabled>{events.length ? "Choose another event" : "No upcoming events"}</option>
+                  )}
                   {events.map((e) => (
                     <option key={e.id} value={e.id}>
                       {e.label}
@@ -116,7 +122,7 @@ export function Composer({
             )}
             {kind === "survey" && (
               <div>
-                <label className="label" htmlFor="b-options">Choices (one per line)</label>
+                <label className="label" htmlFor="b-options">Choices (one per line, up to eight)</label>
                 <textarea id="b-options" name="options" rows={4} defaultValue={draft?.options} className="input" placeholder={"Tuesday 7pm\nWednesday 7pm\nThursday 7pm"} />
               </div>
             )}
@@ -146,9 +152,7 @@ export function Composer({
             <div className="flex flex-wrap gap-2">
               {/* First in the form on purpose: Return in a field presses it. */}
               {!review && (
-                <button className="btn-primary" name="intent" value="review" data-review>
-                  Review
-                </button>
+                <SubmitButton name="intent" value="review" review>Review</SubmitButton>
               )}
               <SubmitButton className="btn" name="intent" value="draft">
                 {draft?.scheduled ? "Unschedule and save as draft" : "Save draft"}
@@ -158,16 +162,21 @@ export function Composer({
         </div>
         {review && (
           <div className="space-y-4 text-sm">
-            <input type="hidden" name="reviewed" value="1" />
+            <input type="hidden" name="reviewed" value={review.key} />
+            <input type="hidden" name="submissionId" value={review.submissionId} />
+            {review.changed && <p role="alert">The message or recipient list changed. Check the updated review before continuing</p>}
             <h3 ref={heading} tabIndex={-1} className="h2 outline-none">
               {review.recipients.length ? `Goes to ${players(review.recipients.length)}` : "Nobody would get this"}
             </h3>
             <dl className="space-y-3">
-              {kind !== "rsvp" && (
-                <div>
-                  <dt className="font-medium">{review.title}</dt>
-                  {review.body && <dd className="line-clamp-6 whitespace-pre-line text-muted">{review.body}</dd>}
-                </div>
+              {review.event ? (
+                <ReviewLine title="Ask about">{review.event}</ReviewLine>
+              ) : (
+                <ReviewLine title={review.title}>
+                  <span className="whitespace-pre-line">{review.body}</span>
+                  {review.options.length > 0 && <ul className="list-inside list-disc">{review.options.map((o) => <li key={o}>{o}</li>)}</ul>}
+                  {review.includeSchedule && <span className="mt-1 block">Includes the next three weeks of the schedule by email</span>}
+                </ReviewLine>
               )}
               {[...Map.groupBy(review.recipients, (r) => (r.channels.length > 1 ? "email and text" : r.channels[0] === "email" ? "email" : "text"))].map(([by, people]) => (
                 <ReviewLine key={by} title={`${people.length} by ${by}`} names={people.map((r) => r.name)} />

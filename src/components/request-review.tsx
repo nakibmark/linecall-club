@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { remindAction } from "@/app/actions";
 import { ActionForm, SubmitButton } from "./forms";
+import { Sheet } from "./sheet";
 
 type Named = { id: string; name: string };
 export type RequestPlan = {
@@ -15,6 +16,42 @@ export type RequestPlan = {
 };
 
 const players = (n: number) => `${n} player${n === 1 ? "" : "s"}`;
+
+/** Row actions sit next to the answer control, so a stray tap must be reversible. */
+export function SingleRequest({ teamId, matchId, startsAt, eventLabel, person, label }: {
+  teamId: string; matchId: string; startsAt: string; eventLabel: string;
+  person: Named; label: "Ask" | "Remind" | "Follow up";
+}) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  function close() {
+    setOpen(false);
+    requestAnimationFrame(() => opener.current?.focus());
+  }
+  return (
+    <ActionForm action={remindAction} className="max-w-full" onResult={close}>
+      <button ref={opener} type="button" aria-haspopup="dialog" className="btn btn-sm" onClick={() => setOpen(true)}>
+        {label}<span className="sr-only"> {person.name}</span>
+      </button>
+      {open && (
+        <Sheet open title={`Ask ${person.name} about ${eventLabel}?`} onClose={close}>
+          <input type="hidden" name="teamId" value={teamId} />
+          <input type="hidden" name="matchId" value={matchId} />
+          <input type="hidden" name="personId" value={person.id} />
+          <input type="hidden" name="startsAt" value={startsAt} />
+          {label === "Follow up" && <input type="hidden" name="includeMaybe" value="1" />}
+          <p className="mb-4 text-sm text-muted">
+            {label === "Follow up" ? "They answered If needed. Ask again for a firm answer." : "Only this player will get a message."}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <SubmitButton>{label === "Ask" ? "Send request" : label === "Remind" ? "Send reminder" : "Send follow-up"}</SubmitButton>
+            <button type="button" className="btn" onClick={close}>Cancel</button>
+          </div>
+        </Sheet>
+      )}
+    </ActionForm>
+  );
+}
 
 /** One line of a review: how many, what for, and who. */
 export function ReviewLine({ title, names, children }: { title: string; names?: string[]; children?: React.ReactNode }) {
@@ -31,10 +68,11 @@ export function ReviewLine({ title, names, children }: { title: string; names?: 
  * then send. A first request and a reminder read differently, and asking
  * people who said "If needed" again is up to the captain.
  */
-export function RequestReview({ teamId, matchId, eventLabel, plan }: { teamId: string; matchId: string; eventLabel: string; plan: RequestPlan }) {
+export function RequestReview({ teamId, matchId, startsAt, eventLabel, plan }: { teamId: string; matchId: string; startsAt: string; eventLabel: string; plan: RequestPlan }) {
   const [open, setOpen] = useState(false);
   const [includeIfNeeded, setIncludeIfNeeded] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const waiting = plan.first.length + plan.again.length;
   const count = waiting + (includeIfNeeded || !waiting ? plan.ifNeeded.length : 0);
   const onlyIfNeeded = !waiting && plan.ifNeeded.length > 0;
@@ -49,6 +87,10 @@ export function RequestReview({ teamId, matchId, eventLabel, plan }: { teamId: s
     <ActionForm action={remindAction} onResult={(r) => !r.error && setOpen(false)}>
       <input type="hidden" name="teamId" value={teamId} />
       <input type="hidden" name="matchId" value={matchId} />
+      <input type="hidden" name="startsAt" value={startsAt} />
+      {[...plan.first, ...plan.again, ...(includeIfNeeded || onlyIfNeeded ? plan.ifNeeded : [])].map((p) => (
+        <input key={p.id} type="hidden" name="personId" value={p.id} />
+      ))}
       {(includeIfNeeded || onlyIfNeeded) && <input type="hidden" name="includeMaybe" value="1" />}
       {!count ? (
         <p className="muted">
@@ -59,7 +101,7 @@ export function RequestReview({ teamId, matchId, eventLabel, plan }: { teamId: s
               : "Everyone has answered"}
         </p>
       ) : !open ? (
-        <button ref={opener} type="button" className="btn-primary" aria-expanded={false} onClick={() => setOpen(true)}>
+        <button ref={opener} type="button" className="btn-primary" aria-expanded={false} onClick={() => { setOpen(true); requestAnimationFrame(() => heading.current?.focus()); }}>
           Review {word} for {players(count)}
         </button>
       ) : (
@@ -71,7 +113,7 @@ export function RequestReview({ teamId, matchId, eventLabel, plan }: { teamId: s
             if (e.key === "Escape") close();
           }}
         >
-          <h3 id="request-h" className="h2">
+          <h3 id="request-h" tabIndex={-1} ref={heading} className="h2">
             Ask about {eventLabel}
           </h3>
           <dl className="space-y-3">

@@ -146,17 +146,17 @@ describe("giving up a place in the lineup", () => {
   const gaveUp = { state: "gave-up", line: "D2" } as const;
 
   it("asks first when the server says a No costs a place, then sends it once agreed", async () => {
-    const send = vi.fn(async (_: string, __: Answer, givingUp?: boolean): Promise<SaveResult> => (givingUp ? { ok: true, spot: gaveUp } : { ok: false, error: "You’re playing D2", spot: playing }));
+    const send = vi.fn(async (_: string, __: Answer, givingUp?: string): Promise<SaveResult> => (givingUp ? { ok: true, spot: gaveUp } : { ok: false, error: "You’re playing D2", spot: playing }));
     const q = new AnswerQueue(send);
     q.put("a", "no", "yes");
     await vi.waitFor(() => expect(q.get().asking).toEqual({ id: "a", line: "D2" }));
     // Not an error, not saved, and the saved answer still shows.
     expect(q.get()).toMatchObject({ unsaved: {}, saved: {}, refused: null, spots: { a: playing } });
-    q.put("a", "no", "yes", true);
+    q.put("a", "no", "yes", "D2");
     expect(q.get().asking).toBeUndefined();
-    expect(q.get().unsaved.a).toEqual({ to: "no", from: ["yes"], givingUp: true });
+    expect(q.get().unsaved.a).toEqual({ to: "no", from: ["yes"], givingUp: "D2" });
     await vi.waitFor(() => expect(q.get()).toMatchObject({ unsaved: {}, saved: { a: "no" }, spots: { a: gaveUp } }));
-    expect(send.mock.calls).toEqual([["a", "no"], ["a", "no", true]]);
+    expect(send.mock.calls).toEqual([["a", "no"], ["a", "no", "D2"]]);
   });
 
   it("keeps the place when the player backs out", () => {
@@ -169,8 +169,8 @@ describe("giving up a place in the lineup", () => {
   });
 
   it("remembers that the player agreed when the page loads again before it saved", () => {
-    const left = cookie({ front: "a", unsaved: { a: { to: "no", from: ["yes"], givingUp: true } } });
-    expect(restoreDeck(left, cards({ a: "yes" })).unsaved).toEqual({ a: { to: "no", from: ["yes"], givingUp: true } });
+    const left = cookie({ front: "a", unsaved: { a: { to: "no", from: ["yes"], givingUp: "D2" } } });
+    expect(restoreDeck(left, cards({ a: "yes" })).unsaved).toEqual({ a: { to: "no", from: ["yes"], givingUp: "D2" } });
   });
 
   it("says what the player needs to know, and never that they're back in", () => {
@@ -196,8 +196,8 @@ describe("postAnswer", () => {
     reply(409, { error: "This event was cancelled." });
     await expect(postAnswer("t", "m", "yes")).resolves.toEqual({ ok: false, error: "This event was cancelled." });
     reply(200, { ok: true, spot: { state: "gave-up", line: "D2" } });
-    await expect(postAnswer("t", "m", "no", true)).resolves.toEqual({ ok: true, spot: { state: "gave-up", line: "D2" } });
-    expect(fetch).toHaveBeenCalledWith("/api/answer", expect.objectContaining({ body: '{"token":"t","matchId":"m","response":"no"}' }));
+    await expect(postAnswer("t", "m", "no", "D2")).resolves.toEqual({ ok: true, spot: { state: "gave-up", line: "D2" } });
+    expect(fetch).toHaveBeenCalledWith("/api/answer", expect.objectContaining({ body: '{"token":"t","matchId":"m","response":"no","askBeforeDropout":true,"giveUpLine":"D2"}' }));
     reply(409, { error: "You’re playing D2.", spot: { state: "playing", line: "D2" } });
     await expect(postAnswer("t", "m", "no")).resolves.toMatchObject({ ok: false, spot: { state: "playing", line: "D2" } });
     expect(fetch).toHaveBeenCalledWith("/api/answer", expect.objectContaining({ body: '{"token":"t","matchId":"m","response":"no","askBeforeDropout":true}' }));

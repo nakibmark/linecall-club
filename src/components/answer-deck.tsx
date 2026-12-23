@@ -105,7 +105,7 @@ export function AnswerDeck({
   const { unsaved, saved, failing, refused, spots, asking } = useSyncExternalStore(queue.subscribe, queue.get, queue.get);
 
   const answerOf = (c: AnswerCard) => unsaved[c.id]?.to ?? saved[c.id] ?? c.answer;
-  const spotOf = (c: AnswerCard) => (spots && c.id in spots ? spots[c.id] : (c.spot ?? null));
+  const spotOf = (c: AnswerCard) => (spots && c.id in spots ? spots[c.id] : saved[c.id] ? null : c.spot);
   const noteOf = (c: AnswerCard) => spotNote(spotOf(c), answerOf(c));
   const askCaptain = (c: AnswerCard | undefined) => !!c && needsCaptain(spotOf(c), answerOf(c));
   const byId = new Map(cards.map((c) => [c.id, c]));
@@ -132,7 +132,9 @@ export function AnswerDeck({
   const [leaving, setLeaving] = useState(counted && othersWait(counted.id) ? { id: counted.id, hold: HOLD_LINK_MS, untilSaved: true } : null);
   const [landing, setLanding] = useState(false);
 
-  const order = deckOrder(cards.map((c) => c.id), settled, { front: asking?.id && !spread ? asking.id : front, done }).filter((id) => byId.has(id));
+  const order = deckOrder(cards.map((c) => c.id), settled, { front, done }).filter((id) => byId.has(id));
+  // An older row keeps its question in place. Only bring forward cards already in the stack.
+  if (asking && !spread && order.includes(asking.id)) order.unshift(...order.splice(order.indexOf(asking.id), 1));
   const expanded = spread && order.length > 1;
   const inDeck = cards.filter((c) => order.includes(c.id));
   const rest = cards.filter((c) => !order.includes(c.id));
@@ -142,7 +144,7 @@ export function AnswerDeck({
   /** Where the cards were before a change, so they can glide from there. */
   const before = useRef<{ rects: Map<string, DOMRect>; toBack?: string; focus?: boolean } | null>(null);
 
-  function answer(id: string, to: Response, givingUp = false) {
+  function answer(id: string, to: Response, givingUp?: string) {
     const line = givingUp ? null : costs(id, to);
     if (line) {
       setLeaving(null);
@@ -330,7 +332,9 @@ export function AnswerDeck({
   const sending = Object.keys(unsaved).length;
   const answers = (n: number) => (n === 1 ? "1 answer" : `${n} answers`);
   // Finished means the server has every answer, and nobody is left wondering whether they're playing.
-  const [heading, detail] = count
+  const [heading, detail] = asking
+    ? [`You’re playing ${asking.line}, ${first}`, "Your answer hasn’t changed"]
+    : count
     ? [`${question}, ${first}?`, count === 1 ? `1 ${noun} left to answer` : `${count} ${noun}${noun === "match" ? "es" : "s"} left to answer`]
     : refused
       ? [`One answer didn’t save, ${first}`, sending ? "We’re still saving the others" : "Your other answers are saved"]
@@ -352,7 +356,7 @@ export function AnswerDeck({
       <GiveUp
         line={asking.line}
         size={size}
-        onGiveUp={() => answer(c.id, "no", true)}
+        onGiveUp={() => answer(c.id, "no", asking.line)}
         onKeep={queue.keep}
       />
     ) : (
@@ -376,13 +380,13 @@ export function AnswerDeck({
 
   return (
     <>
-      <section aria-labelledby="ask-h" className="space-y-4">
+      <section aria-labelledby="ask-h" className="space-y-4 [@media(max-height:500px)]:space-y-2">
         <div className="space-y-1.5">
           <h1 id="ask-h" className="font-display text-[2rem] leading-tight font-medium tracking-[-0.015em]">
             {heading}
           </h1>
-          <div className="flex min-h-11 items-center justify-between gap-3 text-sm">
-            <div>
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+            <div className="min-w-[min(8rem,100%)] flex-1">
               <p className="text-muted">{detail}</p>
               <div role="status">
                 {failed && count > 0 ? (
@@ -396,7 +400,7 @@ export function AnswerDeck({
                     )}{" "}
                     saved yet. We’ll keep trying
                   </p>
-                ) : lastSaid && !refused && !failed ? (
+                ) : lastSaid && !refused && !failed && !asking ? (
                   <p>
                     {last && unsaved[last] ? "Saving" : "✓ Saved"} <b className="font-semibold">{lastSaid.answer}</b> for {lastSaid.date}
                     {last && !unsaved[last] && askCaptain(byId.get(last)) && <span className="block">{noteOf(byId.get(last)!)}</span>}
@@ -411,7 +415,7 @@ export function AnswerDeck({
                 </p>
               )}
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex max-w-full flex-wrap gap-2">
               {!expanded && !leaving && !asking && answered(top.id) && waiting.length > 0 && (
                 <button type="button" className="btn min-h-11" onClick={() => skip(top.id)}>
                   Next
@@ -456,7 +460,7 @@ export function AnswerDeck({
                 )}
               >
                 {/* On a short screen the answers come right after this, so it keeps its height from card to card. */}
-                <div className="short:mb-2 short:min-h-25">
+                <div className="short:mb-2 short:min-h-25 [@media(max-height:500px)]:min-h-0">
                   <div className="flex items-baseline justify-between gap-3">
                     <h2 id={`date-${c.id}`} className="font-display text-[1.4rem] leading-snug font-medium tracking-[-0.01em]">
                       {c.date}
@@ -524,7 +528,8 @@ function GiveUp({ line, size, onGiveUp, onKeep }: { line: string; size: string; 
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const card = keep.current?.closest("li");
-    keep.current?.focus({ preventScroll: true });
+    keep.current?.focus();
+    keep.current?.closest("[data-answers]")?.scrollIntoView({ block: "nearest" });
     return () => {
       // The answers come back in its place, so the keyboard goes back to them.
       requestAnimationFrame(() => {

@@ -10,7 +10,7 @@ import { getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { settingsOf } from "@/lib/availability";
 import { BROADCAST_LABEL, teamBroadcasts } from "@/lib/broadcast";
 import { engagementInsights, overallRates } from "@/lib/broadcast-analytics";
-import { providerStatus } from "@/lib/messaging/channels";
+import { channelsFor, deliveryMode, providerStatus } from "@/lib/messaging/channels";
 import { getCurrentUser } from "@/lib/auth";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { teamPageTitle } from "@/lib/page-title";
@@ -20,9 +20,10 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, Tabs, pct } from "@/components/kit";
 import { Menu } from "@/components/menu";
 import { ScrollableTable } from "@/components/scrollable-table";
-import { deleteBroadcastAction, pingAction, updateChannelsAction } from "@/app/actions";
+import { deleteBroadcastAction, updateChannelsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { Composer } from "./composer";
+import { ReminderReview } from "./reminder-review";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
@@ -57,9 +58,14 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
   const upcoming = events.filter((e) => e.startsAt > now && e.status === "scheduled");
   const defaults = s.broadcastChannels ?? ["sms", "email"];
   const providers = providerStatus();
-  const reachSms = roster.filter((r) => r.person.phone && !r.person.smsOptOut).length;
-  const reachEmail = roster.filter((r) => r.person.email).length;
+  const reachable = roster.map(({ person }) => channelsFor(person, deliveryMode(t.demo || person.demo)));
+  const reachSms = reachable.filter((channels) => channels.includes("sms")).length;
+  const reachEmail = reachable.filter((channels) => channels.includes("email")).length;
   const sent = list.filter((b) => b.broadcast.status === "sent");
+  const active = new Set(roster.map((r) => r.person.id));
+  const reminderList = (people: (typeof list)[number]["recipients"]) =>
+    people.filter((r) => active.has(r.person.id) && (r.state === "pending" || r.state === "unopened"))
+      .map((r) => ({ id: r.id, name: r.person.name, pings: r.pings }));
   const rates = overallRates(sent);
   const insights = engagementInsights(sent);
   const pendingTotal = sent.filter((b) => b.broadcast.kind === "survey" || b.broadcast.kind === "rsvp").reduce((n, b) => n + b.recipients.filter((r) => r.state === "pending").length, 0);
@@ -70,6 +76,9 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
   const count = (f: (k: (typeof list)[number]) => boolean) => list.filter(f).length;
   const base = `/teams/${teamId}/communications`;
   const done = typeof sp.done === "string" ? sp.done : undefined;
+  const result = done?.match(/^sent-(\d+)-(\d+)-(\d+)-(\d+)-(\d+)$/);
+  const outcomes = result && ["accepted", "simulated", "unconfirmed", "failed", "skipped"]
+    .flatMap((label, i) => Number(result[i + 1]) ? [`${result[i + 1]} ${label}`] : []);
   const showOutbox = outboxAllowedFor((await getCurrentUser())?.email);
 
   return (
@@ -99,10 +108,9 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
         }
       />
 
-      {done && (
+      {(outcomes || done === "scheduled" || done === "draft") && (
         <p role="status" className="group-box py-3 text-sm">
-          {done.startsWith("sent-") ? `Sent to ${done.slice(5)} player${done.slice(5) === "1" ? "" : "s"}` : done === "scheduled" ? "Scheduled to go out within about half an hour of that time" : "Draft saved"}
-          {showOutbox && done.startsWith("sent-") && !providers.sms && !providers.email ? " (stored in the Outbox while texting and email are disconnected)" : ""}
+          {outcomes ? `Message deliveries · ${outcomes.join(", ") || "No messages went out"}` : done === "scheduled" ? "Scheduled to go out within about half an hour of that time" : "Draft saved"}
         </p>
       )}
 
@@ -151,6 +159,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
               editing
                 ? {
                     id: editing.broadcast.id,
+                    updatedAt: editing.broadcast.updatedAt.toISOString(),
                     scheduled: editing.broadcast.status === "scheduled",
                     title: editing.broadcast.title,
                     body: editing.broadcast.body,
@@ -264,11 +273,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                           </>
                         )}
                         {b.status === "sent" && waiting > 0 && (
-                          <ActionForm action={pingAction}>
-                            <input type="hidden" name="teamId" value={teamId} />
-                            <input type="hidden" name="broadcastId" value={b.id} />
-                            <SubmitButton className="btn btn-sm">Resend to {b.kind === "survey" || b.kind === "rsvp" ? "non-responders" : "unopened"} ({waiting})</SubmitButton>
-                          </ActionForm>
+                          <ReminderReview teamId={teamId} broadcastId={b.id} people={reminderList(recipients)} />
                         )}
                         {b.status === "sent" && <Link className="btn btn-sm" href={`${base}?b=${b.id}#tracking`}>View engagement</Link>}
                       </div>
@@ -307,33 +312,22 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                         .map((r) => (
                           <li key={r.id} className="flex items-center gap-2 py-1.5">
                             <span className="min-w-0 flex-1">
-                              {r.person.name} · <span className="text-muted">{r.state === "unreachable" ? "No contact on these channels" : r.openedAt ? "Opened (no answer)" : "Unopened"}</span>
+                              {r.person.name} · <span className="text-muted">{r.state === "unreachable" ? "No confirmed delivery" : r.openedAt ? "Opened (no answer)" : "Unopened"}</span>
                               <span className="block text-xs text-muted">
                                 Sent {format(inTz(r.sentAt, tz), "MMM d")} via {r.channels.map((c) => (c === "sms" ? "text" : "email")).join(" + ") || "–"}
                                 {r.pings ? ` · nudged ${r.pings}×` : ""}
                               </span>
                             </span>
                             {r.state !== "unreachable" && (
-                              <ActionForm action={pingAction}>
-                                <input type="hidden" name="teamId" value={teamId} />
-                                <input type="hidden" name="broadcastId" value={tracked.broadcast.id} />
-                                <input type="hidden" name="personId" value={r.person.id} />
-                                <SubmitButton className="btn btn-sm">Nudge</SubmitButton>
-                              </ActionForm>
+                              <ReminderReview teamId={teamId} broadcastId={tracked.broadcast.id} people={reminderList([r])} />
                             )}
                           </li>
                         ))}
                     </ul>
-                    {tracked.recipients.every((r) => r.state === "responded" || r.state === "opened") && <p className="text-sm text-muted">Everyone has responded</p>}
+                    {tracked.recipients.every((r) => r.state === "responded" || r.state === "opened") && <p className="text-sm text-muted">Everyone has opened or answered</p>}
                   </div>
                   {tracked.recipients.some((r) => r.state === "pending" || r.state === "unopened") && (
-                    <ActionForm action={pingAction}>
-                      <input type="hidden" name="teamId" value={teamId} />
-                      <input type="hidden" name="broadcastId" value={tracked.broadcast.id} />
-                      <SubmitButton className="btn">
-                        Remind {tracked.recipients.filter((r) => r.state === "pending" || r.state === "unopened").length} who haven&apos;t answered
-                      </SubmitButton>
-                    </ActionForm>
+                    <ReminderReview teamId={teamId} broadcastId={tracked.broadcast.id} people={reminderList(tracked.recipients)} />
                   )}
                 </>
               ) : null}

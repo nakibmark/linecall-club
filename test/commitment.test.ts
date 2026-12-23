@@ -109,6 +109,19 @@ describe("a player's place in the lineup", () => {
     expect(await spot(id)).toBeUndefined();
     expect(await answerFromLink(db, { token: old, matchId: m().id, response: "yes" })).toEqual({ spot: { state: "replaced" } });
     expect(await slotOf(id)).toBeNull();
+    for (const response of ["maybe", "yes"] as const) {
+      expect(await answerFromLink(db, { token: old, matchId: m().id, response })).toEqual({ spot: { state: "replaced" } });
+    }
+  });
+
+  it("rechecks the line a player agreed to give up, even on a delayed retry", async () => {
+    const { id } = await published();
+    const input = { token: await invite(id), matchId: m().id, response: "no" as const, askBeforeDropout: true };
+    await expect(answerFromLink(db, { ...input, giveUpLine: "D1" })).rejects.toMatchObject({ line: "D2" });
+    expect((await slotOf(id))!.confirmation).toBe("pending");
+    expect(await alerts()).toHaveLength(0);
+    expect(await answerFromLink(db, { ...input, giveUpLine: "D2" })).toEqual({ spot: { state: "gave-up", line: "D2" } });
+    expect(await alerts()).toHaveLength(1);
   });
 
   it("shows nothing about a lineup that isn't published, or anyone else's place", async () => {
@@ -183,6 +196,15 @@ describe("taking back a captain's mistaken entry", () => {
     await recordResponse(db, { matchId: m().id, personId: q.id, response: "yes", source: "web" });
     expect(await undoCaptainAnswer(db, a.team.id, second.eventId)).toMatchObject({ ok: false });
     expect(await answerOf(q.id)).toMatchObject({ response: "yes", source: "web" });
+  });
+
+  it("doesn't undo a captain's No after the player also declines from their lineup link", async () => {
+    const { id } = await published();
+    const r = await enter(id, "no");
+    await setSlotConfirmation(db, m().id, id, "declined", "web");
+    expect((await undoCaptainAnswer(db, a.team.id, r.eventId)).ok).toBe(false);
+    expect((await slotOf(id))?.confirmation).toBe("declined");
+    expect(await alerts()).toHaveLength(1);
   });
 
   it("puts back a spot the mistake gave up, with its confirmation", async () => {
@@ -264,6 +286,17 @@ describe("looking over a request before it goes out", () => {
     expect(new Set(sent.outcomes)).toEqual(new Set(["outbox"]));
     // Asked a moment ago, so another request reaches nobody.
     expect((await requestPlan(db, a.team.id, m().id, now))!).toMatchObject({ first: [], again: [], justAsked: expect.arrayContaining([first.name]) });
+  });
+
+  it("never expands a reviewed request or nudges somebody who answered meanwhile", async () => {
+    const p = a.players[0];
+    const first = await askPlan(db, a.team.id, { matchIds: [m().id], now });
+    const changed = await askPlayers(db, a.team.id, { matchIds: [m().id, a.matches[1].id], now, review: first.review });
+    expect(changed.stale).toBe(true);
+    await recordResponse(db, { matchId: m().id, personId: p.id, response: "yes", source: "web" });
+    const nudge = await nudgePlayers(db, a.team.id, m().id, { personIds: [p.id], includeMaybe: true, now });
+    expect(nudge.messages).toBe(0);
+    expect(await db.select().from(delivery)).toHaveLength(0);
   });
 
   it("covers a range of events, and says when there are none in it", async () => {

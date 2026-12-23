@@ -259,7 +259,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
   const deck = restoreDeck(saved, cards, sp.m || !saved ? tapMatch : null);
 
   return (
-    <div className="mx-auto max-w-md space-y-8 pt-2">
+    <div className="mx-auto max-w-md space-y-8 pt-2 short:space-y-3 short:pt-0">
       {openPing}
       {remember}
       {t.demo && (

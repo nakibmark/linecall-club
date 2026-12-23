@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useActionState, useEffect, useEffectEvent, useId, useRef } from "react";
+import { startTransition, useActionState, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import type { FormState } from "@/app/actions";
 
@@ -9,9 +9,11 @@ const FIELD_ERROR = "data-field-error";
 /** Take the error mark off a field, once it's fixed or the form is sent again. */
 function clearFieldErrors(form: HTMLFormElement) {
   for (const el of form.querySelectorAll(`[${FIELD_ERROR}]`)) {
+    const hint = el.getAttribute(FIELD_ERROR);
     el.removeAttribute(FIELD_ERROR);
     el.removeAttribute("aria-invalid");
-    el.removeAttribute("aria-describedby");
+    if (hint) el.setAttribute("aria-describedby", hint);
+    else el.removeAttribute("aria-describedby");
   }
 }
 
@@ -26,6 +28,7 @@ export function ActionForm({
   children,
   className,
   resetOnSuccess,
+  lockWhilePending = resetOnSuccess,
   onResult,
   noValidate,
 }: {
@@ -34,13 +37,16 @@ export function ActionForm({
   className?: string;
   /** For forms that add something, so the next one starts empty. */
   resetOnSuccess?: boolean;
+  /** Don't let a pending redirect or reset discard newer edits. */
+  lockWhilePending?: boolean;
   /** Runs once per result, for screens that keep track of what's unsaved. */
   onResult?: (state: NonNullable<FormState>) => void;
   /** Leave checking the fields to the action. */
   noValidate?: boolean;
 }) {
-  const [state, formAction] = useActionState(action, undefined);
+  const [state, formAction, pending] = useActionState(action, undefined);
   const ref = useRef<HTMLFormElement>(null);
+  const [dismissed, setDismissed] = useState<FormState>();
   const messageId = useId();
   const told = useEffectEvent((s: NonNullable<FormState>) => onResult?.(s));
   useEffect(() => {
@@ -54,9 +60,10 @@ export function ActionForm({
     const named = state.error && state.field ? form.elements.namedItem(state.field) : null;
     const field = named instanceof RadioNodeList ? named[0] : named;
     if (field instanceof HTMLElement) {
-      field.setAttribute(FIELD_ERROR, "");
+      const hint = field.getAttribute("aria-describedby") ?? "";
+      field.setAttribute(FIELD_ERROR, hint);
       field.setAttribute("aria-invalid", "true");
-      field.setAttribute("aria-describedby", messageId);
+      field.setAttribute("aria-describedby", [hint, messageId].filter(Boolean).join(" "));
       field.focus();
     }
     told(state);
@@ -65,21 +72,26 @@ export function ActionForm({
     <form
       ref={ref}
       action={formAction}
+      aria-busy={pending}
+      inert={lockWhilePending && pending}
       className={className}
       noValidate={noValidate}
       onInput={(e) => {
-        if (e.target instanceof HTMLElement && e.target.hasAttribute(FIELD_ERROR)) clearFieldErrors(e.currentTarget);
+        const corrected = e.target instanceof HTMLElement && e.target.hasAttribute(FIELD_ERROR);
+        if (corrected) clearFieldErrors(e.currentTarget);
+        if (corrected || !state?.error) setDismissed(state);
       }}
       onSubmit={(e) => {
         // React empties a form after its action unless the submit is taken over here.
         e.preventDefault();
+        if (pending) return;
         clearFieldErrors(e.currentTarget);
         const fd = new FormData(e.currentTarget, (e.nativeEvent as SubmitEvent).submitter);
         startTransition(() => formAction(fd));
       }}
     >
       {children}
-      <FormStatusMessage state={state} id={messageId} />
+      <FormStatusMessage state={dismissed === state || pending ? undefined : state} id={messageId} />
     </form>
   );
 }
@@ -108,6 +120,7 @@ export function SubmitButton({
   name,
   value,
   pressed,
+  review,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -119,11 +132,12 @@ export function SubmitButton({
    * contents with `in-aria-pressed:`) and it responds without waiting.
    */
   pressed?: boolean;
+  review?: boolean;
 }) {
   const { pending, data } = useFormStatus();
   const chosen = pressed !== undefined && name && data ? data.get(name) === value : pressed;
   return (
-    <button className={className} disabled={pending} name={name} value={value} aria-pressed={chosen}>
+    <button className={className} data-review={review || undefined} disabled={pending} name={name} value={value} aria-pressed={chosen}>
       {children}
     </button>
   );

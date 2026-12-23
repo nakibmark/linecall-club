@@ -76,7 +76,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const answers = Map.groupBy(data.answers, (a) => a.matchId);
   const asked = new Set(data.asks.map((a) => a.matchId));
   const lineups = new Map(data.lineups.map((l) => [l.matchId, l]));
-  const filled = Map.groupBy(data.slots, (s) => s.lineupId);
+  const filled = Map.groupBy(data.slots.filter((slot) => slot.confirmation !== "declined"), (s) => s.lineupId);
   const base = `/teams/${teamId}/schedule`;
   const href = (o: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -255,7 +255,7 @@ function EventRow({
         </div>
         <div className="min-w-0 flex-1 @min-[48rem]:contents">
           <div className="min-w-0">
-            <div className="flex items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
               <div className={cn("min-w-0 font-semibold @min-[48rem]:font-medium", e.status === "cancelled" && "line-through")}>
                 {eventName(e)}
                 {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
@@ -263,13 +263,13 @@ function EventRow({
                 {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
               </div>
               {lineupText && (
-                <span className={cn("shrink-0 text-xs @min-[48rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
+                <span className={cn("text-xs @min-[48rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
                   {lineupText}
                 </span>
               )}
             </div>
             <div className="mt-0.5 text-sm text-muted">
-              <span className="whitespace-nowrap text-foreground">{timeRange(e.startsAt, e.endsAt, tz)}</span>
+              <span className="text-foreground">{timeRange(e.startsAt, e.endsAt, tz)}</span>
               {where ? ` · ${where}` : ""}
             </div>
             {warn && <div className="mt-1 text-xs text-no">{warn}</div>}
@@ -425,11 +425,11 @@ function Calendar({
   return (
     <section aria-label={`Calendar for ${monthLabel}`}>
       <div className="mb-3 flex items-center justify-between">
-        <Link className="btn" href={href({ view: "calendar", month: format(addMonths(first, -1), "yyyy-MM") })} aria-label="Previous month">
+        <Link className="btn min-w-11 px-2" href={href({ view: "calendar", month: format(addMonths(first, -1), "yyyy-MM") })} aria-label="Previous month">
           <ChevronLeft aria-hidden className="h-4 w-4" />
         </Link>
-        <h2 className="h2">{monthLabel}</h2>
-        <Link className="btn" href={href({ view: "calendar", month: format(addMonths(first, 1), "yyyy-MM") })} aria-label="Next month">
+        <h2 className="h2 text-center">{monthLabel}</h2>
+        <Link className="btn min-w-11 px-2" href={href({ view: "calendar", month: format(addMonths(first, 1), "yyyy-MM") })} aria-label="Next month">
           <ChevronRight aria-hidden className="h-4 w-4" />
         </Link>
       </div>
