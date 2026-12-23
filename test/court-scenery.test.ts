@@ -23,18 +23,22 @@ describe("court scenery", () => {
     }
   });
 
-  it("keeps the London flowers on each card when another card leaves the stack", () => {
-    const card = () => createElement(CourtStrip, { court: "grass" });
-    const html = renderToStaticMarkup(createElement(Fragment, null, card(), card()));
-    const definitions = new Set<string>();
-    for (const svg of html.match(/<svg\b[\s\S]*?<\/svg>/g) ?? []) {
-      const ids = [...svg.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
-      for (const id of ids) {
-        expect(definitions.has(id)).toBe(false);
-        definitions.add(id);
-      }
-      for (const [, target] of svg.matchAll(/href="#([^"]+)"/g)) expect(ids).toContain(target);
+  // Nothing is lit in a shadow, and one thing at a time keeps the court uncluttered.
+  it.each(courts)("%s swaps its one hint by day for one surprise after dark", (court) => {
+    for (const view of [{ wide: true }, { phone: true }, {}]) {
+      const art = renderToStaticMarkup(createElement(Scenery, { court, ...view }));
+      const [day, night, ...rest] = art.match(/<svg\b[\s\S]*?<\/svg>/g) ?? [];
+      expect(rest).toEqual([]);
+      expect(day).toMatch(/^<svg[^>]*>(?:<g transform="[^"]*">)?<g (?:transform="[^"]*" )?class="[^"]*\bdark:hidden\b[^"]*">/);
+      expect(day).not.toContain("dark:block");
+      expect(night).toMatch(/^<svg[^>]*><g class="hidden dark:block"/);
     }
-    expect(definitions.size).toBeGreaterThanOrEqual(2);
+  });
+
+  // Players answer from a stack of cards. A drawing that refers to another by id breaks when the card holding that id leaves.
+  it.each(courts)("keeps the %s artwork on each card when another card leaves the stack", (court) => {
+    const html = renderToStaticMarkup(createElement(Fragment, null, createElement(CourtStrip, { court }), createElement(CourtStrip, { court })));
+    expect(html.match(/<svg\b/g)).toHaveLength(4);
+    expect(html).not.toMatch(/ id="|href="#|url\(#/);
   });
 });
