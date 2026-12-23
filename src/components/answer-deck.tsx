@@ -471,7 +471,7 @@ export function AnswerDeck({
                 )}
               >
                 {court && (
-                  <CourtStrip court={court} className="-mx-5 -mt-5 mb-4 h-34 shrink-0 rounded-t-[15px] short:mb-3 short:h-14 [@media(max-height:500px)]:hidden">
+                  <CourtStrip court={court} className="-mx-5 -mt-5 mb-4 h-34 max-h-[136px] shrink-0 rounded-t-[15px] short:mb-3 short:h-14 [@media(max-height:500px)]:hidden">
                     <CallBall court={court} answer={answerOf(c)} arriving={c.id === counted?.id} />
                   </CourtStrip>
                 )}
