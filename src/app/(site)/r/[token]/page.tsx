@@ -10,6 +10,8 @@ import { Suspense } from "react";
 import { format } from "date-fns";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { getDb } from "@/db";
+import { getCurrentUser } from "@/lib/auth";
+import { courtOf } from "@/lib/preferences";
 import { availability, broadcast, broadcastRecipient, lineup, lineupSlot, match, person, team, RESPONSES, type Response } from "@/db/schema";
 import { playerSpots, resolveToken } from "@/lib/availability";
 import { DECK_COOKIE } from "@/lib/answer-deck";
@@ -280,6 +282,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
           start={deck}
           tap={tapped && tapAnswer ? { id: tapped.id, to: tapAnswer } : undefined}
           missed={!!tapAnswer && !tapped}
+          court={courtOf(await getCurrentUser())}
         >
           {links && <CalendarSubscribe key={tok.id} invitation={token} initial={links} />}
         </AnswerDeck>

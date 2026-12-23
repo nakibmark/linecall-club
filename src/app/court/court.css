@@ -1,0 +1,308 @@
+/*
+ * The colors of every theme but Quiet, matched by eye to the tournament each
+ * place is known for. Clay and grass are one color all over, with --court-2
+ * barely different. Hardcourts are painted --court between the lines and
+ * --court-2 around them. The accent works on its own when whimsy is off.
+ * test/court-colors.test.ts checks the contrast.
+ *
+ * With whimsy on, a theme is a painted surface seen from overhead on a white
+ * (or black) page with neutral greys. `data-whimsy` goes on the same element
+ * as `data-theme`. Text sits on --court.
+ */
+/* Melbourne: a darker blue court in a lighter blue. */
+[data-theme="hardcourt"] {
+  --accent: #0a5fa8;
+  --court: #1762ab;
+  --court-2: #3c93d2;
+  --racket: #ff6a3a;
+  @variant dark {
+    --accent: #7fc0ff;
+    --court: #123a68;
+    --court-2: #1f5c91;
+    --racket: #ff7d52;
+  }
+}
+/* Indian Wells: purple in desert green. */
+[data-theme="wisteria"] {
+  --accent: #7340a2;
+  --court: #66409c;
+  --court-2: #3f6b52;
+  --racket: #f2b632;
+  @variant dark {
+    --accent: #c9a5ff;
+    --court: #40285f;
+    --court-2: #254234;
+    --racket: #f0c04c;
+  }
+}
+/* Miami: ocean blue in turquoise. */
+[data-theme="lagoon"] {
+  --accent: #006a85;
+  --court: #1a5fae;
+  --court-2: #1296a6;
+  --racket: #ff7d4d;
+  @variant dark {
+    --accent: #5fd0e4;
+    --court: #14396b;
+    --court-2: #0c5f6b;
+    --racket: #ff8d63;
+  }
+}
+/* Monte Carlo: pale clay above the Mediterranean. */
+[data-theme="montecarlo"] {
+  --accent: #0b5679;
+  --court: #b04f28;
+  --court-2: #b4542d;
+  --racket: #1f86b8;
+  @variant dark {
+    --accent: #86c8ea;
+    --court: #68301a;
+    --court-2: #71371f;
+    --racket: #5fb4de;
+  }
+}
+/* Madrid: bright clay between turquoise walls. */
+[data-theme="madrid"] {
+  --accent: #00705f;
+  --court: #b9421a;
+  --court-2: #bd471f;
+  --racket: #1c2b33;
+  @variant dark {
+    --accent: #5fd6c0;
+    --court: #6e2811;
+    --court-2: #772e16;
+    --racket: #59c9b6;
+  }
+}
+/* Rome: deep red clay under the pines. */
+[data-theme="rome"] {
+  --accent: #55601a;
+  --court: #a23c1e;
+  --court-2: #a74223;
+  --racket: #e3b04b;
+  @variant dark {
+    --accent: #c3cf7a;
+    --court: #5f2413;
+    --court-2: #682a17;
+    --racket: #e6bb62;
+  }
+}
+/* Paris: brick clay and dark green. */
+[data-theme="clay"] {
+  --accent: #a14016;
+  --court: #b5471b;
+  --court-2: #b94c20;
+  --racket: #0f4a38;
+  @variant dark {
+    --accent: #ffa375;
+    --court: #6b2a12;
+    --court-2: #743017;
+    --racket: #4fae8c;
+  }
+}
+/* London: mown grass, green and purple. */
+[data-theme="grass"] {
+  --accent: #11653e;
+  --court: #1c7a45;
+  --court-2: #20804c;
+  --racket: #5a2a8c;
+  @variant dark {
+    --accent: #78dba2;
+    --court: #12472b;
+    --court-2: #164f31;
+    --racket: #a884dc;
+  }
+}
+/* Toronto: blue in bright green. */
+[data-theme="toronto"] {
+  --accent: #0f4a6b;
+  --court: #2564ad;
+  --court-2: #5a8a4c;
+  --racket: #123a56;
+  @variant dark {
+    --accent: #9ccbe8;
+    --court: #183f6e;
+    --court-2: #345a2d;
+    --racket: #8fc3e6;
+  }
+}
+/* Cincinnati: deep blue in bright blue, with navy walls. */
+[data-theme="cincinnati"] {
+  --accent: #1f3a93;
+  --court: #14537f;
+  --court-2: #1f93cf;
+  --racket: #17255f;
+  @variant dark {
+    --accent: #a9b9ff;
+    --court: #10354f;
+    --court-2: #156388;
+    --racket: #c3ccff;
+  }
+}
+/* New York: blue in green. */
+[data-theme="newyork"] {
+  --accent: #2a4f80;
+  --court: #2c5a90;
+  --court-2: #4d7a57;
+  --racket: #f0563a;
+  @variant dark {
+    --accent: #a8c4e8;
+    --court: #1b3757;
+    --court-2: #2b4a34;
+    --racket: #ff7d60;
+  }
+}
+/* Shanghai: violet blue in bright green. */
+[data-theme="shanghai"] {
+  --accent: #4a4798;
+  --court: #4c4f96;
+  --court-2: #5b9446;
+  --racket: #f4b3cb;
+  @variant dark {
+    --accent: #b9b8ff;
+    --court: #2f3163;
+    --court-2: #37602b;
+    --racket: #f4b3cb;
+  }
+}
+/* La Défense: jade in charcoal, indoors under the spotlights. */
+[data-theme="ladefense"] {
+  --accent: #0d6957;
+  --court: #137663;
+  --court-2: #353b3e;
+  --racket: #d9b45a;
+  @variant dark {
+    --accent: #67d6bb;
+    --court: #0d4a3e;
+    --court-2: #23282a;
+    --racket: #dfc077;
+  }
+}
+
+/* The court carries the color, so the page around it has no tint. */
+[data-whimsy][data-theme]:not([data-theme="quiet"]) {
+  --accent-soft: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  --subtle: color-mix(in srgb, var(--foreground) 4%, var(--background));
+  --line: color-mix(in srgb, var(--foreground) 11%, var(--background));
+  --sidebar: transparent;
+}
+[data-whimsy] .group-box {
+  border: 1px solid #d4d4d0;
+  background: none;
+  @variant dark {
+    border-color: #4a4a48;
+  }
+}
+
+/* Everything on the far side of the line, in the second shade. */
+.court-side {
+  position: absolute;
+  top: -3000px;
+  left: 0;
+  width: 3000px;
+  height: 6000px;
+  background: var(--court-2);
+}
+.court-side[data-inside] {
+  background: var(--court);
+}
+/* Mown in stripes, on both sides. */
+.court-side[data-surface="grass"] {
+  left: -2960px;
+  width: 5920px;
+  background: repeating-linear-gradient(90deg, var(--court-2) 0 74px, transparent 74px 148px);
+}
+/* Swept with a drag brush. */
+.court-side[data-surface="clay"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 56px;
+  width: 140px;
+  background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.13) 0 1.5px, transparent 1.5px 9px);
+}
+.court-grit {
+  position: absolute;
+  inset: 0;
+  background: url("./grit.svg") 0 0 / 240px 240px;
+  opacity: 0.13;
+}
+.court-line {
+  background: url("./line.svg") 0 0 / 100% 1200px;
+}
+
+/*
+ * Overview's court runs from edge to edge. On a wide window it starts at the
+ * top, behind the toolbar, which gives up its room and its background.
+ */
+[data-overview] ~ main:has([data-court-hero]) {
+  max-width: none;
+  padding-top: 0;
+}
+@variant lg {
+  [data-overview]:has(~ main [data-court-hero]) {
+    position: absolute;
+    inset-inline: 0;
+    > div > .text-muted {
+      color: #fff;
+    }
+    /* Filled in, because a painted line can run behind it. */
+    .btn {
+      border-color: rgb(255 255 255 / 0.75);
+      background: var(--court);
+      color: #fff;
+    }
+    .btn:hover {
+      background: color-mix(in srgb, #fff 12%, var(--court));
+    }
+    > div > :focus-visible,
+    summary:focus-visible {
+      outline-color: #fff;
+    }
+  }
+}
+
+/* Text and buttons that sit on the court. */
+.on-court {
+  color: #fff;
+}
+.on-court :is(.h1, .text-muted) {
+  color: inherit;
+}
+.on-court .btn {
+  border-color: rgb(255 255 255 / 0.75);
+  background: transparent;
+  color: #fff;
+}
+.on-court .btn:hover {
+  background: rgb(255 255 255 / 0.15);
+}
+.on-court .btn-primary {
+  border-color: #fff;
+  background: #fff;
+  color: #1d1d1f;
+}
+.on-court .btn-primary:hover {
+  background: #ececec;
+}
+.on-court :focus-visible {
+  outline-color: #fff;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .score-plates:hover > * {
+    transform-origin: 50% 0.4rem;
+    animation: plate-swing 2.2s ease-in-out;
+  }
+  .score-plates:hover > :last-child {
+    animation-delay: 60ms;
+  }
+}
+/* A pendulum that loses about half of its swing each time. */
+@keyframes plate-swing {
+  7% { transform: rotate(8deg); }
+  22% { transform: rotate(-4.2deg); }
+  37% { transform: rotate(2.2deg); }
+  52% { transform: rotate(-1.1deg); }
+  67% { transform: rotate(0.6deg); }
+  82% { transform: rotate(-0.3deg); }
+}

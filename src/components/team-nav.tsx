@@ -39,22 +39,24 @@ export function navItems(teamId: string) {
 
 const PENDING = "text-muted hover:text-foreground has-data-pending:bg-accent-soft has-data-pending:text-accent";
 const CURRENT = "bg-accent-soft font-semibold text-accent";
+const CURRENT_BALL = "font-semibold text-foreground pl-8";
 const TAB = "items-center rounded-full px-1.5 py-1.5 text-[0.8125rem] whitespace-nowrap @min-[22rem]:px-2.5 @min-[22rem]:text-sm @min-[39rem]:px-3 pointer-coarse:min-h-11";
 
 /** Sidebar navigation (desktop) and a one-line bar with a More menu (phones and tablets). */
-export function TeamNav({ teamId, variant }: { teamId: string; variant: "sidebar" | "bar" }) {
+export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "sidebar" | "bar"; /** Mark the current page in the sidebar with a tennis ball. */ ball?: boolean }) {
   const path = usePathname();
   const items = navItems(teamId).map((i) => ({ ...i, active: i.match ? i.match(path) : path.startsWith(i.href) }));
 
   if (variant === "sidebar") {
     return (
-      <nav aria-label="Team" className="space-y-0.5">
+      <nav aria-label="Team" className="relative space-y-0.5">
+        {ball && <NavBall at={items.findIndex((i) => i.active)} of={items.length} />}
         {items.map(({ href, label, active }) => (
           <Link
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={cn("flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[0.95rem] whitespace-nowrap pointer-coarse:min-h-11", active ? CURRENT : PENDING)}
+            className={cn("flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[0.95rem] whitespace-nowrap pointer-coarse:min-h-11", ball && "transition-[padding] duration-200 motion-reduce:transition-none", active ? (ball ? CURRENT_BALL : CURRENT) : PENDING)}
           >
             {label}
             <LinkPending />
@@ -115,5 +117,23 @@ export function TeamNav({ teamId, variant }: { teamId: string; variant: "sidebar
         </Menu>
       </div>
     </nav>
+  );
+}
+
+/** Rolls to the page that was picked. Navigation is used all day, so it doesn't bounce. */
+function NavBall({ at, of }: { at: number; of: number }) {
+  if (at < 0) return null;
+  const move = "transition-transform duration-200 ease-out motion-reduce:transition-none";
+  return (
+    <span
+      aria-hidden
+      className={cn("pointer-events-none absolute top-0 left-2.5 z-1 flex items-center", move)}
+      style={{ height: `calc((100% - ${(of - 1) * 0.125}rem) / ${of})`, transform: `translateY(calc(${at} * (100% + 0.125rem)))` }}
+    >
+      <svg viewBox="-7 -7 14 14" className={cn("size-3.5", move)} style={{ transform: `rotate(${at * 120}deg)` }}>
+        <circle r={6.4} fill="#dcef3a" stroke="#6d7a00" strokeWidth={0.8} />
+        <path d="M-5-4Q0 0-5 4M5-4Q0 0 5 4" fill="none" stroke="#fff" />
+      </svg>
+    </span>
   );
 }
