@@ -137,7 +137,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
             className="grid gap-2 *:w-full"
           />
           {activeFilters > 0 && (
-            <Link href={view === "calendar" ? `${base}?view=calendar` : base} className="text-link mt-2 inline-block">
+            <Link href={view === "calendar" ? `${base}?view=calendar` : base} className="btn btn-sm mt-3">
               Clear filters
             </Link>
           )}
@@ -157,7 +157,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         <section id="add-event" className="group-box space-y-4 py-5" aria-labelledby="add-title">
           <div className="flex items-center justify-between">
             <h2 id="add-title" className="h2">Add an event</h2>
-            <Link href={href({})} className="text-link">Close</Link>
+            <Link href={href({})} className="btn btn-sm">Close</Link>
           </div>
           <ActionForm action={createEventAction} className="space-y-4" resetOnSuccess>
             <input type="hidden" name="teamId" value={teamId} />
@@ -247,23 +247,23 @@ function EventRow({
   const answerDetail = [c.none ? `${c.none} no answer` : null, c.no ? `${c.no} out` : null].filter(Boolean).join(", ");
   return (
     <li id={`e-${e.id}`} className={cn("border-b border-line", e.status === "cancelled" && "text-muted")}>
-      <div className="flex items-start gap-4 py-4 @min-[48rem]:grid @min-[48rem]:grid-cols-[3.5rem_minmax(0,1fr)_9.5rem_7rem_14rem] @min-[48rem]:items-center @min-[48rem]:gap-x-6">
-        <div className="w-11 shrink-0 pt-0.5 text-center @min-[48rem]:w-auto">
+      <div className="flex items-start gap-4 py-4 @min-[56rem]:grid @min-[56rem]:grid-cols-[3.5rem_minmax(0,1fr)_8.5rem_7.5rem_18rem] @min-[56rem]:items-center @min-[56rem]:gap-x-5">
+        <div className="w-11 shrink-0 pt-0.5 text-center @min-[56rem]:w-auto">
           <div className="text-[11px] font-medium text-muted">{format(start, "MMM")}</div>
           <div className="font-display text-2xl leading-none font-medium">{format(start, "d")}</div>
           <div className="mt-0.5 text-[11px] text-muted">{format(start, "EEE")}</div>
         </div>
-        <div className="min-w-0 flex-1 @min-[48rem]:contents">
+        <div className="min-w-0 flex-1 @min-[56rem]:contents">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-              <div className={cn("min-w-0 font-semibold @min-[48rem]:font-medium", e.status === "cancelled" && "line-through")}>
+              <div className={cn("min-w-0 font-semibold @min-[56rem]:font-medium", e.status === "cancelled" && "line-through")}>
                 {eventName(e)}
                 {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
                 {e.kind !== "match" && e.title && <span className="font-normal text-muted"> · {KIND_LABEL[e.kind]}</span>}
                 {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
               </div>
               {lineupText && (
-                <span className={cn("text-xs @min-[48rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
+                <span className={cn("text-xs @min-[56rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
                   {lineupText}
                 </span>
               )}
@@ -274,21 +274,21 @@ function EventRow({
             </div>
             {warn && <div className="mt-1 text-xs text-no">{warn}</div>}
           </div>
-          <div className="mt-1.5 text-xs @min-[48rem]:mt-0 @min-[48rem]:text-sm">
+          <div className="mt-1.5 text-xs @min-[56rem]:mt-0 @min-[56rem]:text-sm">
             {e.capacity ? (
-              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[48rem]:block">
-                <span className="font-medium @min-[48rem]:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
-                <span className="text-muted @min-[48rem]:block">
-                  <span aria-hidden className="@min-[48rem]:hidden">· </span>
+              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[56rem]:block">
+                <span className="font-medium @min-[56rem]:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
+                <span className="text-muted @min-[56rem]:block">
+                  <span aria-hidden className="@min-[56rem]:hidden">· </span>
                   {full ? `Full${c.yes > e.capacity ? `, ${c.yes - e.capacity} waitlisted` : ""}` : `${e.capacity - c.yes} open`}
                 </span>
               </div>
             ) : asked || c.yes || c.no ? (
-              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[48rem]:block">
-                <span className="font-medium @min-[48rem]:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
+              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[56rem]:block">
+                <span className="font-medium @min-[56rem]:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
                 {answerDetail && (
-                  <span className="text-muted @min-[48rem]:block">
-                    <span aria-hidden className="@min-[48rem]:hidden">· </span>
+                  <span className="text-muted @min-[56rem]:block">
+                    <span aria-hidden className="@min-[56rem]:hidden">· </span>
                     {answerDetail}
                   </span>
                 )}
@@ -297,19 +297,19 @@ function EventRow({
               <span className="text-muted">Not asked yet</span>
             )}
           </div>
-          <div className={cn("hidden text-sm @min-[48rem]:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 @min-[48rem]:mt-0 @min-[48rem]:justify-end [&>a]:text-foreground">
+          <div className={cn("hidden text-sm @min-[56rem]:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 @min-[56rem]:mt-0 @min-[56rem]:justify-end">
             {e.kind === "match" && (
-              <Link href={`/teams/${teamId}/lineup/${e.id}`} className="text-link">
+              <Link href={`/teams/${teamId}/lineup/${e.id}`} className="btn btn-sm">
                 {past || lineup?.publishedAt || filled ? "Lineup" : "Build lineup"}
               </Link>
             )}
             {!past && e.status === "scheduled" && (
-              <Link href={`/teams/${teamId}/availability?event=${e.id}`} className="text-link">
+              <Link href={`/teams/${teamId}/availability?event=${e.id}`} className="btn btn-sm">
                 Availability
               </Link>
             )}
-            <Link href={editing ? closeHref : editHref} className="text-link" aria-expanded={editing}>
+            <Link href={editing ? closeHref : editHref} className="btn btn-sm" aria-expanded={editing}>
               {editing ? "Close" : "Edit"}
             </Link>
           </div>
@@ -359,7 +359,7 @@ function EventRow({
             <ActionForm action={deleteMatchAction} className="mt-3">
               <input type="hidden" name="teamId" value={teamId} />
               <input type="hidden" name="matchId" value={e.id} />
-              <SubmitButton className="text-sm text-no hover:underline">Delete event</SubmitButton>
+              <SubmitButton className="btn btn-sm text-no">Delete event</SubmitButton>
             </ActionForm>
           )}
         </div>

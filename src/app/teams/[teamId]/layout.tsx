@@ -106,7 +106,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
           <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
             <Logo href="/" />
           </div>
-          <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent">
+          <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent lg:backdrop-blur-none">
             <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:px-16 lg:pt-6">
               <div className="min-w-0 flex-1 lg:hidden">
                 <div className="flex">{switcher}</div>

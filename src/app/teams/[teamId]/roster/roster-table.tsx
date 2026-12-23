@@ -219,7 +219,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           </tbody>
         </table>
       </ScrollableTable>
-      <button type="button" className="text-link sm:hidden" aria-pressed={allColumns} onClick={() => setAllColumns((x) => !x)}>
+      <button type="button" className="btn btn-sm sm:hidden" aria-pressed={allColumns} onClick={() => setAllColumns((x) => !x)}>
         {allColumns ? "Show fewer columns" : "Compare ratings, wins and form"}
       </button>
     </div>

@@ -158,7 +158,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
 
           {selected && (
             <aside id="player-detail" tabIndex={-1} className="min-w-0 outline-none space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
-              <a href={`#p-${selected.p.id}`} className="text-link xl:hidden">
+              <a href={`#p-${selected.p.id}`} className="btn btn-sm xl:hidden">
                 Back to the list
               </a>
               <div className="flex items-start gap-3">
@@ -346,7 +346,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                     .join(" · ")}
                 </p>
               </div>
-              <Link href={`/teams/${teamId}/settings#elig-h`} className="text-link">
+              <Link href={`/teams/${teamId}/settings#elig-h`} className="btn btn-sm">
                 Edit rules in Settings
               </Link>
             </div>

@@ -130,7 +130,7 @@ export function NewTeamForm() {
             <button
               type="button"
               onClick={clearPaste}
-              className="text-sm text-muted hover:text-foreground hover:underline"
+              className="btn btn-sm"
             >
               Clear
             </button>
