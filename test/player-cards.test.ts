@@ -75,7 +75,7 @@ describe("the stack of cards", () => {
   });
 
   it("marks a chosen Yes with a check and a chosen No with a cross, and leaves If needed plain", () => {
-    const buttons = [...render([card("a")]).matchAll(/<button[^>]*aria-pressed="false"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+    const buttons = [...render([card("a")]).matchAll(/<button[^>]*aria-pressed="false"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].split(/<[^>]+>/).join("").trim());
     expect(buttons).toEqual(["✓ Yes", "If needed", "✕ No"]);
     // Only the chosen one shows its mark, and screen readers get the pressed state instead.
     expect(render([card("a")]).match(/<span aria-hidden="true" class="hidden in-aria-pressed:inline/g)).toHaveLength(2);
