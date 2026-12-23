@@ -15,7 +15,10 @@ import { resolveChampionshipRules } from "@/lib/eligibility";
 import { pendingBroadcasts } from "@/lib/broadcast";
 import { captainActions, countAnswers } from "@/lib/dashboard";
 import { AnswerMark, CONFIRMATION, ConfirmationIcon, EmptyState } from "@/components/kit";
+import { CourtScene } from "@/components/court";
+import { HeroBall } from "@/components/court-ball";
 import { captainOrRedirect } from "@/lib/auth";
+import { courtOf } from "@/lib/preferences";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
@@ -132,24 +135,34 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
   }
 
   const comingUp = upcoming.filter((e) => e.id !== nextMatch?.id).slice(0, 3);
+  const court = courtOf(captain);
   const played = stats.record.w + stats.record.l;
   const when = (d: Date) => format(inTz(d, tz), "EEE, MMM d");
 
   return (
     <div className="space-y-12">
       {nextMatch ? (
-        <header>
-          <p className="text-muted">
+        // The court goes from edge to edge and up behind the toolbar, and leaves room for its lines beside or below the text.
+        <header
+          data-court-hero={court ? "" : undefined}
+          className={court ? "on-court relative -mx-4 px-4 pt-6 pb-[128px] sm:-mx-6 sm:px-6 md:pt-10 md:pr-[min(420px,50%)] md:pb-12 lg:-mx-16 lg:pt-24 lg:pl-16" : undefined}
+        >
+          {court && (
+            <CourtScene court={court}>
+              <HeroBall court={court} />
+            </CourtScene>
+          )}
+          <p className="relative text-muted">
             Next match · {format(inTz(nextMatch.startsAt, tz), "EEEE, MMMM d")}
             {daysTo != null && ` · ${daysTo === 0 ? "today" : daysTo === 1 ? "tomorrow" : `in ${daysTo} days`}`}
           </p>
-          <h1 className="h1 mt-1">
-            {nextMatch.opponent}, {format(inTz(nextMatch.startsAt, tz), "h:mm a")}
+          <h1 className="h1 relative mt-1">
+            {nextMatch.opponent}, <span className="whitespace-nowrap">{format(inTz(nextMatch.startsAt, tz), "h:mm a")}</span>
           </h1>
-          <p className="mt-1 text-lg text-muted">
+          <p className="relative mt-1 text-lg text-muted">
             {[nextMatch.homeAway === "home" ? "Home" : "Away", nextMatch.venue, played ? `Season ${stats.record.w}–${stats.record.l}` : null].filter(Boolean).join(" · ")}
           </p>
-          <div className="mt-6 flex flex-wrap gap-2">
+          <div className="relative mt-6 flex flex-wrap gap-2">
             <Link href={`/teams/${teamId}/lineup/${nextMatch.id}`} className="btn-primary">
               {nmLineup?.publishedAt ? "Open lineup" : nmSlots.length ? "Finish lineup" : "Build lineup"}
             </Link>
@@ -167,7 +180,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         </header>
       )}
 
-      <div className="grid grid-cols-1 gap-12 xl:grid-cols-2 xl:gap-14">
+      <div className="grid max-w-[1112px] grid-cols-1 gap-12 xl:grid-cols-2 xl:gap-14">
         <div className="space-y-10">
           <section aria-labelledby="needs">
             <h2 id="needs" className="h2 mb-2">Needs you</h2>

@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { ArrowLeft, Check, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 import { saveColorModeAction, saveMyNameAction, saveThemeAction } from "@/app/actions";
+import { CourtStrip } from "@/components/court";
 import { ActionForm, SubmitButton } from "@/components/forms";
+import { WhimsyToggle } from "@/components/whimsy-toggle";
 import { COLOR_MODES, THEMES, type ColorMode, type Theme } from "@/db/schema";
 import { userOrRedirect } from "@/lib/auth";
+import { PLACES } from "@/lib/courts";
 
 export const metadata = { title: "Preferences · Line Call Club" };
 
@@ -11,15 +14,6 @@ const colorModes: Record<ColorMode, { label: string; Icon: LucideIcon }> = {
   light: { label: "Light", Icon: Sun },
   dark: { label: "Dark", Icon: Moon },
   system: { label: "Follow system", Icon: Monitor },
-};
-
-const names: Record<Theme, string> = {
-  quiet: "Quiet",
-  grass: "Grass",
-  clay: "Clay",
-  hardcourt: "Hardcourt",
-  lagoon: "Lagoon",
-  wisteria: "Wisteria",
 };
 
 export default async function Preferences() {
@@ -78,7 +72,7 @@ export default async function Preferences() {
       <section className="card" aria-labelledby="theme-heading">
         <h2 id="theme-heading" className="h2">Theme</h2>
         <p className="muted mt-1 mb-5">
-          Applies across all your teams and devices
+          Applies across all your teams and devices, with the big tour stops in season order
         </p>
         <ActionForm action={saveThemeAction}>
           <div role="group" aria-labelledby="theme-heading" className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
@@ -91,9 +85,9 @@ export default async function Preferences() {
                   pressed={theme === user.theme}
                   className="cursor-pointer rounded-2xl border border-line p-2 text-left hover:border-accent aria-pressed:border-accent aria-pressed:ring-1 aria-pressed:ring-accent disabled:cursor-wait"
                 >
-                  <CourtPreview theme={theme} />
+                  <CourtPreview theme={theme} whimsy={user.whimsy} />
                   <span className="flex items-center justify-between gap-1 px-1.5 pt-2.5 pb-1 text-sm font-semibold">
-                    {names[theme]}
+                    {theme === "quiet" ? "Quiet" : PLACES[theme].name}
                     <span className="hidden rounded-full bg-accent p-0.5 text-background in-aria-pressed:block">
                       <Check aria-hidden className="size-3.5" strokeWidth={3} />
                     </span>
@@ -103,18 +97,33 @@ export default async function Preferences() {
             })}
           </div>
         </ActionForm>
+        {user.theme !== "quiet" && <WhimsyToggle disabled={!user.whimsy} />}
       </section>
     </div>
   );
 }
 
-function CourtPreview({ theme }: { theme: Theme }) {
+function CourtPreview({ theme, whimsy }: { theme: Theme; whimsy: boolean }) {
+  if (whimsy && theme !== "quiet") {
+    return (
+      <div data-theme={theme}>
+        <CourtStrip court={theme} className="aspect-[180/96] rounded-lg" />
+      </div>
+    );
+  }
+  const { surround, ground } = plainColors(theme);
   return (
-    <svg aria-hidden data-theme={theme} viewBox="0 0 180 96" className="w-full rounded-lg bg-accent-soft">
+    <svg aria-hidden data-theme={theme} viewBox="0 0 180 96" className={`w-full rounded-lg ${surround}`}>
       <g stroke="var(--background)" strokeWidth="1.5">
-        <rect x="18" y="15" width="144" height="66" fill="var(--accent)" />
+        <rect x="18" y="15" width="144" height="66" className={ground} />
         <path d="M18 23H162 M18 73H162 M51 23V73 M129 23V73 M51 48H129 M90 11V85" />
       </g>
     </svg>
   );
+}
+
+/** Without the court, a clay theme is mostly its accent, so both show where they differ. */
+function plainColors(theme: Theme) {
+  if (theme === "quiet" || theme === "grass" || theme === "clay") return { surround: "bg-accent-soft", ground: "fill-accent" };
+  return PLACES[theme].surface === "clay" ? { surround: "bg-accent", ground: "fill-(--court)" } : { surround: "bg-(--court-2)", ground: "fill-(--court)" };
 }

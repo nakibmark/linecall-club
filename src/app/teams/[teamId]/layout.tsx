@@ -6,13 +6,16 @@ import { ChevronsUpDown, Inbox, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { membership, team } from "@/db/schema";
 import { captainOrRedirect } from "@/lib/auth";
+import { courtOf } from "@/lib/preferences";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { getTeam, getTeamStats } from "@/lib/team-data";
 import { demoPlayerViewAction } from "@/app/actions";
 import { AccountMenu } from "@/components/account-menu";
+import { ScorePlates } from "@/components/court";
 import { Logo } from "@/components/logo";
 import { Menu } from "@/components/menu";
 import { TeamFrameSkeleton } from "@/components/skeleton";
+import { TeamHeader } from "@/components/team-header";
 import { TeamNav } from "@/components/team-nav";
 
 /** The frame needs the signed-in captain and the team, so a cold open shows its outline first. */
@@ -39,6 +42,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   ]);
   if (!t) notFound();
   const subtitle = `USTA ${t.level.toFixed(1)} ${t.gender === "men" ? "Men" : "Women"}`;
+  const court = courtOf(user);
   const role = myTeams.find((x) => x.team.id === t.id)?.role ?? "captain";
 
   const switcher = (
@@ -70,15 +74,15 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   );
 
   return (
-    <div data-theme={user.theme} data-color-mode={user.colorMode} data-team-frame className="flex min-h-screen">
+    <div data-theme={user.theme} data-color-mode={user.colorMode} data-whimsy={!!court || undefined} data-team-frame className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) px-4 py-6 lg:flex">
         <div className="px-2.5">
           <Logo href="/" />
         </div>
         {switcher}
-        <TeamNav teamId={t.id} variant="sidebar" />
+        <TeamNav teamId={t.id} variant="sidebar" ball={!!court} />
         <Suspense>
-          <SeasonRecord teamId={t.id} />
+          <SeasonRecord teamId={t.id} plates={!!court} />
         </Suspense>
       </aside>
 
@@ -95,60 +99,66 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
             </form>
           </div>
         )}
-        {/* Above lg the sidebar has the wordmark. Below it, the wordmark scrolls away and
-            only the toolbar and tabs stay: 6rem in all, or just the toolbar on a short
-            screen. globals.css keeps the same room clear when something scrolls into view. */}
-        <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
-          <Logo href="/" />
-        </div>
-        <header className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent">
-          <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:px-16 lg:pt-6">
-            <div className="min-w-0 flex-1 lg:hidden">
-              <div className="flex">{switcher}</div>
-            </div>
-            <div className="hidden min-w-0 flex-1 truncate text-sm text-muted lg:block">
-              {[t.league, t.flight].filter(Boolean).join(" · ") || subtitle}
-            </div>
-            <Link href={`/teams/${t.id}/schedule?add=match#add-event`} className="btn shrink-0 px-3 sm:px-4">
-              <Plus aria-hidden className="h-4 w-4" />
-              <span className="sm:hidden">
-                Add<span className="sr-only"> event</span>
-              </span>
-              <span className="hidden sm:inline">New event</span>
-            </Link>
-            {outboxAllowedFor(user.email) && (
-              <Link href="/dev/outbox" className="btn hidden px-2.5 sm:inline-flex" title="Outbox: messages that would have been sent">
-                <Inbox aria-hidden className="h-4 w-4" />
-                <span className="sr-only">Outbox</span>
-              </Link>
-            )}
-            <AccountMenu name={user.name} role={role} outbox={outboxAllowedFor(user.email)} />
+        <div className="relative flex flex-1 flex-col">
+          {/* Above lg the sidebar has the wordmark. Below it, the wordmark scrolls away and
+              only the toolbar and tabs stay: 6rem in all, or just the toolbar on a short
+              screen. globals.css keeps the same room clear when something scrolls into view. */}
+          <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
+            <Logo href="/" />
           </div>
-        </header>
-        <div className="sticky top-13 z-19 border-b border-line bg-background/95 pb-1.5 backdrop-blur lg:hidden short:static short:z-auto">
-          <TeamNav teamId={t.id} variant="bar" />
+          <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent">
+            <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:px-16 lg:pt-6">
+              <div className="min-w-0 flex-1 lg:hidden">
+                <div className="flex">{switcher}</div>
+              </div>
+              <div className="hidden min-w-0 flex-1 truncate text-sm text-muted lg:block">
+                {[t.league, t.flight].filter(Boolean).join(" · ") || subtitle}
+              </div>
+              <Link href={`/teams/${t.id}/schedule?add=match#add-event`} className="btn shrink-0 px-3 sm:px-4">
+                <Plus aria-hidden className="h-4 w-4" />
+                <span className="sm:hidden">
+                  Add<span className="sr-only"> event</span>
+                </span>
+                <span className="hidden sm:inline">New event</span>
+              </Link>
+              {outboxAllowedFor(user.email) && (
+                <Link href="/dev/outbox" className="btn hidden px-2.5 sm:inline-flex" title="Outbox: messages that would have been sent">
+                  <Inbox aria-hidden className="h-4 w-4" />
+                  <span className="sr-only">Outbox</span>
+                </Link>
+              )}
+              <AccountMenu name={user.name} role={role} outbox={outboxAllowedFor(user.email)} />
+            </div>
+          </TeamHeader>
+          <div className="sticky top-13 z-19 border-b border-line bg-background/95 pb-1.5 backdrop-blur lg:hidden short:static short:z-auto">
+            <TeamNav teamId={t.id} variant="bar" />
+          </div>
+          <main id="main" className="w-full max-w-[1240px] flex-1 space-y-10 px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
+            {children}
+          </main>
         </div>
-        <main id="main" className="w-full max-w-[1240px] flex-1 space-y-10 px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
-          {children}
-        </main>
       </div>
     </div>
   );
 }
 
-async function SeasonRecord({ teamId }: { teamId: string }) {
+async function SeasonRecord({ teamId, plates }: { teamId: string; plates: boolean }) {
   const { record, perMatch } = await getTeamStats(teamId);
   const played = record.w + record.l;
   const total = perMatch.length;
   return (
     <div className="mt-auto px-2.5 text-sm">
-      <div className="text-muted">Season</div>
+      <div className="text-muted">{plates && played ? "Season, won and lost" : "Season"}</div>
       {played ? (
         <>
-          <div className="mt-0.5 text-2xl font-semibold tracking-tight">
-            {record.w}–{record.l}
-          </div>
-          <div className="text-xs text-muted">
+          {plates ? (
+            <ScorePlates won={record.w} lost={record.l} />
+          ) : (
+            <div className="mt-0.5 text-2xl font-semibold tracking-tight">
+              {record.w}–{record.l}
+            </div>
+          )}
+          <div className={`text-xs text-muted ${plates ? "mt-3" : ""}`}>
             Lines {record.linesWon}–{record.linesLost} · {played} of {total} played
           </div>
         </>

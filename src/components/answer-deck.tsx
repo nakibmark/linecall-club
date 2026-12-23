@@ -3,8 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Response } from "@/db/schema";
 import { AnswerQueue, DECK_COOKIE, deckOrder, postAnswer, type DeckState } from "@/lib/answer-deck";
+import type { Court } from "@/lib/courts";
 import { needsCaptain, spotNote, type PlayerSpot } from "@/lib/player-spot";
 import { CHOICE, Tick } from "./choice";
+import { CourtStrip } from "./court";
+import { CallBall } from "./court-ball";
 import { cn } from "./kit";
 import { MiniMonth } from "./mini-month";
 
@@ -23,15 +26,18 @@ export type AnswerCard = {
   spot?: PlayerSpot | null;
 };
 
+/** Each answer's words, and the mark it gets once it's chosen. "If needed" is long enough without one. */
 const CHOICES = [
-  ["yes", "Yes"],
-  ["maybe", "If needed"],
-  ["no", "No"],
-] as const satisfies readonly (readonly [Response, string])[];
-const LABEL = Object.fromEntries(CHOICES) as Record<Response, string>;
+  ["yes", "Yes", "✓"],
+  ["maybe", "If needed", null],
+  ["no", "No", "✕"],
+] as const satisfies readonly (readonly [Response, string, string | null])[];
+const LABEL = Object.fromEntries(CHOICES.map(([value, label]) => [value, label])) as Record<Response, string>;
 
 /** How long an answered card stays put. Short, to keep up with someone answering several in a row. */
 const HOLD_MS = 350;
+/** With a court, long enough to see where the ball lands. Tapping the answer again goes on right away. */
+const HOLD_BALL_MS = 1000;
 /**
  * An answer tapped in an email shows up here for the first time, on a page the
  * player is still taking in. Its card stays this long after the answer is saved.
@@ -87,6 +93,7 @@ export function AnswerDeck({
   start,
   tap,
   missed,
+  court,
   children,
 }: {
   token: string;
@@ -98,6 +105,8 @@ export function AnswerDeck({
   tap?: { id: string; to: Response };
   /** That link was for an event that can't be answered anymore. */
   missed?: boolean;
+  /** Draw each card with a court, and the answer as a line call. */
+  court?: Court | null;
   /** Shown between the stack and the events answered before. */
   children?: React.ReactNode;
 }) {
@@ -151,6 +160,8 @@ export function AnswerDeck({
       queue.ask(id, line);
       return;
     }
+    const again = leaving?.id === id && answerOf(byId.get(id)!) === to;
+    const hold = !court || reducedMotion() ? HOLD_MS : again ? 0 : HOLD_BALL_MS;
     queue.put(id, to, answerOf(byId.get(id)!), givingUp);
     setLast(id);
     if (!order.includes(id)) return;
@@ -159,7 +170,7 @@ export function AnswerDeck({
     setFront(id);
     // With nothing left to bring up, the card stays with its answer showing.
     // So does one that says to check with the captain, until they tap Next.
-    setLeaving(othersWait(id) && !needsCaptain(spotOf(byId.get(id)!), to) ? { id, hold: HOLD_MS, untilSaved: false } : null);
+    setLeaving(othersWait(id) && !needsCaptain(spotOf(byId.get(id)!), to) ? { id, hold, untilSaved: false } : null);
   }
 
   /** Leave an answered card as it is and go on to one that's waiting. */
@@ -361,9 +372,9 @@ export function AnswerDeck({
       />
     ) : (
       <div data-answers role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={still} className={ANSWERS}>
-        {CHOICES.map(([value, label]) => (
+        {CHOICES.map(([value, label, mark]) => (
           <button key={value} type="button" aria-pressed={answerOf(c) === value} onClick={() => answer(c.id, value)} className={cn(size, CHOICE)}>
-            {tick && <Tick />} {label}
+            {tick && mark && <Tick mark={mark} />} {label}
           </button>
         ))}
       </div>
@@ -459,8 +470,13 @@ export function AnswerDeck({
                   (expanded || depth <= VISIBLE_BEHIND) && "shadow-[0_1px_2px_rgb(0_0_0/0.04),0_10px_24px_-14px_rgb(0_0_0/0.25)]",
                 )}
               >
-                {/* On a short screen the answers come right after this, so it keeps its height from card to card. */}
-                <div className="short:mb-2 short:min-h-25 [@media(max-height:500px)]:min-h-0">
+                {court && (
+                  <CourtStrip court={court} className="-mx-5 -mt-5 mb-4 h-34 shrink-0 rounded-t-[15px] short:mb-3 short:h-14 [@media(max-height:500px)]:hidden">
+                    <CallBall court={court} answer={answerOf(c)} arriving={c.id === counted?.id} />
+                  </CourtStrip>
+                )}
+                {/* Where the answers come right after this, it keeps its height from card to card. */}
+                <div className="answers-first:mb-2 answers-first:min-h-25 [@media(max-height:500px)]:min-h-0">
                   <div className="flex items-baseline justify-between gap-3">
                     <h2 id={`date-${c.id}`} className="font-display text-[1.4rem] leading-snug font-medium tracking-[-0.01em]">
                       {c.date}
@@ -479,9 +495,9 @@ export function AnswerDeck({
                   // From this one on, so events on the same day take turns.
                   others={[...inDeck.slice(i + 1), ...inDeck.slice(0, i)].map((o) => ({ id: o.id, day: o.day, label: `${o.date}, ${o.name}` }))}
                   onPick={(id) => show(c.id, id)}
-                  className="mt-3 mb-1 short:order-last short:mb-0"
+                  className="mt-3 mb-1 answers-first:order-last answers-first:mb-0"
                 />
-                <div className="mt-auto pt-1 short:mt-0">{choices(c, "min-h-14 rounded-2xl px-1 text-[0.95rem] max-[22rem]:text-sm", true, isFront && landing && !expanded)}</div>
+                <div className="mt-auto pt-1 answers-first:mt-0">{choices(c, "min-h-14 rounded-2xl px-1 text-[0.95rem] max-[22rem]:text-sm", true, isFront && landing && !expanded)}</div>
               </li>
             );
           })}

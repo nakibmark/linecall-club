@@ -59,6 +59,28 @@ describe("the stack of cards", () => {
     expect(html).not.toContain("all set");
   });
 
+  it("draws a court on each card only when there is one, with the ball where the answer is", () => {
+    const withCourt = (cards: AnswerCard[]) =>
+      renderToStaticMarkup(createElement(AnswerDeck, { token: "t", first: "Dana", cards, start: restoreDeck(undefined, cards), court: "clay" }));
+    expect(render([card("a"), card("b")])).not.toContain("court-line");
+    const waiting = withCourt([card("a"), card("b")]);
+    expect(waiting.match(/court-line/g)).toHaveLength(2);
+    // No answer, no ball. The court says nothing that the buttons don't.
+    expect(waiting.match(/visibility:hidden/g)).toHaveLength(2);
+    expect(waiting).toMatch(/<div aria-hidden="true" class="[^"]*bg-\(--court\)/);
+    const place = (answer: AnswerCard["answer"]) => Number(withCourt([card("a", answer)]).match(/data-ball[^>]*translate\((-?[\d.]+)px/)?.[1]);
+    expect(place("yes")).toBeGreaterThan(30);
+    expect(Math.abs(place("maybe"))).toBeLessThan(12);
+    expect(place("no")).toBeLessThan(-30);
+  });
+
+  it("marks a chosen Yes with a check and a chosen No with a cross, and leaves If needed plain", () => {
+    const buttons = [...render([card("a")]).matchAll(/<button[^>]*aria-pressed="false"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+    expect(buttons).toEqual(["✓ Yes", "If needed", "✕ No"]);
+    // Only the chosen one shows its mark, and screen readers get the pressed state instead.
+    expect(render([card("a")]).match(/<span aria-hidden="true" class="hidden in-aria-pressed:inline/g)).toHaveLength(2);
+  });
+
   it("fits its words to what is left", () => {
     expect(render([card("a", null, false), card("b")])).toContain("2 events left to answer");
     const one = render([card("a", null, false)]);

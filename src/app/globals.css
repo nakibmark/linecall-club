@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./court/court.css";
 
 @custom-variant dark {
   &:where([data-color-mode="dark"], [data-color-mode="dark"] *) {
@@ -19,6 +20,24 @@
 @custom-variant short {
   @media (max-height: 640px) and (max-device-height: 700px), (max-height: 640px) and (pointer: fine), (max-height: 500px) {
     @slot;
+  }
+}
+
+/* A theme that comes with its court. See court/court.css. */
+@custom-variant whimsy (&:where([data-whimsy], [data-whimsy] *));
+
+/*
+ * Where a player card's month goes below its answers, so the answers fit on
+ * the screen: on short screens, and on every phone when the card has a court.
+ */
+@custom-variant answers-first {
+  @media (max-height: 640px) and (max-device-height: 700px), (max-height: 640px) and (pointer: fine), (max-height: 500px) {
+    @slot;
+  }
+  @media (max-height: 860px), (max-width: 30rem) {
+    &:where([data-whimsy] *) {
+      @slot;
+    }
   }
 }
 
@@ -63,12 +82,7 @@
   --sidebar: transparent;
 }
 
-/* Account layouts and the little courts in Preferences use the same palette. */
-[data-theme="grass"] { --accent: #11653e; }
-[data-theme="clay"] { --accent: #a14016; }
-[data-theme="hardcourt"] { --accent: #1855ad; }
-[data-theme="lagoon"] { --accent: #00666d; }
-[data-theme="wisteria"] { --accent: #7340a2; }
+/* The other themes are in court/court.css. */
 
 :root:has([data-color-mode="dark"]),
 :root:has([data-color-mode="dark"]) [data-theme="quiet"] {
@@ -93,12 +107,6 @@
   --sidebar: transparent;
 }
 
-:root:has([data-color-mode="dark"]) [data-theme="grass"] { --accent: #78dba2; }
-:root:has([data-color-mode="dark"]) [data-theme="clay"] { --accent: #ffa375; }
-:root:has([data-color-mode="dark"]) [data-theme="hardcourt"] { --accent: #90baff; }
-:root:has([data-color-mode="dark"]) [data-theme="lagoon"] { --accent: #5fd4d9; }
-:root:has([data-color-mode="dark"]) [data-theme="wisteria"] { --accent: #c9a5ff; }
-
 @media (prefers-color-scheme: dark) {
   :root:not(:has([data-color-mode="light"])),
   :root:not(:has([data-color-mode="light"])) [data-theme="quiet"] {
@@ -122,12 +130,6 @@
     --ball: #ececea;
     --sidebar: transparent;
   }
-
-  :root:not(:has([data-color-mode="light"])) [data-theme="grass"] { --accent: #78dba2; }
-  :root:not(:has([data-color-mode="light"])) [data-theme="clay"] { --accent: #ffa375; }
-  :root:not(:has([data-color-mode="light"])) [data-theme="hardcourt"] { --accent: #90baff; }
-  :root:not(:has([data-color-mode="light"])) [data-theme="lagoon"] { --accent: #5fd4d9; }
-  :root:not(:has([data-color-mode="light"])) [data-theme="wisteria"] { --accent: #c9a5ff; }
 }
 
 [data-theme]:not([data-theme="quiet"]) {

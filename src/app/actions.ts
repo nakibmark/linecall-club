@@ -77,7 +77,7 @@ import { saveLineResults } from "@/lib/results";
 import { deleteEvent, updateEvent } from "@/lib/schedule";
 import { hasPlaceholderName, importRoster, saveMember, setOwnName } from "@/lib/people";
 import { playStyleInput } from "@/lib/play-style";
-import { setAccountColorMode, setAccountTheme } from "@/lib/preferences";
+import { setAccountColorMode, setAccountTheme, setAccountWhimsy } from "@/lib/preferences";
 import {
   eligibilityStatusSchema,
   lineCompletionSchema,
@@ -164,6 +164,13 @@ export async function saveThemeAction(_: FormState, fd: FormData): Promise<FormS
 export async function saveColorModeAction(_: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
   const result = await setAccountColorMode(await getDb(), user, fd.get("colorMode"));
+  if (!result.error) refresh();
+  return result;
+}
+
+export async function saveWhimsyAction(disabled: boolean): Promise<FormState> {
+  const user = await requireUser();
+  const result = await setAccountWhimsy(await getDb(), user, typeof disabled === "boolean" ? !disabled : disabled);
   if (!result.error) refresh();
   return result;
 }

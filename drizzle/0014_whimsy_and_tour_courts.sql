@@ -1,0 +1,3 @@
+ALTER TABLE "person" DROP CONSTRAINT "person_theme_valid";--> statement-breakpoint
+ALTER TABLE "person" ADD COLUMN "whimsy" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+ALTER TABLE "person" ADD CONSTRAINT "person_theme_valid" CHECK ("person"."theme" in ('quiet', 'hardcourt', 'wisteria', 'lagoon', 'montecarlo', 'madrid', 'rome', 'clay', 'grass', 'toronto', 'cincinnati', 'newyork', 'shanghai', 'ladefense'));

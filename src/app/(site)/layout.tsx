@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import type { Person } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import { courtOf } from "@/lib/preferences";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { AccountMenu } from "@/components/account-menu";
 import { Logo } from "@/components/logo";
@@ -24,7 +25,7 @@ async function SignedInFrame({ children }: { children: React.ReactNode }) {
 
 function Frame({ user, children }: { user: Person | null; children?: React.ReactNode }) {
   return (
-    <div data-theme={user?.theme} data-color-mode={user?.colorMode} className="flex flex-1 flex-col">
+    <div data-theme={user?.theme} data-color-mode={user?.colorMode} data-whimsy={!!courtOf(user) || undefined} className="flex flex-1 flex-col">
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 px-4 py-3">
           <Logo />
