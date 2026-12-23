@@ -65,7 +65,7 @@ export async function calendarFeed(db: DB, token: string, now = new Date()) {
     const details = [
       playing && `You’re playing ${line}`,
       mine && !playing && (publishedAt
-        ? "You’re not in the lineup but could get called up as an alternate"
+        ? "You’re not in the lineup, but you could get called up as an alternate"
         : `${said}, but the lineup isn’t out yet`),
       personal && !mine && response === "maybe" && said,
       playing && partner && `Partner: ${partner}`,

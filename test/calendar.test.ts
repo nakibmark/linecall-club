@@ -176,7 +176,7 @@ describe("calendar snapshots", () => {
       await recordResponse(db, { matchId: m.id, personId, response, source: "web" });
       const alternate = await read();
       expect(alternate).toContain("SUMMARY:ALTERNATE · ");
-      expect(alternate).toContain("DESCRIPTION:You’re not in the lineup but could get called up as an alternate");
+      expect(alternate).toContain("DESCRIPTION:You’re not in the lineup\\, but you could get called up as an alternate");
       for (const detail of ["PLAYING", "Partner", "Confirmed", "Awaiting confirmation"]) expect(alternate).not.toContain(detail);
     }
     await publishLineup(db, m.id, slots, now);
