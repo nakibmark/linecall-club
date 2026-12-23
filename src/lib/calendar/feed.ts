@@ -58,7 +58,7 @@ export async function calendarFeed(db: DB, token: string, now = new Date()) {
     const mine = personal && m.kind === "match";
     const playing = mine && line !== null && confirmation !== "declined";
     // First in the title, because phones cut off the end.
-    const place = !mine ? null : playing ? `Playing ${line}` : publishedAt ? "Alternate" : "No lineup yet";
+    const place = !mine ? null : playing ? `PLAYING ${line}` : publishedAt ? "ALTERNATE" : "No lineup yet";
     const home = m.kind === "match" && m.homeAway === "home";
     const fee = formatPrice(m.priceCents) ?? (home && settings.matchFee ? `$${settings.matchFee}` : null);
     const said = `You said ${response === "maybe" ? "if needed" : "yes"}`;
