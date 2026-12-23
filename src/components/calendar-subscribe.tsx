@@ -11,7 +11,7 @@ const options: Record<CalendarScope, [string, string]> = {
   matches: ["Matches only", "Home and away matches for this team"],
   other: ["Practices & other events", "Practices, clinics, and social events"],
   "all-teams": ["All teams I captain", "Every event across the teams you captain or co-captain"],
-  personal: ["My schedule", "Matches you’re listed for plus events you said yes to (declined matches drop off)"],
+  personal: ["My schedule", "Everything you said yes or if needed to, with matches marked as playing or alternate once the lineup is out"],
   "player-team": ["Team schedule", "Every team event, even when you aren’t playing"],
 };
 

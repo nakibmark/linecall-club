@@ -22,7 +22,7 @@ export async function calendarFeed(db: DB, token: string, now = new Date()) {
   const title = scope === "all-teams" ? "Line Call Club" : teams[0].teamName;
 
   // Keep events from the subscription onwards, including completed matches.
-  // A cancellation, removal or decline disappears from the next full snapshot.
+  // A cancellation or decline disappears from the next full snapshot.
   const rows = await db.select({
     event: {
       id: match.id, teamId: match.teamId, kind: match.kind, title: match.title, opponent: match.opponent,
@@ -31,7 +31,7 @@ export async function calendarFeed(db: DB, token: string, now = new Date()) {
     },
     teamName: team.name, settings: team.settings, homeVenue: team.homeVenue,
     line: lineupSlot.line, confirmation: lineupSlot.confirmation, partner: person.name,
-    publishedAt: lineup.publishedAt, answeredAt: availability.respondedAt,
+    publishedAt: lineup.publishedAt, answeredAt: availability.respondedAt, response: availability.response,
   }).from(match)
     .innerJoin(team, eq(match.teamId, team.id))
     .leftJoin(availability, and(eq(availability.matchId, match.id), eq(availability.personId, personId)))
@@ -46,18 +46,27 @@ export async function calendarFeed(db: DB, token: string, now = new Date()) {
       or(gte(match.startsAt, since), gt(match.endsAt, since)),
       scope === "matches" ? eq(match.kind, "match") : undefined,
       scope === "other" ? ne(match.kind, "match") : undefined,
+      // Anyone available stays on the calendar when the lineup leaves them out: they may be called up.
       personal ? or(
         and(eq(match.kind, "match"), ne(lineupSlot.confirmation, "declined")),
-        and(ne(match.kind, "match"), eq(availability.response, "yes")),
+        inArray(availability.response, ["yes", "maybe"]),
       ) : undefined,
     )).orderBy(asc(match.startsAt), asc(match.id));
 
   const base = appUrl();
-  const events = rows.map(({ event: m, teamName, settings, homeVenue, line, confirmation, partner, publishedAt, answeredAt }): CalendarEvent => {
-    const playing = personal && m.kind === "match";
+  const events = rows.map(({ event: m, teamName, settings, homeVenue, line, confirmation, partner, publishedAt, answeredAt, response }): CalendarEvent => {
+    const mine = personal && m.kind === "match";
+    const playing = mine && line !== null && confirmation !== "declined";
+    // First in the title, because phones cut off the end.
+    const place = !mine ? null : playing ? `PLAYING ${line}` : publishedAt ? "ALTERNATE" : "No lineup yet";
     const home = m.kind === "match" && m.homeAway === "home";
     const fee = formatPrice(m.priceCents) ?? (home && settings.matchFee ? `$${settings.matchFee}` : null);
     const details = [
+      playing && `You’re in the lineup at ${line}`,
+      mine && !playing && (publishedAt
+        ? "You’re not in the lineup. You’re an alternate, so your captain may call you up"
+        : "The lineup isn’t out yet, so you don’t have a spot yet"),
+      personal && !playing && `You said ${response === "maybe" ? "if needed" : "yes"}`,
       playing && partner && `Partner: ${partner}`,
       playing && (confirmation === "confirmed" ? "Confirmed" : "Awaiting confirmation"),
       fee && `Fee: ${fee}`,
@@ -65,7 +74,7 @@ export async function calendarFeed(db: DB, token: string, now = new Date()) {
     const captain = !personal && scope !== "player-team";
     return {
       id: m.id,
-      summary: `${teamName} · ${eventLine(m)}${playing ? ` — ${line}` : ""}`,
+      summary: [place, teamName, eventLine(m)].filter(Boolean).join(" · "),
       startsAt: m.startsAt, endsAt: m.endsAt,
       updatedAt: personal
         ? new Date(Math.max(m.updatedAt.getTime(), publishedAt?.getTime() ?? 0, answeredAt?.getTime() ?? 0))

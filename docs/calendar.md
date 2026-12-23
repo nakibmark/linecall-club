@@ -7,7 +7,13 @@ Open **Subscribe to calendar**, choose a schedule and select **Create private li
 | Open **Schedule & Matches**. Choose this team, just matches, practices and other events, or all teams you captain or co-captain. | Open a new availability request and scroll below the first question. Choose **My schedule** or **Team schedule**. No sign-in is needed. |
 | ![Captain choosing the team schedule](images/calendar-captain.png) | ![Player choosing a personal schedule](images/calendar-player.png) |
 
-**My schedule** includes published matches where you have a spot, even while confirmation is pending. Declining or being taken off the lineup removes the match. Saying yes to a match is not enough to reserve a spot. Practices, clinics and socials appear when you say yes.
+**My schedule** includes everything you answered **Yes** or **If needed**. Each match title starts with where you stand:
+
+- **No lineup yet**: the captain hasn’t published a lineup, so you don’t have a spot yet.
+- **PLAYING D1**: you’re in the published lineup at that line, even while confirmation is pending.
+- **ALTERNATE**: the lineup is out without you. The match stays because you may be called up.
+
+Answering **No** or giving up your spot removes the event.
 
 Older availability links still work for replies. Ask your captain for a fresh availability request if the calendar option is missing.
 
