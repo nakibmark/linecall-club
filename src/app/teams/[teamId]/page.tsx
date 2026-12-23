@@ -202,9 +202,9 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
 
           {nextMatch && nm && (
             <section aria-labelledby="who">
-              <div className="mb-3 flex items-baseline justify-between gap-2">
+              <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 id="who" className="h2">Who can play</h2>
-                <Link href={`/teams/${teamId}/availability?event=${nextMatch.id}`} className="text-link">
+                <Link href={`/teams/${teamId}/availability?event=${nextMatch.id}`} className="btn btn-sm">
                   All answers
                 </Link>
               </div>
@@ -233,11 +233,11 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         <div className="space-y-10">
           {nextMatch && (
             <section aria-labelledby="lineup">
-              <div className="mb-1 flex items-baseline justify-between gap-2">
+              <div className="mb-1 flex items-center justify-between gap-2">
                 <h2 id="lineup" className="h2">
                   Lineup{nmLineup?.publishedAt ? "" : nmSlots.length ? ", draft" : ""}
                 </h2>
-                <Link href={`/teams/${teamId}/lineup/${nextMatch.id}`} className="text-link">
+                <Link href={`/teams/${teamId}/lineup/${nextMatch.id}`} className="btn btn-sm">
                   Open builder
                 </Link>
               </div>
@@ -282,9 +282,9 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
           )}
 
           <section aria-labelledby="coming">
-            <div className="mb-1 flex items-baseline justify-between gap-2">
+            <div className="mb-1 flex items-center justify-between gap-2">
               <h2 id="coming" className="h2">Coming up</h2>
-              <Link href={`/teams/${teamId}/schedule`} className="text-link">
+              <Link href={`/teams/${teamId}/schedule`} className="btn btn-sm">
                 Schedule
               </Link>
             </div>

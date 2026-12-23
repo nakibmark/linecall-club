@@ -202,7 +202,7 @@ export function Composer({
         )}
       </ActionForm>
       {!review && (
-        <Link href={closeHref} className="text-link mt-3 inline-block">
+        <Link href={closeHref} className="btn mt-3">
           Cancel
         </Link>
       )}

@@ -39,7 +39,7 @@ export function NotesForm({ teamId, personId, name, notes }: { teamId: string; p
         {unsaved && (
           <>
             <span className="text-sm font-medium">Not saved yet</span>
-            <button type="button" className="text-link" onClick={() => setText(notes)}>
+            <button type="button" className="btn" onClick={() => setText(notes)}>
               Discard<span className="sr-only"> changes to notes on {name}</span>
             </button>
           </>

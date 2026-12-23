@@ -317,6 +317,10 @@ html:has(dialog:modal) {
     background-size: 0.3rem 0.3rem;
     background-repeat: no-repeat;
   }
+  /* Safari on iPhone and iPad adds the padding of its own date fields to their width, so they run into the next one. */
+  input.input:is([type="date"], [type="datetime-local"]) {
+    @apply min-w-0 appearance-none;
+  }
   .input[aria-invalid="true"] {
     @apply border-no;
   }
@@ -324,10 +328,6 @@ html:has(dialog:modal) {
     .input:not(textarea) {
       @apply min-h-11;
     }
-  }
-  /* A quiet link beside a heading or in a row. */
-  .text-link {
-    @apply text-sm text-muted underline-offset-4 hover:text-foreground hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center;
   }
   /* Jumps past a long table. Out of sight until the keyboard gets to it. */
   .skip-link {
