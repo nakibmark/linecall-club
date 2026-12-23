@@ -159,10 +159,10 @@ function Pines({ small }: { small: boolean }) {
   );
 }
 
-/** Paris: the tower. */
+/** Paris: the tower, standing past the top edge. Its shadow slants and falls the same way as the ball's and the racket's. */
 function EiffelTower({ small }: { small: boolean }) {
   return (
-    <Shadow at={small ? "translate(206 142) rotate(20) scale(.43)" : "translate(772 268) rotate(-96) scale(.9)"}>
+    <Shadow at={small ? "translate(184 -12) rotate(-16) skewX(24) scale(.5 -.48)" : "translate(420 -16) rotate(-14) skewX(26) scale(1.06 -1.17)"}>
       <path
         fillRule="evenodd"
         d="M-64 0C-52-30-43-54-37-80H37C43-54 52-30 64 0H38C36-32 20-46 0-46C-20-46-36-32-38 0ZM-24-74L-32-52L-14-60ZM24-74L32-52L14-60ZM-8-74H8L0-60Z
