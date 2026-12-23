@@ -30,9 +30,6 @@ function Lines({ court, className, line, branch, inside }: { court: Court; class
 /** Painted courts are seen from behind the baseline, so the text is on the court itself and the branch is the center mark. */
 const CENTER_MARK = "top-[150px] -left-[12px] h-[46px] w-[24px] rotate-90 @3xl/team:top-[80px]";
 const SERVICE_LINE = "top-[92px] left-[12px] h-[1200px] w-[26px] -rotate-90";
-/** When the grounds are visible, leave space beyond the baseline. On phones the corner of the court sits below the actions. */
-const CORNER = "top-[23px] left-[12px] h-[1200px] w-[26px] -rotate-90 @3xl/team:top-[80px] @3xl/team:-left-[12px] @3xl/team:h-[46px] @3xl/team:w-[24px] @3xl/team:rotate-90";
-const CORNER_COURTS: Court[] = ["montecarlo", "grass", "rome"];
 
 /**
  * Behind the next match on Overview. The lines and everything else that's white
@@ -40,18 +37,17 @@ const CORNER_COURTS: Court[] = ["montecarlo", "grass", "rome"];
  * doesn't grow with the reader's text size, so it is placed in pixels.
  */
 export function CourtScene({ court, children }: { court: Court; children?: React.ReactNode }) {
-  const corner = CORNER_COURTS.includes(court);
   return (
     <div aria-hidden className="absolute inset-0 overflow-hidden bg-(--court)">
       <Lines
         court={court}
         className="right-[132px] bottom-[44px] rotate-[82deg] @3xl/team:right-[308px] @3xl/team:bottom-[156px] @3xl/team:rotate-[17deg]"
-        line={cn("-left-[15px] w-[30px]", corner && "@max-3xl/team:top-0")}
-        branch={corner ? CORNER : isPainted(court) ? CENTER_MARK : SERVICE_LINE}
+        line="-left-[15px] w-[30px]"
+        branch={isPainted(court) ? CENTER_MARK : SERVICE_LINE}
       />
       <Scenery court={court} phone className="h-[136px] @3xl/team:hidden" />
       <Scenery court={court} wide className="@max-3xl/team:hidden" />
-      <Racket court={court} />
+      <Racket />
       {children}
     </div>
   );
@@ -68,17 +64,7 @@ export function CourtStrip({ court, className, children }: { court: Court; class
   );
 }
 
-/** The racket lies between the baseline and the edge of the court. */
-const RACKET: Partial<Record<Court, { at: string; turn: number }>> = {
-  montecarlo: { at: "right-[142px] bottom-[170px]", turn: 17 },
-  grass: { at: "right-[146px] bottom-[188px]", turn: -87 },
-  rome: { at: "right-[160px] bottom-[172px]", turn: 28 },
-  lagoon: { at: "right-[176px] bottom-[170px]", turn: 20 },
-  hardcourt: { at: "right-[182px] bottom-[170px]", turn: 14 },
-};
-
-function Racket({ court }: { court: Court }) {
-  const { at, turn } = RACKET[court] ?? { at: "right-[128px] bottom-[180px]", turn: -62 };
+function Racket() {
   const frame = (
     <>
       <ellipse rx={51} ry={67} strokeWidth={10} />
@@ -87,19 +73,19 @@ function Racket({ court }: { court: Court }) {
     </>
   );
   return (
-    <svg width={1} height={1} className={cn("absolute hidden overflow-visible @3xl/team:block", at)} fill="none" strokeLinecap="round">
+    <svg width={1} height={1} className="absolute right-[128px] bottom-[180px] hidden overflow-visible @3xl/team:block" fill="none" strokeLinecap="round">
       <defs>
         <pattern id="racket-strings" width={8} height={8} patternUnits="userSpaceOnUse">
           <path d="M0 4H8M4 0V8" stroke="#fff" strokeWidth={1.1} />
         </pattern>
       </defs>
       <g className="translate-x-[13px] translate-y-[9px] opacity-27 dark:translate-x-[5px] dark:translate-y-[8px]">
-        <g transform={`rotate(${turn})`} stroke="#000">
+        <g transform="rotate(-62)" stroke="#000">
           {frame}
           <rect x={-10} y={116} width={20} height={96} rx={5} fill="#000" stroke="none" />
         </g>
       </g>
-      <g transform={`rotate(${turn})`}>
+      <g transform="rotate(-62)">
         <ellipse rx={50} ry={66} fill="url(#racket-strings)" opacity={0.85} />
         <g className="stroke-(--racket)">{frame}</g>
         <path d="M-46-28A51 67 0 0 1-22-60M46-28A51 67 0 0 0 22-60" stroke="#fff" strokeWidth={10} strokeLinecap="butt" />

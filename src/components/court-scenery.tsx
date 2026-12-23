@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
 import type { Court } from "@/lib/courts";
-import { Beach, Garden, Marble, Tram, type CourtView } from "./court-grounds";
-import { Cab, FoldedFan, Lamp, Moth, Rain } from "./court-night";
+import { Cab, Cat, Churros, Dumplings, FlyingPig, Fox, Moth, Mouse, Penguins, Raccoon, Sailboat, Scooter, Turtle, type CourtView } from "./court-night";
 import { cn } from "./kit";
 
 /*
- * Shadows, objects on the court and glimpses of the grounds at its edge.
+ * One hint of the place by day, a shadow or something lying on the court, and one surprise after dark.
  * Small views use a 268 by 136 canvas. The line runs down the middle of a
  * player card or preview, and along the bottom of a phone Overview. A wide
  * Overview uses 784 by 316, with the line near x = 480.
@@ -17,12 +16,6 @@ type Point = [x: number, y: number];
 
 const px = (n: number) => Number(n.toFixed(1));
 const times = <T,>(length: number, draw: (i: number) => T) => Array.from({ length }, (_, i) => draw(i));
-
-/** The same numbers every time, so the server and the browser scatter things alike. */
-function scatter(seed: number) {
-  let s = seed;
-  return () => (s = (s * 16807) % 2147483647) / 2147483647;
-}
 
 /** Drawn in one group, so that where parts of a shadow overlap it doesn't get darker. */
 function Shadow({ at, children, className }: { at?: string; children: ReactNode; className?: string }) {
@@ -67,32 +60,9 @@ function Gulls({ small, phone }: CourtView) {
   );
 }
 
-/** Indian Wells: fallen bougainvillea, in single papery petals and in threes around a small white flower. */
-function Bougainvillea({ small }: { small: boolean }) {
-  const { width, height } = small ? SMALL : WIDE;
-  const next = scatter(77);
-  const petal = "M0 1C-9-2-10-12 0-19C10-12 9-2 0 1Z";
-  return times(small ? 9 : 22, (i) => {
-    const [x, y, turn, size] = [width * (0.55 + next() * 0.46), next() * height, next() * 360, 0.7 + next() * 0.4];
-    const pink = next() > 0.5 ? "#ff5cae" : "#ff8ccb";
-    const turns = i % 3 === 0 ? [0, 120, 240] : [0];
-    return (
-      <Lying key={i} x={x} y={y} turn={turn} size={size} shape={turns.map((t) => <path key={t} d={petal} transform={`rotate(${t})`} />)}>
-        {turns.map((t) => (
-          <g key={t} transform={`rotate(${t})`}>
-            <path d={petal} fill={pink} />
-            <path d="M0-2V-14" stroke="#c22a7c" strokeWidth={0.9} opacity={0.6} />
-          </g>
-        ))}
-        {turns.length > 1 && <circle r={2.6} fill="#fff8e6" />}
-      </Lying>
-    );
-  });
-}
-
 /** Miami. The leaflets bend towards the tip on both sides of the curved stem. */
 function Palm({ small, phone }: CourtView) {
-  const at = phone ? "translate(-13 -27) rotate(22) scale(1.05)" : small ? "translate(-13 -12) rotate(18) scale(.61)" : "translate(323 -30) rotate(24) scale(1.2)";
+  const at = phone ? "translate(-13 -27) rotate(22) scale(1.05)" : small ? "translate(-13 -12) rotate(18) scale(.61)" : "translate(352 -30) rotate(24) scale(.98)";
   const leaflets = times(14, (i) => {
     const x = 12 + i * 16;
     const y = 0.0016 * x * x - 0.2 * x;
@@ -102,7 +72,7 @@ function Palm({ small, phone }: CourtView) {
     return `M${x} ${px(y)}${upper}M${x + 5} ${px(y)}${lower}`;
   });
   return (
-    <Shadow at={at}>
+    <Shadow at={at} className="dark:hidden">
       <path d={`M0-5Q140-31 266 58Q140-22 0 6Z${leaflets.join("")}`} />
     </Shadow>
   );
@@ -118,58 +88,34 @@ function Cypresses({ small, phone }: CourtView) {
     const side = (way: 1 | -1, slip: number) => CYPRESS.map(([up, out]) => `${px(x + way * out * wide)} ${px(-(up + slip) * tall)}`);
     return `M${x - wide * 0.16} 0L${side(-1, 0).join("L")}L${x + 2} ${-tall}L${side(1, 0.022).reverse().join("L")}L${x + wide * 0.16} 0Z`;
   };
-  const cast = phone ? "translate(26 -14) rotate(-34) skewX(18) scale(1.05 -1.2)" : small ? "translate(150 -14) rotate(-24) skewX(24) scale(.52 -.6)" : "translate(430 -34) rotate(-14) skewX(26) scale(1.06 -1.2)";
+  const cast = phone ? "translate(26 -14) rotate(-34) skewX(18) scale(1.05 -1.2)" : small ? "translate(66 -14) rotate(-24) skewX(24) scale(.52 -.6)" : "translate(414 -34) rotate(-14) skewX(26) scale(.94 -1.02)";
   return (
-    <Shadow at={cast}>
+    <Shadow at={cast} className="dark:hidden">
       <path d={cypress(-62, 192, 16) + cypress(-32, 288, 21) + cypress(44, 236, 19)} />
     </Shadow>
   );
 }
 
-/** Monte Carlo: the sea. The courts are on a terrace, so past its wall the sailboats are far below. */
-function Terrace({ small, phone }: CourtView) {
-  // The wall's edge from top to bottom, which side of it the sea is on, and what's on the water.
-  const { from, to, sea, boats, waves }: { from: Point; to: Point; sea: 1 | -1; boats: string[]; waves: Point[] } = phone
-    ? { from: [286, -8], to: [152, 158], sea: 1, boats: ["translate(240 104) rotate(30) scale(.62)"], waves: [[206, 130], [258, 58]] }
-    : small
-      ? { from: [92, -10], to: [22, 147], sea: -1, boats: ["translate(36 38) rotate(28) scale(.58)"], waves: [[10, 98], [12, 14]] }
-      : { from: [796, -20], to: [626, 336], sea: 1, boats: ["translate(746 196) rotate(24) scale(.92)", "translate(700 286) rotate(30) scale(.6)"], waves: [[742, 296], [768, 262], [770, 106]] };
-  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-  const [outX, outY] = [(sea * (to[1] - from[1])) / length, (sea * (from[0] - to[0])) / length];
-  /** A band along the wall, between two distances out from its edge. */
-  const band = (near: number, far: number) => {
-    const at = ([x, y]: Point, out: number) => `${px(x + outX * out)} ${px(y + outY * out)}`;
-    return `M${at(from, near)}L${at(to, near)}L${at(to, far)}L${at(from, far)}Z`;
-  };
-  const thick = small ? 8 : 12;
-  const sails = "M-1-12L29 3Q29 27 10 42Q9 14-1-12ZM0-45Q20-30 28-3Q14-7 4-13Q3-29 0-45Z";
+/** London: a parasol in the club's colors, for the sun or the rain. */
+function Parasol({ small, phone }: CourtView) {
+  const canopy = "M0-53Q17-41 37-37Q39-16 53 0Q40 16 37 37Q16 40 0 53Q-17 40-37 37Q-40 16-53 0Q-40-16-37-37Q-16-40 0-53";
   return (
-    <>
-      <path d={band(0, 400)} className="fill-[#0d84ad] dark:fill-[#0c4059]" />
-      <path d={waves.map(([x, y]) => `M${x - 13} ${y}q6.5-6 13 0t13 0`).join("")} fill="none" stroke="#fff" strokeWidth={small ? 1.8 : 2.4} strokeLinecap="round" opacity={0.4} />
-      <path d={band(thick, thick * 3.6)} opacity={0.22} />
-      {boats.map((at) => (
-        <g key={at} transform={at}>
-          <path d="M-3 34C-7 58-12 78-21 104H-14C-8 84-4 66 0 48C4 66 8 84 14 104H21C12 78 7 58 3 34Z" fill="#fff" opacity={0.35} />
-          <path d="M0-44C12-24 14 6 9 36H-9C-14 6-12-24 0-44Z" fill="#7a3f1f" />
-          <path d="M0-32C7-16 9 8 6 31H-6C-9 8-7-16 0-32Z" fill="#dcae7c" />
-          <path d={sails} transform="translate(4 5)" opacity={0.25} />
-          <path d={sails} fill="#fff" className="dark:fill-[#b1cadd]" />
-          <Lamp x={-8} y={-4} r={3.2} color="#ff4027" />
-          <Lamp x={12} y={-4} r={3.2} color="#35e6b7" />
-          <Lamp x={0} y={33} r={4.2} />
-          <path className="hidden dark:block" d="M-6 46H6M-3 52H9M-6 58H1" stroke="#ffd891" strokeWidth="2.5" strokeLinecap="round" opacity=".72" />
-        </g>
-      ))}
-      <path d={band(0, thick)} className="fill-[#f0e2cb] dark:fill-[#a3937c]" />
-      <path d={band(thick, thick * 1.45)} className="fill-[#c4aa88] dark:fill-[#6f6250]" />
-      {small && !phone && <Cypresses small phone={false} />}
-    </>
+    <g className="dark:hidden">
+      <Lying {...(phone ? { x: 224, y: 37, turn: 12, size: 0.44 } : small ? { x: 226, y: 101, turn: 12, size: 0.54 } : { x: 712, y: 250, turn: 12, size: 0.76 })} shape={<path d={canopy} />}>
+        {[0, 90, 180, 270].map((turn) => (
+          <g key={turn} transform={`rotate(${turn})`}>
+            <path fill="#fffdf4" d="M0 0V-53Q17-41 37-37Z" />
+            <path fill="#5a308e" d="M0 0L37-37Q39-16 53 0Z" />
+          </g>
+        ))}
+        <circle r={3.5} fill="#e8bb63" />
+      </Lying>
+    </g>
   );
 }
 
 /** Madrid: a hand fan, left open. */
-function OpenFan({ small }: { small: boolean }) {
+function OpenFan({ small, phone }: CourtView) {
   const [folds, from, step] = [16, -75, 150 / 16];
   const at = (angle: number, r: number) => {
     const a = (angle * Math.PI) / 180;
@@ -182,31 +128,24 @@ function OpenFan({ small }: { small: boolean }) {
   const ribs = times(folds + 1, (i) => `M0 0L${at(from + i * step, 44)}`).join("");
   const leaf = times(folds, (i) => wedge(i, 40, 92)).join("");
   return (
-    <Lying
-      {...(small ? { x: 226, y: 138, turn: -14, size: 0.84 } : { x: 640, y: 318, turn: -16, size: 1 })}
-      shape={
-        <>
-          <path d={leaf} />
-          <path d={ribs} stroke="#000" strokeWidth={4} />
-        </>
-      }
-    >
-      <path d={ribs} stroke="#2b1a14" strokeWidth={3.4} strokeLinecap="round" />
-      {times(folds, (i) => (
-        <path key={i} d={wedge(i, 40, 92)} fill={i % 2 ? "#0f9488" : "#19b3a4"} />
-      ))}
-      <path d={times(folds, (i) => wedge(i, 82, 88)).join("")} fill="#fff" opacity={0.85} />
-      <circle r={5} fill="#2b1a14" />
-    </Lying>
-  );
-}
-
-function Fan({ small }: CourtView) {
-  return (
-    <>
-      <g className="dark:hidden"><OpenFan small={small} /></g>
-      <FoldedFan small={small} />
-    </>
+    <g className="dark:hidden">
+      <Lying
+        {...(phone ? { x: 214, y: 57, turn: -10, size: 0.44 } : small ? { x: 222, y: 124, turn: -12, size: 0.54 } : { x: 712, y: 284, turn: -10, size: 0.66 })}
+        shape={
+          <>
+            <path d={leaf} />
+            <path d={ribs} stroke="#000" strokeWidth={4} />
+          </>
+        }
+      >
+        <path d={ribs} stroke="#2b1a14" strokeWidth={3.4} strokeLinecap="round" />
+        {times(folds, (i) => (
+          <path key={i} d={wedge(i, 40, 92)} fill={i % 2 ? "#0f9488" : "#19b3a4"} />
+        ))}
+        <path d={times(folds, (i) => wedge(i, 82, 88)).join("")} fill="#fff" opacity={0.85} />
+        <circle r={5} fill="#2b1a14" />
+      </Lying>
+    </g>
   );
 }
 
@@ -216,9 +155,9 @@ function Pines({ small, phone }: CourtView) {
     ? ["matrix(1 -.14 -1.02 -1.16 26 -16)", "matrix(.78 -.14 -.73 -.87 147 -16)"]
     : small
       ? ["matrix(.73 -.12 -.58 -.7 21 -12)", "matrix(.55 -.08 -.4 -.5 110 -10)"]
-      : ["matrix(1.14 -.18 -1.2 -1.28 300 -16)", "matrix(.83 -.15 -.91 -.83 479 -11)"];
+      : ["matrix(1.14 -.18 -1.2 -1.28 300 -16)", "matrix(.66 -.12 -.72 -.66 452 -11)"];
   return (
-    <Shadow>
+    <Shadow className="dark:hidden">
       {poses.map((at) => (
         <g key={at} transform={at}>
           <path d="M-5 20C-3-20-10-50 1-88L-7-115M-2-77Q-10-92-45-111M-23-97L-21-114M-6-60Q-1-88 38-108M12-91L17-118" fill="none" stroke="#000" strokeWidth={5} strokeLinecap="round" />
@@ -229,131 +168,173 @@ function Pines({ small, phone }: CourtView) {
   );
 }
 
-/** Paris: the tower, standing past the top edge. Its shadow slants and falls the same way as the ball's and the racket's. */
-function EiffelTower({ small, phone }: CourtView) {
-  const cast = phone ? "translate(4 0) rotate(-40) skewX(12) scale(1.25 -1.3)" : small ? "translate(20 -14) rotate(-44) skewX(14) scale(.7 -.98)" : "translate(420 -16) rotate(-14) skewX(26) scale(1.06 -1.17)";
+/**
+ * A landmark standing past the top edge, drawn upright from 0, 0. Its shadow
+ * slants and falls the same way as the ball's and the racket's, and goes when
+ * the sun does. `sizes` keep it clear of the racket, on the wide Overview, a
+ * phone and a card. Something `broad` stands parallel to the edge, or the slant
+ * would squash it.
+ */
+function Landmark({ small, phone, sizes = [1, 1, 1], broad, children }: CourtView & { sizes?: [wide: number, phone: number, card: number]; broad?: boolean; children: ReactNode }) {
+  const slanted = phone ? "translate(4 0) rotate(-40) skewX(12) scale(1.25 -1.3)" : small ? "translate(20 -14) rotate(-44) skewX(14) scale(.7 -.98)" : "translate(420 -16) rotate(-14) skewX(26) scale(1.06 -1.17)";
+  const parallel = phone ? "translate(112 -8) matrix(1.1 0 -.72 -1.1 0 0)" : small ? "translate(76 -8) matrix(.8 0 -.52 -.7 0 0)" : "translate(436 -12) matrix(1 0 -.62 -1 0 0)";
+  const cast = broad ? parallel : slanted;
+  const size = sizes[phone ? 1 : small ? 2 : 0];
   return (
-    <g transform={cast}>
-      <Shadow>
-        <path
-          fillRule="evenodd"
-          d="M-64 0C-52-30-43-54-37-80H37C43-54 52-30 64 0H38C36-32 20-46 0-46C-20-46-36-32-38 0ZM-24-74L-32-52L-14-60ZM24-74L32-52L14-60ZM-8-74H8L0-60Z
-            M-41-88H41V-80H-41ZM-34-88C-27-112-22-132-19-152H19C22-132 27-112 34-88ZM-19-92H19L0-138ZM-22-160H22V-152H-22Z
-            M-16-160C-9-206-5-246-4-286H4C5-246 9-206 16-160ZM0-166L8-180L0-194L-8-180ZM0-200L5.5-213L0-226L-5.5-213ZM0-232L3.5-243L0-254L-3.5-243ZM-6-292H6V-286H-6ZM-1.5-314H1.5V-292H-1.5Z"
-        />
-      </Shadow>
-      {/* Keep the phone's pin lights dim where the match details cross the tower. */}
-      <g className={cn("hidden dark:block", phone && "opacity-25")} fill="none" stroke="#ffce76" strokeWidth="3.5" strokeLinecap="round" strokeDasharray=".1 10">
-        <path d="M-53-6Q-20-98-12-162L-3-283M53-6Q20-98 12-162L3-283M-38-83H38M-20-155H20" />
-        <path d="M0-296V-326M-11-310H11" stroke="#fff6c5" strokeDasharray="none" strokeWidth="2" />
-      </g>
+    <g transform={size === 1 ? cast : `${cast} scale(${size})`}>
+      <Shadow className="dark:hidden">{children}</Shadow>
     </g>
   );
 }
 
-/** Toronto: maple leaves. */
-function MapleLeaves({ small }: { small: boolean }) {
-  const half: [number, number][] = [[0, -40], [6, -29], [11, -30], [8, -11], [12, -12], [20, -21], [22, -15], [35, -17], [32, -6], [38, 0], [20, 15], [21, 24], [1.6, 21]];
+/** Paris. */
+function EiffelTower(view: CourtView) {
+  return (
+    <Landmark {...view}>
+      <path
+        fillRule="evenodd"
+        d="M-64 0C-52-30-43-54-37-80H37C43-54 52-30 64 0H38C36-32 20-46 0-46C-20-46-36-32-38 0ZM-24-74L-32-52L-14-60ZM24-74L32-52L14-60ZM-8-74H8L0-60Z
+          M-41-88H41V-80H-41ZM-34-88C-27-112-22-132-19-152H19C22-132 27-112 34-88ZM-19-92H19L0-138ZM-22-160H22V-152H-22Z
+          M-16-160C-9-206-5-246-4-286H4C5-246 9-206 16-160ZM0-166L8-180L0-194L-8-180ZM0-200L5.5-213L0-226L-5.5-213ZM0-232L3.5-243L0-254L-3.5-243ZM-6-292H6V-286H-6ZM-1.5-314H1.5V-292H-1.5Z"
+      />
+    </Landmark>
+  );
+}
+
+/** New York: a water tower on the roof next door. */
+function WaterTower(view: CourtView) {
+  return (
+    <Landmark {...view} sizes={[0.74, 1, 0.86]}>
+      <path fill="none" stroke="#000" strokeWidth={5} d="M-37 0L-29-124M37 0L29-124" />
+      <path fill="none" stroke="#000" strokeWidth={3} d="M-36-10L32-64L-31-118M36-10L-32-64L31-118M-34-64H34M0 0V-124" />
+      <path d="M-42-120H42V-128H-42ZM-37-131H37V-164H-37ZM-37-167H37V-200H-37ZM-37-203H37V-222H-37ZM-43-225H43L4-268V-280H-4V-268Z" />
+    </Landmark>
+  );
+}
+
+/** Shanghai: the broadcasting tower by the river, with its two big globes. */
+function PearlTower(view: CourtView) {
+  return (
+    <Landmark {...view}>
+      <path fill="none" stroke="#000" strokeWidth={7} d="M-46 0L-14-62M46 0L14-62" />
+      <path d="M-14 0H-7V-190H-14ZM-3.5 0H3.5V-190H-3.5ZM7 0H14V-190H7Z" />
+      <circle cy={-76} r={29} />
+      <circle cy={-190} r={21} />
+      <path d="M-5-208H5L3.4-236H-3.4ZM-2-240H2L.8-316H-.8Z" />
+      <circle cy={-240} r={8.5} />
+    </Landmark>
+  );
+}
+
+/** La Défense: the great arch at the end of the avenue, a hollow cube. */
+function GreatArch(view: CourtView) {
+  return (
+    <Landmark {...view} broad sizes={[0.62, 0.9, 0.7]}>
+      <path fillRule="evenodd" d="M-100 0V-206H100V0H68V-168L60-174H-60L-68-168V0Z" />
+    </Landmark>
+  );
+}
+
+/** Cincinnati: a roller coaster from the park beside the courts, with a train going over the top of the loop. */
+function RollerCoaster(view: CourtView) {
+  // The track turns gently at the bottom and tightly at the top, as real loops do.
+  // It starts and ends past the edge, so that it doesn't stop short on the court.
+  const track: { x: number; y: number; turn: number }[] = [];
+  let [x, y] = [-222, 3];
+  for (let i = 0; i <= 72; i++) {
+    const [up, down] = [(i / 72) ** 2.4, (1 - i / 72) ** 2.4];
+    const turn = (2 * Math.PI * up) / (up + down);
+    track.push({ x, y, turn });
+    x += 12 * Math.cos(turn);
+    y -= 12 * Math.sin(turn);
+  }
+  /** A point on the track, moved towards the inside of the loop. */
+  const at = (i: number, inwards: number) => `${px(track[i].x - Math.sin(track[i].turn) * inwards)} ${px(track[i].y - Math.cos(track[i].turn) * inwards)}`;
+  const rail = (inwards: number) => `M${track.map((_, i) => at(i, inwards)).join("L")}`;
+  return (
+    <Landmark {...view} broad sizes={[0.84, 1, 0.9]}>
+      <path d={rail(-6) + rail(6)} fill="none" stroke="#000" strokeWidth={5} />
+      <path d={times(24, (i) => `M${at(i * 3, -6)}L${at(i * 3, 6)}`).join("")} stroke="#000" strokeWidth={4} />
+      <path d={[31, 34, 37, 40].map((i) => `M${at(i, 18)}L${at(i + 2, 18)}`).join("")} stroke="#000" strokeWidth={18} />
+    </Landmark>
+  );
+}
+
+/** Indian Wells: a pair of tall desert palms. */
+function DesertPalms(view: CourtView) {
+  // Each frond arches up and out from the crown, then hangs.
+  const fronds: Point[] = [[-52, 22], [-60, -4], [-48, -30], [-24, -48], [6, -54], [32, -42], [54, -22], [58, 6], [44, 28]];
+  const palm = (x: number, tall: number, lean: number, size: number) => (
+    <g key={x}>
+      <path d={`M${x - 5.5} 0Q${px(x + lean * 0.2 - 4)} ${-tall * 0.5} ${x + lean - 3} ${-tall}H${x + lean + 3}Q${px(x + lean * 0.2 + 4)} ${-tall * 0.5} ${x + 5.5} 0Z`} />
+      <g transform={`translate(${x + lean} ${-tall}) scale(${size})`}>
+        <path d="M-6-4L-11 14L-6 11L-5 24L0 16L4 25L6 11L11 15L6-4Z" />
+        {fronds.map(([tipX, tipY]) => (
+          <path key={tipX} d={`M-2 2Q${px(tipX * 0.42)} ${tipY - 24} ${tipX} ${tipY}Q${px(tipX * 0.62)} ${tipY - 4} ${px(tipX * 0.36)} ${px(tipY * 0.5 + 1)}T2 3Z`} />
+        ))}
+      </g>
+    </g>
+  );
+  return (
+    <Landmark {...view} sizes={[1, 0.94, 0.8]}>
+      {palm(-28, 252, 10, 0.94)}
+      {palm(-66, 168, -8, 0.8)}
+    </Landmark>
+  );
+}
+
+/** Toronto: a few maple leaves. */
+function MapleLeaves({ small, phone }: CourtView) {
+  const half: Point[] = [[0, -40], [6, -29], [11, -30], [8, -11], [12, -12], [20, -21], [22, -15], [35, -17], [32, -6], [38, 0], [20, 15], [21, 24], [1.6, 21]];
   const leaf = `M${[...half, ...half.slice(1).reverse().map(([x, y]) => [-x, y])].map((p) => p.join(" ")).join("L")}Z`;
   const stem = "M0 20V40";
   const veins = "M0 20V-28M0 16L26-10M0 16L-26-10";
-  const spots = small
-    ? [[176, 108, 30, 0.42], [232, 24, -28, 0.5], [246, 104, 74, 0.58], [150, 30, 120, 0.34]]
-    : [[604, 288, 24, 0.8], [712, 262, -40, 0.62], [536, 92, 150, 0.54], [560, 250, -96, 0.46], [764, 296, 66, 0.7], [498, 296, 200, 0.5], [770, 40, 12, 0.5]];
-  return spots.map(([x, y, turn, size], i) => (
-    <Lying
-      key={i}
-      {...{ x, y, turn, size }}
-      shape={
-        <>
-          <path d={leaf} />
-          <path d={stem} stroke="#000" strokeWidth={3.4} />
-        </>
-      }
-    >
-      <path d={leaf} fill={["#e8622a", "#d8432a", "#f2a03d"][i % 3]} />
-      <path d={stem} stroke="#8a3517" strokeWidth={3.4} strokeLinecap="round" />
-      <path d={veins} stroke="#0003" strokeWidth={1.6} fill="none" />
-    </Lying>
-  ));
-}
-
-/** Cincinnati: the wooden roller coasters across the highway from the courts. */
-function RollerCoaster({ small }: { small: boolean }) {
-  const top = (x: number) => px(-58 - 44 * Math.cos((x - 62) / 38) * Math.exp(-x / 420) - 10 * Math.cos(x / 21));
-  const posts = times(small ? 18 : 27, (i) => i * 14);
-  const track = `M${posts.map((x) => `${x} ${top(x)}`).join("L")}`;
+  const spots = phone
+    ? [[226, 38, -28, 0.56], [184, 30, 40, 0.36]]
+    : small
+      ? [[222, 96, -28, 0.72], [204, 24, 40, 0.42]]
+      : [[676, 254, -28, 1], [742, 282, 150, 0.56], [584, 272, 40, 0.6]];
   return (
-    <g transform={small ? "translate(118 150) rotate(-12) scale(.86)" : "translate(410 342) rotate(-8) scale(1.12)"}>
-      <g fill="none" stroke="#000" className="opacity-20 dark:opacity-35">
-        <path d={track} strokeWidth={6} strokeLinejoin="round" />
-        <path d={posts.map((x) => `M${x} ${top(x)}V12`).join("")} strokeWidth={2.2} />
-        <path d={posts.slice(1).map((x) => `M${x - 14} 12L${x} ${px(top(x) / 2)}M${x} ${px(top(x) / 2)}L${x - 14} ${top(x - 14)}`).join("")} strokeWidth={1.3} />
-      </g>
-      <g className="hidden dark:block" fill="none" strokeLinecap="round" strokeDasharray=".1 13">
-        <path d={track} stroke="#ffa14a" strokeWidth="10" opacity=".28" />
-        <path d={track} stroke="#ffde8a" strokeWidth="3.6" />
-      </g>
-    </g>
-  );
-}
-
-/** New York: the chain-link fence of a public court. */
-function Fence({ small }: { small: boolean }) {
-  const { width, height } = small ? SMALL : WIDE;
-  return (
-    <g stroke="#000" fill="none" strokeWidth={2.4} className="opacity-13 dark:opacity-20">
-      <path d={times(22, (i) => `M${px(width * 0.8 + i * 26)} -10l-190 ${height + 30}M${px(width * 0.54 + i * 26)} -10l250 ${height + 30}`).join("")} />
-      <path d={`M${px(width * 0.98)} -10L${px(width * 0.7)} ${height + 20}`} strokeWidth={12} />
-    </g>
-  );
-}
-
-/** Shanghai: the stadium's roof, eight steel petals that open like the city's magnolia. */
-function MagnoliaRoof({ small }: CourtView) {
-  return (
-    <g className="opacity-20 dark:opacity-60" transform={small ? "translate(224 78) scale(.6)" : "translate(640 206) scale(1.12)"}>
-      {times(8, (i) => (
-        <path key={i} transform={`rotate(${i * 45})`} d="M-10-40C-4-74 10-104 40-128C64-118 82-100 92-80C66-76 40-62 22-34C12-42 2-44-10-40Z" />
+    <g className="dark:hidden">
+      {spots.map(([x, y, turn, size], i) => (
+        <Lying
+          key={i}
+          {...{ x, y, turn, size }}
+          shape={
+            <>
+              <path d={leaf} />
+              <path d={stem} stroke="#000" strokeWidth={3.4} />
+            </>
+          }
+        >
+          <path d={leaf} fill={["#e8522a", "#f2a03d", "#d8432a"][i % 3]} />
+          <path d={stem} stroke="#8a3517" strokeWidth={3.4} strokeLinecap="round" />
+          <path d={veins} stroke="#0003" strokeWidth={1.6} fill="none" />
+        </Lying>
       ))}
-      <g className="hidden dark:block" fill="none" stroke="#c1abff" strokeWidth="2.5">
-        {times(8, (i) => (
-          <path key={i} transform={`rotate(${i * 45})`} d="M0 0Q-16-61 33-115" />
-        ))}
-        <circle r="12" fill="#483871" />
-      </g>
     </g>
   );
-}
-
-/** La Défense: the spotlights of an indoor arena. */
-function Spotlights({ small }: { small: boolean }) {
-  const pools = small ? [[196, 52, 50], [246, 104, 44], [262, 20, 34], [150, 122, 32]] : [[520, 210, 84], [650, 128, 108], [748, 264, 78], [600, 300, 56]];
-  const gels = ["dark:fill-[#64c7ff]", "dark:fill-[#c688ff]", "dark:fill-[#ff8eac]", "dark:fill-[#73fddb]"];
-  return pools.map(([cx, cy, r], i) => (
-    <ellipse key={cx} cx={cx} cy={cy} rx={r} ry={px(r * 0.86)} fill="#fff" className={cn("opacity-10 dark:opacity-30", gels[i])} />
-  ));
 }
 
 type Drawing = (props: CourtView) => ReactNode;
 
-// Anchor the ground at the bottom right. Tall shadows start at the top even
-// when the match details wrap. Monte Carlo's card looks over the opposite wall.
-type Layers = { ground?: Drawing; top?: Drawing; night?: Drawing; strip?: Drawing };
+// Things on the court are anchored at the bottom right. Tall shadows start at
+// the top even when the match details wrap.
+type Layers = { ground?: Drawing; top?: Drawing; night: Drawing };
 const SCENERY: Record<Court, Layers> = {
-  hardcourt: { ground: Tram, top: Gulls },
-  wisteria: { ground: Bougainvillea, night: Moth },
-  lagoon: { ground: Beach, top: Palm },
-  montecarlo: { ground: Terrace, top: Cypresses, strip: Terrace },
-  madrid: { ground: Fan },
-  rome: { ground: Marble, top: Pines },
-  clay: { top: EiffelTower },
-  grass: { ground: Garden },
-  toronto: { ground: MapleLeaves, night: Rain },
-  cincinnati: { ground: RollerCoaster },
-  newyork: { ground: Fence, night: Cab },
-  shanghai: { ground: MagnoliaRoof },
-  ladefense: { ground: Spotlights },
+  hardcourt: { top: Gulls, night: Penguins },
+  wisteria: { top: DesertPalms, night: Moth },
+  lagoon: { top: Palm, night: Turtle },
+  montecarlo: { top: Cypresses, night: Sailboat },
+  madrid: { ground: OpenFan, night: Churros },
+  rome: { top: Pines, night: Scooter },
+  clay: { top: EiffelTower, night: Cat },
+  grass: { ground: Parasol, night: Fox },
+  toronto: { ground: MapleLeaves, night: Raccoon },
+  cincinnati: { top: RollerCoaster, night: FlyingPig },
+  newyork: { top: WaterTower, night: Cab },
+  shanghai: { top: PearlTower, night: Dumplings },
+  ladefense: { top: GreatArch, night: Mouse },
 };
 
 export function Scenery({ court, wide = false, phone = false, className }: { court: Court; wide?: boolean; phone?: boolean; className?: string }) {
@@ -361,19 +342,18 @@ export function Scenery({ court, wide = false, phone = false, className }: { cou
   const draw = (Drawing: Drawing, corner: string) => (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className={cn("absolute w-auto max-w-none overflow-visible", corner, wide && (Drawing === Fence ? "h-full" : "h-[316px]"), className)}
+      className={cn("absolute w-auto max-w-none overflow-visible", corner, wide && "h-[316px]", className)}
     >
       <Drawing small={!wide} phone={phone} />
     </svg>
   );
 
-  const { ground, top, night, strip } = SCENERY[court];
-  if (!wide && !phone && strip) return draw(strip, "top-0 left-0");
+  const { ground, top, night } = SCENERY[court];
   return (
     <>
       {ground && draw(ground, "right-0 bottom-0")}
       {top && draw(top, wide ? "top-0 right-0" : "top-0 left-0")}
-      {night && draw(night, "right-0 bottom-0")}
+      {draw(night, "right-0 bottom-0")}
     </>
   );
 }
