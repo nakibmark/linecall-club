@@ -162,29 +162,30 @@ describe("calendar snapshots", () => {
     // A draft lineup stays private, so the match still reads as undecided.
     const undecided = await read();
     expect(undecided).toContain("SUMMARY:No lineup yet · ");
-    for (const detail of ["D1", "PLAYING", "ALTERNATE", "Partner", "Awaiting confirmation"]) expect(undecided).not.toContain(detail);
+    expect(undecided).toContain("DESCRIPTION:You said yes\\, but the lineup isn’t out yet");
+    for (const detail of ["D1", "Playing", "Alternate", "Partner", "Awaiting confirmation"]) expect(undecided).not.toContain(detail);
     expect((await publishLineup(db, m.id, slots, now)).ok).toBe(true);
-    expect(await read()).toContain("SUMMARY:PLAYING D1 · ");
+    expect(await read()).toContain("SUMMARY:Playing D1 · ");
     expect(await read()).toContain("Partner: Tom Becker");
     expect(await read()).toContain("Awaiting confirmation");
     expect(await read()).toContain("Fee: $30");
     await setSlotConfirmation(db, m.id, personId, "confirmed", "web");
     expect(await read()).toContain("Confirmed");
     expect((await publishLineup(db, m.id, { ...slots, "D1-1": seed.players[8].id }, now)).ok).toBe(true);
-    for (const [response, said] of [["maybe", "You said if needed"], ["yes", "You said yes"]] as const) {
+    for (const response of ["maybe", "yes"] as const) {
       await recordResponse(db, { matchId: m.id, personId, response, source: "web" });
       const alternate = await read();
-      expect(alternate).toContain("SUMMARY:ALTERNATE · ");
-      expect(alternate).toContain(said);
-      for (const detail of ["PLAYING", "Partner", "Confirmed", "Awaiting confirmation"]) expect(alternate).not.toContain(detail);
+      expect(alternate).toContain("SUMMARY:Alternate · ");
+      expect(alternate).toContain("DESCRIPTION:You’re not in the lineup but could get called up as an alternate");
+      for (const detail of ["Playing", "Partner", "Confirmed", "Awaiting confirmation"]) expect(alternate).not.toContain(detail);
     }
     await publishLineup(db, m.id, slots, now);
-    expect(await read()).toContain("SUMMARY:PLAYING D1 · ");
+    expect(await read()).toContain("SUMMARY:Playing D1 · ");
     await setSlotConfirmation(db, m.id, personId, "declined", "web");
     expect(await read()).not.toContain(m.id);
     // Available again after giving up the spot, but the line is no longer theirs.
     await recordResponse(db, { matchId: m.id, personId, response: "yes", source: "web" });
-    expect(await read()).toContain("SUMMARY:ALTERNATE · ");
+    expect(await read()).toContain("SUMMARY:Alternate · ");
     expect(await read()).not.toContain("Partner");
     await recordResponse(db, { matchId: m.id, personId, response: "no", source: "web" });
     expect(await read()).not.toContain(m.id);
@@ -195,10 +196,10 @@ describe("calendar snapshots", () => {
     // A match turned into a practice keeps its old lineup, which no longer decides anything.
     await publishLineup(db, m.id, { ...slots, "D1-1": seed.players[8].id }, now);
     await recordResponse(db, { matchId: m.id, personId, response: "yes", source: "web" });
-    expect(await read()).toContain("SUMMARY:ALTERNATE · ");
+    expect(await read()).toContain("SUMMARY:Alternate · ");
     await db.update(match).set({ kind: "practice" }).where(eq(match.id, m.id));
     expect(await read()).toContain(m.id);
-    expect(await read()).not.toMatch(/ALTERNATE|PLAYING|lineup/);
+    expect(await read()).not.toMatch(/Alternate|Playing|lineup/);
   });
 
   it("filters matches and other events and updates by UID across DST, cancellation and deletion", async () => {

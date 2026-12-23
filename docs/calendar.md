@@ -10,8 +10,8 @@ Open **Subscribe to calendar**, choose a schedule and select **Create private li
 **My schedule** includes everything you answered **Yes** or **If needed**. Each match title starts with where you stand:
 
 - **No lineup yet**: the captain hasn’t published a lineup, so you don’t have a spot yet.
-- **PLAYING D1**: you’re in the published lineup at that line, even while confirmation is pending.
-- **ALTERNATE**: the lineup is out without you. The match stays because you may be called up.
+- **Playing D1**: you’re in the published lineup at that line, even while confirmation is pending.
+- **Alternate**: the lineup is out without you. The match stays because you may be called up.
 
 Answering **No** or giving up your spot removes the event.
 
