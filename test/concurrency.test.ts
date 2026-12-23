@@ -10,6 +10,7 @@ import {
   lineupDraft,
   lineupNotice,
   lineupSlot,
+  match,
   membership,
 } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -18,6 +19,8 @@ import {
   LineupConflictError,
   STALE_DRAFT_ERROR,
   STALE_LINEUP_ERROR,
+  STALE_REVIEW_ERROR,
+  lineupReviewKey,
   loadMatchContext,
   publishLineup,
   saveLineup,
@@ -86,6 +89,32 @@ afterEach(async () => {
 });
 
 describe("concurrent and stale lineup edits", () => {
+  it("rechecks the reviewed roster and event even when the lineup revision hasn't moved", async () => {
+    const m = seed.matches[0];
+    await everyoneSaysYes(m.id);
+    const { ctx, slots, sub } = await suggestedSlots(m.id);
+    const opts = { expectedRevision: 0, expectedReview: lineupReviewKey(ctx), now };
+    await db.update(membership).set({ active: false }).where(eq(membership.personId, sub.personId));
+    expect(await publishLineup(db, m.id, slots, opts)).toMatchObject({ ok: false, errors: [{ message: STALE_REVIEW_ERROR }] });
+    const updated = (await loadMatchContext(db, m.id))!;
+    await db.update(match).set({ status: "cancelled" }).where(eq(match.id, m.id));
+    expect(await publishLineup(db, m.id, slots, { ...opts, expectedReview: lineupReviewKey(updated) }))
+      .toMatchObject({ ok: false, errors: [{ message: expect.stringContaining("cancelled") }] });
+    expect(await db.select().from(lineupNotice)).toHaveLength(0);
+    expect(await db.select().from(lineup)).toHaveLength(0);
+  });
+
+  it("rejects foreign players and invalid positions when creating and updating named drafts", async () => {
+    const m = seed.matches[0];
+    const draft = await saveLineupDraft(db, seed.team.id, m.id, null, {}, { name: "B" });
+    for (const id of [null, draft.id]) {
+      for (const slots of [{ "S1-1": other.players[0].id }, { "X-42": seed.players[0].id }]) {
+        await expect(saveLineupDraft(db, seed.team.id, m.id, id, slots)).rejects.toThrow(LineupConflictError);
+      }
+    }
+    expect(await db.select().from(lineupDraft)).toMatchObject([{ slots: {}, revision: 1 }]);
+  });
+
   it("rejects stale working-lineup saves and publishes when a co-captain saves first", async () => {
     const m = seed.matches[0];
     await everyoneSaysYes(m.id);

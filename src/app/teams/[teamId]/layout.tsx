@@ -43,21 +43,22 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
 
   const switcher = (
     <Menu
-      triggerClassName="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-subtle"
+      className="relative min-w-0 lg:w-full"
+      triggerClassName="flex min-w-0 cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1 hover:bg-subtle lg:px-2.5 lg:py-2 pointer-coarse:min-h-11"
       trigger={
         <>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold">{t.name}</span>
-            <span className="block truncate text-xs text-muted">{subtitle}</span>
+            <span className="block truncate text-xs text-muted short:hidden">{subtitle}</span>
           </span>
-          <ChevronsUpDown aria-hidden className="h-4 w-4 text-muted" />
+          <ChevronsUpDown aria-hidden className="h-4 w-4 shrink-0 text-muted" />
           <span className="sr-only">Switch team</span>
         </>
       }
-      panelClassName="absolute inset-x-0 z-30 mt-1 min-w-56 rounded-xl border border-line bg-card p-1 shadow-lg"
+      panelClassName="absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-1.5rem)] lg:w-full rounded-xl border border-line bg-card p-1 shadow-lg"
     >
       {myTeams.map(({ team: x }) => (
-        <Link key={x.id} href={`/teams/${x.id}`} className="block rounded-lg px-3 py-2 text-sm hover:bg-subtle" aria-current={x.id === t.id ? "true" : undefined}>
+        <Link key={x.id} href={`/teams/${x.id}`} className="block rounded-lg px-3 py-2 text-sm hover:bg-subtle pointer-coarse:py-3" aria-current={x.id === t.id ? "true" : undefined}>
           <span className="font-medium">{x.name}</span>
           <span className="block text-xs text-muted">{[x.league, x.flight].filter(Boolean).join(" · ")}</span>
         </Link>
@@ -69,7 +70,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   );
 
   return (
-    <div data-theme={user.theme} data-color-mode={user.colorMode} className="flex min-h-screen">
+    <div data-theme={user.theme} data-color-mode={user.colorMode} data-team-frame className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) px-4 py-6 lg:flex">
         <div className="px-2.5">
           <Logo href="/" />
@@ -84,41 +85,49 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
       <div className="flex min-w-0 flex-1 flex-col">
         {t.demo && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-subtle px-4 py-2 text-sm sm:px-6 lg:px-16">
-            <span className="min-w-0 flex-1">
+            <span className="min-w-[min(12rem,100%)] flex-1">
               <span className="font-medium">Demo team</span>{" "}
               <span className="text-muted">· fake players, nothing gets sent</span>
             </span>
-            <form action={demoPlayerViewAction}>
+            <form action={demoPlayerViewAction} className="shrink-0">
               <input type="hidden" name="teamId" value={t.id} />
               <button className="font-medium underline underline-offset-4 hover:no-underline">See it as a player</button>
             </form>
           </div>
         )}
+        {/* Above lg the sidebar has the wordmark. Below it, the wordmark scrolls away and
+            only the toolbar and tabs stay: 6rem in all, or just the toolbar on a short
+            screen. globals.css keeps the same room clear when something scrolls into view. */}
+        <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
+          <Logo href="/" />
+        </div>
         <header className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent">
-          <div className="flex items-center gap-3 px-4 py-3 sm:px-6 lg:px-16 lg:pt-6 lg:pb-0">
-            <div className="lg:hidden">
-              <Logo href="/" />
+          <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:px-16 lg:pt-6">
+            <div className="min-w-0 flex-1 lg:hidden">
+              <div className="flex">{switcher}</div>
             </div>
-            <div className="min-w-0 flex-1 truncate text-sm text-muted">
-              <span className="hidden sm:inline">{[t.league, t.flight].filter(Boolean).join(" · ") || subtitle}</span>
+            <div className="hidden min-w-0 flex-1 truncate text-sm text-muted lg:block">
+              {[t.league, t.flight].filter(Boolean).join(" · ") || subtitle}
             </div>
-            <Link href={`/teams/${t.id}/schedule?add=match#add-event`} className="btn">
+            <Link href={`/teams/${t.id}/schedule?add=match#add-event`} className="btn shrink-0 px-3 sm:px-4">
               <Plus aria-hidden className="h-4 w-4" />
-              New event
+              <span className="sm:hidden">
+                Add<span className="sr-only"> event</span>
+              </span>
+              <span className="hidden sm:inline">New event</span>
             </Link>
             {outboxAllowedFor(user.email) && (
-              <Link href="/dev/outbox" className="btn px-2.5" title="Outbox: messages that would have been sent">
+              <Link href="/dev/outbox" className="btn hidden px-2.5 sm:inline-flex" title="Outbox: messages that would have been sent">
                 <Inbox aria-hidden className="h-4 w-4" />
                 <span className="sr-only">Outbox</span>
               </Link>
             )}
-            <AccountMenu name={user.name} role={role} />
-          </div>
-          <div className="border-b border-line lg:hidden">
-            <div className="px-3 pb-1">{switcher}</div>
-            <TeamNav teamId={t.id} variant="bar" />
+            <AccountMenu name={user.name} role={role} outbox={outboxAllowedFor(user.email)} />
           </div>
         </header>
+        <div className="sticky top-13 z-19 border-b border-line bg-background/95 pb-1.5 backdrop-blur lg:hidden short:static short:z-auto">
+          <TeamNav teamId={t.id} variant="bar" />
+        </div>
         <main id="main" className="w-full max-w-[1240px] flex-1 space-y-10 px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
           {children}
         </main>

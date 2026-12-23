@@ -1,7 +1,8 @@
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Download, Mail, MessageSquare, Phone, Plus } from "lucide-react";
+import { Download, Mail, MessageSquare, MoreHorizontal, Phone, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { ELIGIBILITY_STATUSES } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
@@ -14,14 +15,22 @@ import { handLabel, sideLabel } from "@/lib/play-style";
 import { shortWhen, ymd } from "@/lib/time";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, cn } from "@/components/kit";
-import { addPlayerAction, addRosterAction, saveNotesAction, updateMemberAction } from "@/app/actions";
+import { addPlayerAction, addRosterAction, updateMemberAction } from "@/app/actions";
+import { Menu } from "@/components/menu";
+import { ScrollableTable } from "@/components/scrollable-table";
+import { NotesForm } from "./notes-form";
 import { ProfileNav } from "./profile-nav";
 import { RosterTable } from "./roster-table";
 import { canEditContact } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
+import { teamPageTitle } from "@/lib/page-title";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
+
+export function generateMetadata({ params }: PageProps<"/teams/[teamId]/roster">): Promise<Metadata> {
+  return teamPageTitle(params, "Roster");
+}
 
 type RosterProps = PageProps<"/teams/[teamId]/roster">;
 
@@ -72,16 +81,29 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
   return (
     <div className="space-y-10 [&_.btn]:border-muted/50">
       <PageHeader
-        title="Roster & Stats"
-        description="Player ratings, season stats, championship eligibility, history, and private notes"
+        title="Roster"
         actions={
           <>
             <Link href={`/teams/${teamId}/roster?add=1#add-players`} className="btn-primary">
-              <Plus aria-hidden className="h-4 w-4" /> Add player to roster
+              <Plus aria-hidden className="h-4 w-4" /> Add players
             </Link>
-            <a href={`/teams/${teamId}/roster/export`} className="btn" download>
+            <a href={`/teams/${teamId}/roster/export`} className="btn max-sm:hidden" download>
               <Download aria-hidden className="h-4 w-4" /> Export stats (CSV)
             </a>
+            <Menu
+              className="relative sm:hidden"
+              triggerClassName="btn list-none"
+              trigger={
+                <>
+                  <MoreHorizontal aria-hidden className="h-4 w-4" /> More
+                </>
+              }
+              panelClassName="absolute z-30 mt-1 w-52 max-sm:-left-16 rounded-xl border border-line bg-card p-1 text-sm shadow-lg"
+            >
+              <a href={`/teams/${teamId}/roster/export`} className="flex min-h-11 items-center gap-2 rounded-lg px-3 font-medium hover:bg-subtle" download>
+                <Download aria-hidden className="h-4 w-4" /> Export stats (CSV)
+              </a>
+            </Menu>
           </>
         }
       />
@@ -99,11 +121,11 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
       </p>
 
       {showAdd && (
-        <section id="add-players" className="group-box scroll-mt-44 grid gap-6 py-5 lg:scroll-mt-8 lg:grid-cols-2" aria-label="Add players">
+        <section id="add-players" className="group-box grid gap-6 py-5 lg:grid-cols-2" aria-label="Add players">
           <ActionForm action={addPlayerAction} className="space-y-3" resetOnSuccess>
             <h2 className="h2">Add one player</h2>
             <input type="hidden" name="teamId" value={teamId} />
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div><label className="label" htmlFor="np-name">Name</label><input id="np-name" name="name" required className="input" /></div>
               <div><label className="label" htmlFor="np-ntrp">NTRP</label><input id="np-ntrp" name="ntrp" placeholder="3.0C" className="input" /></div>
               <div><label className="label" htmlFor="np-phone">Mobile</label><input id="np-phone" name="phone" type="tel" className="input" /></div>
@@ -123,14 +145,22 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
 
       {members.length ? (
         <>
-        <div className="grid gap-10 2xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <section className="min-w-0" aria-labelledby="roster-h">
             <h2 id="roster-h" className="sr-only">Team roster</h2>
+            {selected && (
+              <a href="#player-detail" className="skip-link">
+                Skip the table to {selected.p.name}
+              </a>
+            )}
             <RosterTable rows={enriched.map((e) => e.row)} selectedId={selected?.p.id} teamId={teamId} levels={levels} />
           </section>
 
           {selected && (
-            <aside id="player-detail" className="min-w-0 scroll-mt-44 space-y-5 lg:scroll-mt-8 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
+            <aside id="player-detail" tabIndex={-1} className="min-w-0 outline-none space-y-5 xl:border-l xl:border-line xl:pl-10" aria-labelledby="profile-h">
+              <a href={`#p-${selected.p.id}`} className="text-link xl:hidden">
+                Back to the list
+              </a>
               <div className="flex items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <h2 id="profile-h" className="font-display text-2xl font-medium tracking-[-0.015em]">{selected.p.name}</h2>
@@ -176,13 +206,11 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                             ["Nationals", selected.eligibility.nationals],
                           ] as const
                         ).map(([label, st]) => (
-                          <div key={label} className="py-2">
-                            <div className="flex items-baseline justify-between gap-2">
-                              <dt className="font-medium">{label}</dt>
-                              <dd className={cn("text-right", stageTone(st))}>
-                                {st.counts.qualifying}/{st.counts.required} · {st.label}
-                              </dd>
-                            </div>
+                          <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-2 py-2">
+                            <dt className="font-medium">{label}</dt>
+                            <dd className={cn("text-right", stageTone(st))}>
+                              {st.counts.qualifying}/{st.counts.required} · {st.label}
+                            </dd>
                             <StageDetail st={st} />
                           </div>
                         ))}
@@ -234,18 +262,10 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                 </div>
               )}
 
-              <ActionForm key={selected.p.id} action={saveNotesAction} className="group-box space-y-2 py-4" keepValues>
-                <input type="hidden" name="teamId" value={teamId} />
-                <input type="hidden" name="personId" value={selected.p.id} />
-                <label htmlFor="notes" className="flex items-center gap-1.5 text-sm font-semibold">
-                  Captain&apos;s notes <span className="font-normal text-muted">(private, never shown to players)</span>
-                </label>
-                <textarea id="notes" name="notes" rows={4} defaultValue={selected.ms.notes ?? ""} className="input" placeholder="Strengths, preferred side, partners who work well, injuries…" />
-                <SubmitButton className="btn">Save notes</SubmitButton>
-              </ActionForm>
+              <NotesForm key={selected.p.id} teamId={teamId} personId={selected.p.id} name={selected.p.name} notes={selected.ms.notes ?? ""} />
 
               <details className="border-t border-line pt-4">
-                <summary className="btn">Edit profile info</summary>
+                <summary className="btn list-none">Edit profile info</summary>
                 <ActionForm key={selected.p.id} action={updateMemberAction} className="mt-3 grid gap-3 sm:grid-cols-2">
                   <input type="hidden" name="teamId" value={teamId} />
                   <input type="hidden" name="personId" value={selected.p.id} />
@@ -326,15 +346,15 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                     .join(" · ")}
                 </p>
               </div>
-              <Link href={`/teams/${teamId}/settings#elig-h`} className="text-sm text-muted underline-offset-4 hover:text-foreground hover:underline">
+              <Link href={`/teams/${teamId}/settings#elig-h`} className="text-link">
                 Edit rules in Settings
               </Link>
             </div>
-            <div className="overflow-x-auto">
+            <ScrollableTable>
               <table className="w-full text-sm">
                 <thead className="table-head">
                   <tr>
-                    <th scope="col" className="px-3 py-2">Player</th>
+                    <th scope="col" className="sticky-col py-2 pr-3">Player</th>
                     <th scope="col" className="px-3 py-2">Rating</th>
                     <th scope="col" className="px-3 py-2">Districts</th>
                     <th scope="col" className="px-3 py-2">Sectionals</th>
@@ -346,7 +366,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                     if (!eligibility) return null;
                     return (
                       <tr key={p.id}>
-                        <th scope="row" className="px-3 py-2 text-left font-medium whitespace-nowrap">
+                        <th scope="row" className="sticky-col max-w-36 py-2 pr-3 text-left font-medium sm:max-w-none sm:whitespace-nowrap">
                           <Link href={`/teams/${teamId}/roster?player=${p.id}#player-detail`} className="hover:underline">
                             {p.name}
                           </Link>
@@ -365,7 +385,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                               {st.counts.qualifying}/{st.counts.required} · {st.label}
                             </span>
                             {st.status === "ineligible" && st.reasons[0] && (
-                              <span className="block max-w-xs truncate text-xs text-muted" title={st.reasons[0]}>
+                              <span className="block max-w-xs min-w-44 text-xs whitespace-normal text-muted">
                                 {st.reasons[0]}
                               </span>
                             )}
@@ -376,7 +396,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                   })}
                 </tbody>
               </table>
-            </div>
+            </ScrollableTable>
           </section>
         )}
         </>
@@ -403,13 +423,13 @@ function StageDetail({ st }: { st: StageEligibility }) {
   const summary = parts.join(", ");
   if (!summary && !st.reasons.length && !st.rating.note) return null;
   return (
-    <div className="mt-0.5 space-y-0.5 text-xs text-muted">
+    <dd className="mt-0.5 basis-full space-y-0.5 text-xs text-muted">
       {summary && <div>{summary}</div>}
       {st.rating.note && <div>{st.rating.note}</div>}
       {st.reasons.map((r) => (
         <div key={r} className={st.status === "ineligible" ? "text-no" : ""}>{r}</div>
       ))}
-    </div>
+    </dd>
   );
 }
 

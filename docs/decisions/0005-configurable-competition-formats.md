@@ -14,3 +14,6 @@ Model formats as versioned data plus named rule functions:
 
 ## Consequences
 More up-front modeling than a `formatKey` string. Adding a new league means adding data and, occasionally, one new rule function with tests.
+
+## Notes
+- 2026-12-22: Open positions are allowed at publish because a league may let a team default lines, but only when the captain accepts the ones listed at that moment (`acceptOpenings`). The minimum number of lines comes from the format and stays a warning. An empty first lineup is always refused. A league that forbids defaults would add that as a format rule.

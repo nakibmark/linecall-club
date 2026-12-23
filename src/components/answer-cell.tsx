@@ -2,7 +2,8 @@
 import { useOptimistic, useState, useTransition } from "react";
 import type { Response } from "@/db/schema";
 import { captainSetAnswerAction } from "@/app/actions";
-import { AnswerMark, cn } from "./kit";
+import { noteEntry } from "@/lib/last-entry";
+import { AnswerMark, answerLabel, cn } from "./kit";
 
 const TONE: Record<Response | "none", string> = {
   yes: "text-foreground font-semibold",
@@ -11,17 +12,12 @@ const TONE: Record<Response | "none", string> = {
   none: "text-muted",
 };
 
-const WORD: Record<Response, string> = {
-  yes: "Yes",
-  maybe: "Maybe",
-  no: "No",
-};
-
 /**
  * Captain records an answer for a player (told in person, by phone...).
  * Uses a real native select stretched over a quiet AnswerMark display so
  * keyboard navigation, mobile pickers, and screen readers work natively
- * without noisy Unicode glyphs in every cell.
+ * without noisy Unicode glyphs in every cell. A slip is taken back with
+ * AnswerUndo, which can also go back to no answer.
  */
 export function AnswerCell({
   teamId,
@@ -36,6 +32,7 @@ export function AnswerCell({
   personId: string;
   answer: Response | null;
   asked: boolean;
+  /** Who and when, e.g. "Pat Lee, Sat 1/9 6:00pm". */
   label: string;
 }) {
   const [shown, setShown] = useOptimistic(answer);
@@ -49,7 +46,8 @@ export function AnswerCell({
       const fd = new FormData();
       for (const [k, v] of Object.entries({ teamId, matchId, personId, response })) fd.set(k, v);
       try {
-        await captainSetAnswerAction(fd);
+        const r = await captainSetAnswerAction(fd);
+        if (r?.eventId) noteEntry({ eventId: r.eventId, label, from: answer, to: response, dropoutLine: r.dropoutLine });
       } catch {
         // Offline or signed out: keep the grid on screen instead of the error page.
         setFailed(true);
@@ -61,13 +59,13 @@ export function AnswerCell({
     <>
       <div
         className={cn(
-          "relative inline-flex min-h-8 w-20 items-center rounded-md border border-transparent px-2 py-1 hover:border-line hover:bg-subtle has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent pointer-coarse:min-h-10 pointer-coarse:w-24",
+          "relative inline-flex min-h-8 w-24 items-center rounded-md border border-transparent px-2 py-1 hover:border-line hover:bg-subtle has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent pointer-coarse:min-h-11 min-[22.5rem]:pointer-coarse:w-28",
           pending && "opacity-60",
         )}
       >
         <span aria-hidden className={cn("pointer-events-none inline-flex items-center gap-1.5 text-xs whitespace-nowrap", TONE[shown ?? "none"])}>
           <AnswerMark answer={shown} asked={asked} size={9} />
-          {shown ? WORD[shown] : null}
+          {shown ? answerLabel(shown) : null}
         </span>
         <select
           aria-label={label}
@@ -77,9 +75,9 @@ export function AnswerCell({
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0 pointer-coarse:text-base"
         >
           {!shown && <option value="">{asked ? "No answer" : "Not asked"}</option>}
-          <option value="yes">Yes</option>
-          <option value="maybe">Maybe</option>
-          <option value="no">No</option>
+          <option value="yes">{answerLabel("yes")}</option>
+          <option value="maybe">{answerLabel("maybe")}</option>
+          <option value="no">{answerLabel("no")}</option>
         </select>
       </div>
       {failed && (

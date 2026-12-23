@@ -12,6 +12,17 @@
 }
 
 /*
+ * A phone too short for a whole player card, or any window that short. Goes by
+ * the screen's height as well, so a phone whose toolbars come and go while
+ * scrolling doesn't switch layouts under someone's finger.
+ */
+@custom-variant short {
+  @media (max-height: 640px) and (max-device-height: 700px), (max-height: 640px) and (pointer: fine), (max-height: 500px) {
+    @slot;
+  }
+}
+
+/*
  * Default design tokens: the "Quiet" direction (Mark picked it 2026-12-10).
  * Near-monochrome: white page, ink text, one soft grey for grouped content.
  * Availability is told apart by shape (filled, half, ring, cross), not by
@@ -155,6 +166,38 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Tables scroll sideways instead, so a narrow column doesn't break names into letters. */
+table {
+  overflow-wrap: break-word;
+}
+
+/*
+ * Anything scrolled into view, by a link, the keyboard or the page, stops
+ * clear of what's pinned to the top of a team page (see TeamFrame).
+ */
+html {
+  scroll-padding-block: 1rem;
+}
+html:has([data-team-frame]) {
+  @variant max-lg {
+    scroll-padding-top: 7rem;
+    @variant short {
+      scroll-padding-top: 4.25rem;
+    }
+  }
+}
+
+/* The Lineup Builder's own bar: at the bottom below lg, at the top above it. */
+html:has([data-builder-bar]) {
+  @variant max-lg {
+    scroll-padding-bottom: 7rem;
+  }
+  @variant lg {
+    scroll-padding-top: 5rem;
+  }
 }
 
 html:has(dialog:modal) {
@@ -166,8 +209,24 @@ html:has(dialog:modal) {
   touch-action: manipulation;
 }
 
+/* In landscape keep the question and the three answers together above the calendar. */
+@media (max-height: 500px) {
+  header:has(+ main #deck) > div {
+    padding-block: 0.25rem;
+  }
+  main:has(#deck) {
+    padding-block-start: 0.5rem;
+  }
+  #ask-h {
+    font-size: 1.5rem;
+  }
+  #deck > li {
+    padding-block-start: 0.75rem;
+  }
+}
+
 /* Visible keyboard focus everywhere (WCAG 2.4.7 / 2.4.11). */
-:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+:where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -182,16 +241,45 @@ html:has(dialog:modal) {
     @apply rounded-2xl bg-subtle px-5 py-1.5;
   }
   .btn {
-    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#d4d4d0] bg-card px-4 py-1.5 text-sm font-semibold whitespace-nowrap text-foreground hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50 dark:border-line;
+    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#d4d4d0] bg-card px-4 py-1.5 text-sm font-semibold text-foreground hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50 dark:border-line;
   }
   .btn-primary {
-    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-accent bg-accent px-4 py-1.5 text-sm font-semibold whitespace-nowrap text-background hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-accent bg-accent px-4 py-1.5 text-sm font-semibold text-background hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-soft {
-    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#d4d4d0] bg-card px-4 py-1.5 text-sm font-semibold whitespace-nowrap text-foreground hover:bg-subtle disabled:opacity-50 dark:border-line;
+    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#d4d4d0] bg-card px-4 py-1.5 text-sm font-semibold text-foreground hover:bg-subtle disabled:opacity-50 dark:border-line;
   }
   .btn-sm {
     @apply min-h-7 px-3 py-1 text-xs;
+  }
+  /* A label stays on one line until large text makes it wider than the space it's in. */
+  .btn,
+  .btn-primary,
+  .btn-soft {
+    @apply max-w-full shrink-0 text-center;
+  }
+  td :is(.btn, .btn-primary, .btn-soft) {
+    @apply whitespace-nowrap;
+  }
+  /* A fieldset won't shrink below its widest row unless it's told to. */
+  fieldset {
+    @apply min-w-0;
+  }
+  /* A finger needs about 44px. Small buttons look smaller but answer to the same size. */
+  @media (pointer: coarse) {
+    .btn,
+    .btn-primary,
+    .btn-soft {
+      @apply min-h-11;
+    }
+    .btn-sm {
+      @apply relative min-h-9 px-3.5 text-sm;
+    }
+    .btn-sm::after {
+      content: "";
+      position: absolute;
+      inset: -0.25rem 0;
+    }
   }
   /* Buttons give a little when pressed, so a tap registers before the page does. */
   .btn,
@@ -218,6 +306,40 @@ html:has(dialog:modal) {
   /* 16px on touch screens: iOS zooms the page into any smaller field. */
   .input {
     @apply w-full rounded-lg border border-[#d4d4d0] bg-card px-3 py-2 text-sm placeholder:text-muted pointer-coarse:text-base dark:border-line;
+  }
+  /* Safari ignores the height of its own drop-downs, so these draw their own arrow. */
+  select.input {
+    @apply min-w-0 max-w-full appearance-none pr-8 text-ellipsis;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: right 1.05rem center, right 0.75rem center;
+    background-size: 0.3rem 0.3rem;
+    background-repeat: no-repeat;
+  }
+  .input[aria-invalid="true"] {
+    @apply border-no;
+  }
+  @media (pointer: coarse) {
+    .input:not(textarea) {
+      @apply min-h-11;
+    }
+  }
+  /* A quiet link beside a heading or in a row. */
+  .text-link {
+    @apply text-sm text-muted underline-offset-4 hover:text-foreground hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center;
+  }
+  /* Jumps past a long table. Out of sight until the keyboard gets to it. */
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:mb-2 focus:inline-block focus:rounded-lg focus:bg-subtle focus:px-3 focus:py-2 focus:text-sm focus:font-medium;
+  }
+  /* Two or three choices for the same view: one control, not a row of buttons. */
+  .segmented {
+    @apply inline-flex max-w-full shrink-0 flex-wrap rounded-lg bg-subtle p-0.5;
+  }
+  .segmented > * {
+    @apply inline-flex min-h-8 items-center gap-1.5 rounded-[7px] px-3 text-sm font-medium whitespace-nowrap text-muted hover:text-foreground pointer-coarse:min-h-10;
+  }
+  .segmented > [aria-current="page"] {
+    @apply bg-card text-foreground shadow-[0_1px_2px_rgb(0_0_0/0.16)] dark:bg-line;
   }
   .label {
     @apply mb-1 block text-sm font-medium;

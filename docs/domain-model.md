@@ -21,7 +21,7 @@ Terms, entities and invariants. This is the target model; section 5 lists how to
 | **Event** | Anything scheduled: match, practice, clinic, social. Has a local start, an IANA zone, a location. |
 | **Match** | An event of type match against an opponent team, played under a format, tagged by stage (`local`, `district`, `sectional`, `national`). |
 | **Line** | One contest within a match (S1, D2). Has a type (singles/doubles) and 1 or 2 slots per side. |
-| **Availability / RSVP** | A player's answer (yes, maybe, no) for an event. Append-only history plus current answer. |
+| **Availability / RSVP** | A player's answer (yes, maybe, no) for an event, shown as Yes, If needed and No. Append-only history plus current answer. A history entry with no answer is a captain taking back their own entry. |
 | **Lineup** | Assignment of players to lines for a match. Draft, then published as numbered immutable revisions. |
 | **Result** | Official outcome of a line and match, including finish type (`completed`, `retired`, `default`), entered by authorized users, with corrections kept as revisions. |
 | **Rating** | A player's rating in a system (NTRP, UTR, ...), with type (computer, self-rated, appeal) and source. Official and unofficial ratings are never mixed. |
@@ -89,6 +89,9 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 - Championship matches (`match.stage` other than `local`) also need each player's qualifying matches for that stage. Suggested lineups and available subs use the same check (`isCandidateEligible`).
 - No published slot holds a player whose availability answer for the match is "no". If they can play after all, the captain changes the answer first. (No answer or "maybe" is a warning, not a block.)
 - A published lineup changes only by publishing a new version (the builder locks it until the captain chooses Edit lineup); drafts are separate. Players' links always show the current published lineup.
+- Availability and a place in the lineup are separate. A "no" from a player with a published place gives the place up and alerts the captains, so the page and text replies ask first. A later "yes" changes availability only: it never puts them back, and tells them to check with the captain. A captain can put them back by publishing, which asks them to confirm again.
+- Captains can undo the latest answer one of them entered for a player. It restores the previous answer, note and source, and a place that entry gave up. It is refused once a newer answer exists, or when it would restore a "no" for someone now in the published lineup. Alerts already sent are not recalled.
+- A lineup with nobody in it is never published as the first version. Open positions need the captain to accept them by name; fewer lines than the format needs is a warning they see in the review. The shared publish service enforces both.
 - Confirmation means "I'll play that day", so it belongs to the player for the match, not to a line. A confirmed player who is moved stays confirmed and is told their new line; a newly added player starts pending. Confirming records availability "yes".
 - A published revision is immutable. Version numbers are gapless per lineup.
 - Concurrent editors: writes carry the base revision; a mismatch is a 409, not a silent overwrite.

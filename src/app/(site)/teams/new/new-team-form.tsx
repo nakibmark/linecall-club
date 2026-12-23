@@ -199,7 +199,7 @@ export function NewTeamForm() {
         )}
       </section>
 
-      <ActionForm action={createTeamAction} keepValues className="card space-y-4">
+      <ActionForm action={createTeamAction} className="card space-y-4">
         <div>
           <label className="label" htmlFor="name">Team name</label>
           <input

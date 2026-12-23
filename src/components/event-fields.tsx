@@ -30,12 +30,12 @@ export function EventFields({ d, idPrefix }: { d: EventDefaults; idPrefix: strin
   const [kind, setKind] = useState<EventKind>(d.kind);
   const id = (k: string) => `${idPrefix}-${k}`;
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <fieldset className="sm:col-span-2 lg:col-span-3">
         <legend className="label">Type</legend>
         <div className="flex flex-wrap gap-2">
           {KINDS.map((k) => (
-            <label key={k.value} className={`btn cursor-pointer ${kind === k.value ? "border-accent bg-accent-soft text-accent" : ""}`}>
+            <label key={k.value} className={`btn cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${kind === k.value ? "border-accent bg-accent-soft text-accent" : ""}`}>
               <input type="radio" name="kind" value={k.value} checked={kind === k.value} onChange={() => setKind(k.value)} className="sr-only" />
               {k.label}
             </label>

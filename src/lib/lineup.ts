@@ -41,16 +41,16 @@ export function slotKeys(format: Format) {
 
 export type Issue = { level: "error" | "warning"; slot?: string; message: string };
 
-/** Whether a candidate passes all hard eligibility rules for a specific match. */
-export function isCandidateEligible(
-  c: Pick<Candidate, "ntrp" | "ratingType" | "eligibilityStatus" | "onTennisLink" | "ustaExpires" | "stageQualifying" | "stageRequired">,
-  opts: {
-    teamLevel: number;
-    matchDate: string;
-    matchStage?: MatchStage;
-    championshipRules?: ChampionshipRules;
-  },
-): boolean {
+type EligibilityFacts = Pick<Candidate, "ntrp" | "ratingType" | "eligibilityStatus" | "onTennisLink" | "ustaExpires" | "stageQualifying" | "stageRequired">;
+type EligibilityContext = {
+  teamLevel: number;
+  matchDate: string;
+  matchStage?: MatchStage;
+  championshipRules?: ChampionshipRules;
+};
+
+/** The first hard eligibility rule a candidate fails for a specific match, in words. Null when they can play. */
+export function eligibilityProblem(c: EligibilityFacts, opts: EligibilityContext): string | null {
   const stage = opts.matchStage ?? "local";
   const rules = opts.championshipRules ?? DEFAULT_CHAMPIONSHIP_RULES;
   const rating = evaluateRatingForStage({
@@ -61,13 +61,18 @@ export function isCandidateEligible(
     stage,
     rules,
   });
-  if (!rating.eligible) return false;
-  if (!c.onTennisLink) return false;
-  if (c.ustaExpires && c.ustaExpires < opts.matchDate) return false;
+  if (!rating.eligible) return rating.reason ?? "Rating isn't eligible for this team";
+  if (!c.onTennisLink) return "Not on the TennisLink roster yet";
+  if (c.ustaExpires && c.ustaExpires < opts.matchDate) return `USTA membership expires ${c.ustaExpires}`;
   if (stage !== "local" && c.stageRequired != null && (c.stageQualifying ?? 0) < c.stageRequired) {
-    return false;
+    return `${c.stageQualifying ?? 0} of ${c.stageRequired} qualifying matches for ${STAGE_LABEL[stage]}`;
   }
-  return true;
+  return null;
+}
+
+/** Whether a candidate passes all hard eligibility rules for a specific match. */
+export function isCandidateEligible(c: EligibilityFacts, opts: EligibilityContext): boolean {
+  return eligibilityProblem(c, opts) === null;
 }
 
 /** Lineup rule checks shown inline before publishing. */
@@ -179,6 +184,48 @@ export function validateLineup(opts: {
     });
   }
   return issues;
+}
+
+/** Which lines have open positions. A line with any open position is a default unless someone fills it. */
+export function lineupOpenings(format: Format, slots: Slots) {
+  const open = format.lines
+    .map((l) => ({
+      line: l.key,
+      open: Array.from({ length: playersPerLine(l) }, (_, i) => `${l.key}-${i + 1}`).filter((k) => !slots[k]).length,
+      of: playersPerLine(l),
+    }))
+    .filter((l) => l.open);
+  const full = format.lines.length - open.length;
+  return {
+    /** Lines with an open position, top to bottom. */
+    open,
+    full,
+    players: slotKeys(format).filter((k) => slots[k]).length,
+    /** Too few full lines for the match to count under this format. */
+    belowMinimum: full < format.minPositions,
+  };
+}
+
+/**
+ * Who hears about a publish, given who holds which line now and whether they
+ * were told: players whose line is new or changed, anyone taken off, and on
+ * the first publish everyone sitting out.
+ */
+export function publishAudience(input: {
+  firstPublish: boolean;
+  /** The saved lineup's slots, whether each player was told about theirs, and whether they gave it up since. */
+  saved: { key: string; personId: string; told: boolean; gaveUp?: boolean }[];
+  slots: Slots;
+  rosterIds: string[];
+}) {
+  const { firstPublish, saved, slots, rosterIds } = input;
+  const now = new Map(Object.entries(slots).flatMap(([key, id]) => (id ? [[id, key] as const] : [])));
+  const settled = new Set(saved.filter((s) => s.told && !s.gaveUp && now.get(s.personId) === s.key).map((s) => s.personId));
+  return {
+    assignment: [...now.keys()].filter((id) => !settled.has(id)),
+    removal: saved.filter((s) => s.told && !now.has(s.personId)).map((s) => s.personId),
+    info: firstPublish ? rosterIds.filter((id) => !now.has(id)) : [],
+  };
 }
 
 const answerRank: Record<string, number> = { yes: 0, maybe: 1 };

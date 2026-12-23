@@ -434,10 +434,10 @@ describe("schedule changes and cancellations", () => {
     // A saved (unpublished) lineup with one player in it; nobody has answered.
     await saveLineup(db, lined.id, { "S1-1": a.players[1].id }, { expectedRevision: 0, teamId: a.team.id });
     // A lineup that was published (sending notices) and later cleared to empty slots.
-    const pub = await publishLineup(db, publishedCleared.id, { "S1-1": a.players[1].id }, now);
+    const pub = await publishLineup(db, publishedCleared.id, { "S1-1": a.players[1].id }, { now, acceptOpenings: true });
     expect(pub.ok).toBe(true);
     if (!pub.ok) return;
-    const cleared = await publishLineup(db, publishedCleared.id, {}, { now, expectedRevision: pub.revision, teamId: a.team.id });
+    const cleared = await publishLineup(db, publishedCleared.id, {}, { now, acceptOpenings: true, expectedRevision: pub.revision, teamId: a.team.id });
     expect(cleared.ok).toBe(true);
     await db.insert(lineResult).values({ matchId: scored.id, line: "S1", outcome: "won", score: "6-1 6-1" });
 

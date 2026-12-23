@@ -21,7 +21,7 @@ import {
   type Team,
 } from "@/db/schema";
 import { eventOnTeam } from "./guards";
-import { eventLine, eventName } from "./events";
+import { eventLine, eventName, eventTimesError } from "./events";
 import { issueToken, responseUrl, settingsOf } from "./availability";
 import { notifyPerson } from "./messaging/notify";
 import type { Outcome } from "./messaging/outcomes";
@@ -448,9 +448,8 @@ export async function updateEvent(
   opts: { now?: Date } = {},
 ): Promise<ScheduleChangeResult> {
   const now = opts.now ?? new Date();
-  if (input.endsAt && input.endsAt <= input.startsAt) {
-    return { ok: false, error: "The end time must be after the start." };
-  }
+  const badTimes = eventTimesError(input.startsAt, input.endsAt ?? null);
+  if (badTimes) return { ok: false, error: badTimes };
   await eventOnTeam(db, teamId, matchId);
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   if (!t) return { ok: false, error: "Team not found." };

@@ -242,14 +242,24 @@ export const availability = pgTable(
   (t) => [uniqueIndex("availability_match_person").on(t.matchId, t.personId)],
 );
 
-/** Append-only history of every answer, so captains see "changed to No by text". */
+/**
+ * Append-only history of every answer, so captains see "changed to No by text".
+ * `response` is null when a captain takes back an answer they entered by
+ * mistake and the player had none before.
+ */
 export const availabilityEvent = pgTable("availability_event", {
   id: id(),
   matchId: uuid("match_id").notNull().references(() => match.id, { onDelete: "cascade" }),
   personId: uuid("person_id").notNull().references(() => person.id, { onDelete: "cascade" }),
-  response: text("response", { enum: RESPONSES }).notNull(),
+  response: text("response", { enum: RESPONSES }),
   previous: text("previous", { enum: RESPONSES }),
   source: text("source", { enum: SOURCES }).notNull(),
+  /** What this answer replaced, beyond `previous`, so a captain's Undo puts all of it back. */
+  previousNote: text("previous_note"),
+  previousSource: text("previous_source", { enum: SOURCES }),
+  previousAt: timestamp("previous_at", { withTimezone: true }),
+  /** Set when this No gave up a published lineup spot: its confirmation before. */
+  gaveUpConfirmation: text("gave_up_confirmation", { enum: ["pending", "confirmed"] }),
   createdAt: createdAt(),
 });
 

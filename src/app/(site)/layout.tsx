@@ -26,7 +26,7 @@ function Frame({ user, children }: { user: Person | null; children?: React.React
   return (
     <div data-theme={user?.theme} data-color-mode={user?.colorMode} className="flex flex-1 flex-col">
       <header className="border-b border-line">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 px-4 py-3">
           <Logo />
           {user && (
             <div className="flex items-center gap-3 text-sm">

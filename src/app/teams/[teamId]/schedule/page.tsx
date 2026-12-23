@@ -1,29 +1,36 @@
 import { getDb } from "@/db";
 import { subscriptions } from "@/lib/calendar/subscriptions";
 import { CalendarSubscribe } from "@/components/calendar-subscribe";
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, startOfWeek, addDays } from "date-fns";
 import { TZDate } from "@date-fns/tz";
-import { CalendarDays, ChevronLeft, ChevronRight, List } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, List, SlidersHorizontal } from "lucide-react";
 import type { EventKind, Match } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
-import { inTz, scheduleWindowWarning, toLocalInput } from "@/lib/time";
+import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
 import { STAGE_LABEL } from "@/lib/championship-rules";
 import { countAnswers } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { EmptyState, PageHeader, Tabs, cn } from "@/components/kit";
+import { EmptyState, PageHeader, Segmented, Tabs, cn } from "@/components/kit";
 import { EventFields } from "@/components/event-fields";
 import { FilterForm } from "@/components/filter-form";
-import { addScheduleAction, createEventAction, deleteMatchAction, remindAction, updateMatchAction } from "@/app/actions";
+import { Menu } from "@/components/menu";
+import { addScheduleAction, createEventAction, deleteMatchAction, updateMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
+import { teamPageTitle } from "@/lib/page-title";
 import { ScheduleCalendar, type CalendarDay, type CalendarEvent } from "./schedule-calendar";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
+
+export function generateMetadata({ params }: PageProps<"/teams/[teamId]/schedule">): Promise<Metadata> {
+  return teamPageTitle(params, "Schedule");
+}
 
 const FILTERS: { key: "all" | EventKind; label: string }[] = [
   { key: "all", label: "All events" },
@@ -69,7 +76,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const answers = Map.groupBy(data.answers, (a) => a.matchId);
   const asked = new Set(data.asks.map((a) => a.matchId));
   const lineups = new Map(data.lineups.map((l) => [l.matchId, l]));
-  const filled = Map.groupBy(data.slots, (s) => s.lineupId);
+  const filled = Map.groupBy(data.slots.filter((slot) => slot.confirmation !== "declined"), (s) => s.lineupId);
   const base = `/teams/${teamId}/schedule`;
   const href = (o: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
@@ -79,6 +86,10 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
     return s ? `${base}?${s}` : base;
   };
   const editing = typeof sp.edit === "string" ? sp.edit : undefined;
+  const kinds = FILTERS.filter((f) => f.key === "all" || f.key === kind || events.some((e) => e.kind === f.key));
+  const locationSelect = { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] };
+  const whenSelect = { name: "when", label: "Upcoming or past", value: when, options: [{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "Upcoming and past" }] };
+  const activeFilters = [kind !== "all", !!location, when !== "upcoming"].filter(Boolean).length;
 
   return (
     <div className="space-y-8">
@@ -87,44 +98,66 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         actions={links && <CalendarSubscribe key={teamId} teamId={teamId} initial={links} />}
       />
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-        <Tabs
-          label="Event type"
-          items={FILTERS.filter((f) => f.key === "all" || f.key === kind || events.some((e) => e.kind === f.key)).map((f) => ({
-            href: href({ kind: f.key === "all" ? undefined : f.key }),
-            label: (
-              <>
-                {f.label} <span className="text-muted">{f.key === "all" ? events.length : events.filter((e) => e.kind === f.key).length}</span>
-              </>
-            ),
-            active: kind === f.key,
-          }))}
-        />
-        <div className="flex w-full flex-wrap items-center justify-between gap-2 lg:ml-auto lg:w-auto lg:justify-end">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 max-lg:hidden">
           <Tabs
-            label="View"
-            items={[
-              { href: href({ view: undefined }), label: <span className="flex items-center gap-1.5"><List aria-hidden className="h-4 w-4" />List</span>, active: view === "list" },
-              { href: href({ view: "calendar" }), label: <span className="flex items-center gap-1.5"><CalendarDays aria-hidden className="h-4 w-4" />Calendar</span>, active: view === "calendar" },
-            ]}
+            label="Event type"
+            items={kinds.map((f) => ({
+              href: href({ kind: f.key === "all" ? undefined : f.key }),
+              label: (
+                <>
+                  {f.label} <span className="text-muted">{f.key === "all" ? events.length : events.filter((e) => e.kind === f.key).length}</span>
+                </>
+              ),
+              active: kind === f.key,
+            }))}
           />
+          <FilterForm action={base} keep={{ kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view }} selects={[locationSelect, whenSelect]} className="flex min-w-0 flex-wrap items-center gap-2" />
+        </div>
+        <Menu
+          className="relative lg:hidden"
+          triggerClassName="btn list-none"
+          trigger={
+            <>
+              <SlidersHorizontal aria-hidden className="h-4 w-4" /> Filters
+              {activeFilters > 0 && (
+                <span className="rounded-full bg-accent px-1.5 text-xs text-background">
+                  {activeFilters}
+                  <span className="sr-only"> on</span>
+                </span>
+              )}
+            </>
+          }
+          panelClassName="absolute left-0 z-30 mt-1 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-card p-3 shadow-lg"
+        >
           <FilterForm
             action={base}
-            keep={{ kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view }}
-            selects={[
-              { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] },
-              { name: "when", label: "Status", value: when, options: [{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "All" }] },
+            keep={{ view: view === "list" ? undefined : view }}
+            selects={[{ name: "kind", label: "Event type", value: kind === "all" ? "" : kind, options: kinds.map((f) => ({ value: f.key === "all" ? "" : f.key, label: f.label })) }, locationSelect, whenSelect]}
+            className="grid gap-2 *:w-full"
+          />
+          {activeFilters > 0 && (
+            <Link href={view === "calendar" ? `${base}?view=calendar` : base} className="text-link mt-2 inline-block">
+              Clear filters
+            </Link>
+          )}
+        </Menu>
+        <div className="ml-auto">
+          <Segmented
+            label="View"
+            items={[
+              { href: href({ view: undefined }), label: <><List aria-hidden className="h-4 w-4" />List</>, active: view === "list" },
+              { href: href({ view: "calendar" }), label: <><CalendarDays aria-hidden className="h-4 w-4" />Calendar</>, active: view === "calendar" },
             ]}
-            className="flex min-w-0 flex-wrap items-center gap-2"
           />
         </div>
       </div>
 
       {addKind && (
-        <section id="add-event" className="group-box scroll-mt-44 space-y-4 py-5 lg:scroll-mt-8" aria-labelledby="add-title">
+        <section id="add-event" className="group-box space-y-4 py-5" aria-labelledby="add-title">
           <div className="flex items-center justify-between">
             <h2 id="add-title" className="h2">Add an event</h2>
-            <Link href={href({})} className="text-sm text-muted hover:underline">Close</Link>
+            <Link href={href({})} className="text-link">Close</Link>
           </div>
           <ActionForm action={createEventAction} className="space-y-4" resetOnSuccess>
             <input type="hidden" name="teamId" value={teamId} />
@@ -146,7 +179,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
       {view === "calendar" ? (
         <Calendar events={filtered.length || when !== "upcoming" ? filtered : events} tz={tz} month={typeof sp.month === "string" ? sp.month : undefined} teamId={teamId} href={href} />
       ) : filtered.length ? (
-        <ul className="border-t border-line">
+        <ul className="@container border-t border-line">
           {filtered.map((e) => {
             const lineup = lineups.get(e.id);
             return (
@@ -209,53 +242,53 @@ function EventRow({
   ]
     .filter(Boolean)
     .join(" · ");
-  const timeRange = `${format(start, "h:mm a")}${e.endsAt ? `–${format(inTz(e.endsAt, tz), "h:mm a")}` : ""}`;
   const lineupText =
-    e.kind !== "match" ? null : lineup?.publishedAt ? "Lineup set" : filled ? `Lineup ${filled} of ${needed}` : !past ? "No lineup yet" : null;
+    e.kind !== "match" ? null : lineup?.publishedAt ? (filled < needed ? `Lineup out, ${needed - filled} open` : "Lineup set") : filled ? `Lineup ${filled} of ${needed}` : !past ? "No lineup yet" : null;
   const answerDetail = [c.none ? `${c.none} no answer` : null, c.no ? `${c.no} out` : null].filter(Boolean).join(", ");
   return (
-    <li id={`e-${e.id}`} className={cn("scroll-mt-44 border-b border-line lg:scroll-mt-8", e.status === "cancelled" && "text-muted")}>
-      <div className="flex items-start gap-4 py-4 md:grid md:grid-cols-[3.5rem_minmax(0,1fr)_11rem_7.5rem_auto] md:items-center md:gap-x-6">
-        <div className="w-11 shrink-0 pt-0.5 text-center md:w-auto">
+    <li id={`e-${e.id}`} className={cn("border-b border-line", e.status === "cancelled" && "text-muted")}>
+      <div className="flex items-start gap-4 py-4 @min-[48rem]:grid @min-[48rem]:grid-cols-[3.5rem_minmax(0,1fr)_9.5rem_7rem_14rem] @min-[48rem]:items-center @min-[48rem]:gap-x-6">
+        <div className="w-11 shrink-0 pt-0.5 text-center @min-[48rem]:w-auto">
           <div className="text-[11px] font-medium text-muted">{format(start, "MMM")}</div>
           <div className="font-display text-2xl leading-none font-medium">{format(start, "d")}</div>
           <div className="mt-0.5 text-[11px] text-muted">{format(start, "EEE")}</div>
         </div>
-        <div className="min-w-0 flex-1 md:contents">
+        <div className="min-w-0 flex-1 @min-[48rem]:contents">
           <div className="min-w-0">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className={cn("truncate font-semibold md:font-medium", e.status === "cancelled" && "line-through")}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+              <div className={cn("min-w-0 font-semibold @min-[48rem]:font-medium", e.status === "cancelled" && "line-through")}>
                 {eventName(e)}
                 {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
                 {e.kind !== "match" && e.title && <span className="font-normal text-muted"> · {KIND_LABEL[e.kind]}</span>}
                 {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
               </div>
               {lineupText && (
-                <span className={cn("shrink-0 text-xs md:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
+                <span className={cn("text-xs @min-[48rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
                   {lineupText}
                 </span>
               )}
             </div>
-            <div className="mt-0.5 truncate text-sm text-muted">
-              {timeRange}{where ? ` · ${where}` : ""}
+            <div className="mt-0.5 text-sm text-muted">
+              <span className="text-foreground">{timeRange(e.startsAt, e.endsAt, tz)}</span>
+              {where ? ` · ${where}` : ""}
             </div>
             {warn && <div className="mt-1 text-xs text-no">{warn}</div>}
           </div>
-          <div className="mt-1.5 text-xs md:mt-0 md:text-sm">
+          <div className="mt-1.5 text-xs @min-[48rem]:mt-0 @min-[48rem]:text-sm">
             {e.capacity ? (
-              <div className="flex flex-wrap items-baseline gap-x-1.5 md:block">
-                <span className="font-medium md:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
-                <span className="text-muted md:block">
-                  <span aria-hidden className="md:hidden">· </span>
+              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[48rem]:block">
+                <span className="font-medium @min-[48rem]:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
+                <span className="text-muted @min-[48rem]:block">
+                  <span aria-hidden className="@min-[48rem]:hidden">· </span>
                   {full ? `Full${c.yes > e.capacity ? `, ${c.yes - e.capacity} waitlisted` : ""}` : `${e.capacity - c.yes} open`}
                 </span>
               </div>
             ) : asked || c.yes || c.no ? (
-              <div className="flex flex-wrap items-baseline gap-x-1.5 md:block">
-                <span className="font-medium md:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
+              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[48rem]:block">
+                <span className="font-medium @min-[48rem]:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
                 {answerDetail && (
-                  <span className="text-muted md:block">
-                    <span aria-hidden className="md:hidden">· </span>
+                  <span className="text-muted @min-[48rem]:block">
+                    <span aria-hidden className="@min-[48rem]:hidden">· </span>
                     {answerDetail}
                   </span>
                 )}
@@ -264,21 +297,19 @@ function EventRow({
               <span className="text-muted">Not asked yet</span>
             )}
           </div>
-          <div className={cn("hidden text-sm md:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
-          <div className="mt-3 flex flex-wrap items-center gap-2 md:mt-0 md:justify-end">
-            {e.kind === "match" ? (
-              <Link href={`/teams/${teamId}/lineup/${e.id}`} className="btn btn-sm">{lineup?.publishedAt ? "Lineup" : "Build lineup"}</Link>
-            ) : (
-              <Link href={`/teams/${teamId}/availability?event=${e.id}`} className="btn btn-sm">RSVPs</Link>
+          <div className={cn("hidden text-sm @min-[48rem]:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 @min-[48rem]:mt-0 @min-[48rem]:justify-end [&>a]:text-foreground">
+            {e.kind === "match" && (
+              <Link href={`/teams/${teamId}/lineup/${e.id}`} className="text-link">
+                {past || lineup?.publishedAt || filled ? "Lineup" : "Build lineup"}
+              </Link>
             )}
-            {!past && asked && e.status === "scheduled" && c.none > 0 && (
-              <ActionForm action={remindAction}>
-                <input type="hidden" name="teamId" value={teamId} />
-                <input type="hidden" name="matchId" value={e.id} />
-                <SubmitButton className="btn btn-sm">Remind</SubmitButton>
-              </ActionForm>
+            {!past && e.status === "scheduled" && (
+              <Link href={`/teams/${teamId}/availability?event=${e.id}`} className="text-link">
+                Availability
+              </Link>
             )}
-            <Link href={editing ? closeHref : editHref} className="ml-auto px-1 text-sm text-muted underline-offset-4 hover:text-foreground hover:underline md:ml-1" aria-expanded={editing}>
+            <Link href={editing ? closeHref : editHref} className="text-link" aria-expanded={editing}>
               {editing ? "Close" : "Edit"}
             </Link>
           </div>
@@ -380,7 +411,7 @@ function Calendar({
         month: format(start, "MMM"),
         dayNum: format(start, "d"),
         weekday: format(start, "EEE"),
-        time: `${format(start, "h:mm a")}${e.endsAt ? `–${format(inTz(e.endsAt, tz), "h:mm a")}` : ""}`,
+        time: timeRange(e.startsAt, e.endsAt, tz),
         chipTime: format(start, "h:mma").toLowerCase(),
         name: eventName(e),
         meta,
@@ -394,11 +425,11 @@ function Calendar({
   return (
     <section aria-label={`Calendar for ${monthLabel}`}>
       <div className="mb-3 flex items-center justify-between">
-        <Link className="btn" href={href({ view: "calendar", month: format(addMonths(first, -1), "yyyy-MM") })} aria-label="Previous month">
+        <Link className="btn min-w-11 px-2" href={href({ view: "calendar", month: format(addMonths(first, -1), "yyyy-MM") })} aria-label="Previous month">
           <ChevronLeft aria-hidden className="h-4 w-4" />
         </Link>
-        <h2 className="h2">{monthLabel}</h2>
-        <Link className="btn" href={href({ view: "calendar", month: format(addMonths(first, 1), "yyyy-MM") })} aria-label="Next month">
+        <h2 className="h2 text-center">{monthLabel}</h2>
+        <Link className="btn min-w-11 px-2" href={href({ view: "calendar", month: format(addMonths(first, 1), "yyyy-MM") })} aria-label="Next month">
           <ChevronRight aria-hidden className="h-4 w-4" />
         </Link>
       </div>

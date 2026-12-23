@@ -14,12 +14,14 @@ import {
   type Match,
   type Team,
 } from "@/db/schema";
-import { type Candidate, type Slots, slotKeys, validateLineup } from "./lineup";
+import { type Candidate, type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup } from "./lineup";
 import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
 import { getFormat } from "./usta";
 import { issueToken, responseUrl, settingsOf } from "./availability";
 import { NotOnTeamError } from "./guards";
 import { appUrl, notifyPerson } from "./messaging/notify";
+import { hashToken } from "./tokens";
+import { channelsFor, deliveryMode } from "./messaging/channels";
 import type { Outcome } from "./messaging/outcomes";
 import { shortWhen, ymd } from "./time";
 import type { PlayStyle } from "./play-style";
@@ -53,7 +55,7 @@ export async function loadMatchContext(db: DB, matchId: string) {
   const rules = resolveChampionshipRules(t);
   const answerBy = new Map(answers.map((a) => [a.personId, a]));
   const stageRule = m.stage !== "local" ? stageRuleFor(rules, m.stage) : null;
-  const candidates: (Candidate & PlayStyle & { utr: number | null; note: string | null; answeredAt: Date | null; source: string | null })[] =
+  const candidates: (Candidate & PlayStyle & { reachable: boolean; utr: number | null; note: string | null; answeredAt: Date | null; source: string | null })[] =
     roster.map(({ person: p, membership: ms }) => {
       const apps = byPerson.get(p.id) ?? [];
       const playedIds = new Set(apps.filter((a) => a.outcome !== "default_given").map((a) => a.matchId));
@@ -61,6 +63,7 @@ export async function loadMatchContext(db: DB, matchId: string) {
       return {
         personId: p.id,
         name: p.name,
+        reachable: channelsFor(p, deliveryMode(p.demo || t.demo)).length > 0,
         ntrp: p.ntrp,
         ratingType: p.ratingType,
         utr: p.utr,
@@ -109,6 +112,27 @@ export class LineupConflictError extends Error {
 type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
 type MatchContext = NonNullable<Awaited<ReturnType<typeof loadMatchContext>>>;
 
+/** A lineup revision alone can't detect roster changes, a player giving up
+ * their spot, or a rescheduled match while the review is on screen. */
+export function lineupReviewKey(ctx: MatchContext) {
+  const { match: m, team: t } = ctx;
+  const roster = ctx.candidates.map((c) => [c.personId, c.name, c.answer, c.reachable]).sort();
+  const saved = savedSlots(ctx.slotRows).sort((a, b) => a.key.localeCompare(b.key));
+  return hashToken(JSON.stringify([m.id, m.startsAt, m.venue, m.opponent, m.homeAway, m.stage, t.formatKey, roster, saved]));
+}
+
+export const STALE_REVIEW_ERROR = "The match, players or their answers changed. Check the updated review before publishing.";
+
+function checkedSlots(ctx: MatchContext, slots: Slots) {
+  const keys = new Set(slotKeys(ctx.format));
+  const roster = new Set(ctx.candidates.map((c) => c.personId));
+  const clean = Object.entries(slots).filter((e): e is [string, string] => !!e[1]);
+  if (clean.some(([key, id]) => !keys.has(key) || !roster.has(id))) {
+    throw new LineupConflictError("A spot or player isn’t on this team’s lineup anymore. Check your choices before saving.");
+  }
+  return Object.fromEntries(clean);
+}
+
 async function writeLineupSlots(tx: Tx, ctx: MatchContext, slots: Slots, now: Date) {
   const valid = new Set(slotKeys(ctx.format));
   const rosterIds = new Set(ctx.candidates.map((c) => c.personId));
@@ -130,7 +154,15 @@ async function writeLineupSlots(tx: Tx, ctx: MatchContext, slots: Slots, now: Da
     const pid = slots[key];
     const cur = existing.get(key);
     const wanted = pid && rosterIds.has(pid) ? pid : undefined;
-    if (cur && cur.personId === wanted) continue;
+    if (cur && cur.personId === wanted) {
+      // They gave this spot up and the captain is keeping them in it anyway, so
+      // they can play after all: ask them to confirm again. (Publishing with a
+      // player whose answer is No is refused before this.)
+      if (cur.confirmation === "declined") {
+        await tx.update(lineupSlot).set({ confirmation: "pending", notifiedVersion: null }).where(eq(lineupSlot.id, cur.id));
+      }
+      continue;
+    }
     if (cur) await tx.delete(lineupSlot).where(eq(lineupSlot.id, cur.id));
     if (wanted) inserts.push({ key, personId: wanted });
   }
@@ -190,7 +222,7 @@ export async function saveLineup(
     }
     if (ctx.lineup?.publishedAt && !opts.publishing) throw new Error(PUBLISHED_LINEUP_LOCKED);
 
-    return writeLineupSlots(tx, ctx, slots, now);
+    return writeLineupSlots(tx, ctx, checkedSlots(ctx, slots), now);
   });
 }
 
@@ -202,12 +234,11 @@ export async function saveLineupDraft(
   db: DB,
   teamId: string,
   matchId: string,
-  draftId: string,
+  draftId: string | null,
   slots: Slots,
-  opts: { expectedRevision?: number; now?: Date } = {},
+  opts: { expectedRevision?: number; now?: Date; name?: string } = {},
 ) {
   const now = opts.now ?? new Date();
-  const clean = Object.fromEntries(Object.entries(slots).filter((e): e is [string, string] => !!e[1]));
   return db.transaction(async (tx) => {
     const [m] = await tx
       .select({ id: match.id, kind: match.kind })
@@ -215,6 +246,11 @@ export async function saveLineupDraft(
       .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
       .for("update");
     if (!m || m.kind !== "match") throw new NotOnTeamError("That match isn't on this team.");
+    const clean = checkedSlots((await loadMatchContext(tx, matchId))!, slots);
+    if (draftId === null) {
+      const [draft] = await tx.insert(lineupDraft).values({ matchId, name: opts.name || "Untitled draft", slots: clean }).returning();
+      return draft;
+    }
     const [existing] = await tx
       .select()
       .from(lineupDraft)
@@ -237,12 +273,36 @@ export type PublishLineupOptions = {
   now?: Date;
   expectedRevision?: number;
   teamId?: string;
+  /** The captain has seen which positions are open and publishes them as defaults on purpose. */
+  acceptOpenings?: boolean;
+  expectedReview?: string;
 };
+
+export const EMPTY_LINEUP_ERROR = "Add at least one player before you publish. Nobody was notified.";
+
+/** Saved slots in the shape publishAudience takes. */
+export function savedSlots(rows: Pick<typeof lineupSlot.$inferSelect, "line" | "position" | "personId" | "notifiedVersion" | "confirmation">[]) {
+  return rows.map((r) => ({
+    key: `${r.line}-${r.position}`,
+    personId: r.personId,
+    told: r.notifiedVersion != null,
+    gaveUp: r.confirmation === "declined",
+  }));
+}
+
+/** "S2, D3 (1 open)": the lines a publish would leave open. */
+export function openingsText({ open }: Pick<ReturnType<typeof lineupOpenings>, "open">) {
+  return open.map((l) => (l.open < l.of ? `${l.line} (${l.open} open)` : l.line)).join(", ");
+}
 
 /**
  * Publish: bump the version and notify only players whose spot is new or
  * changed since they were last told, plus anyone taken off the lineup.
  * On the first publish, the rest of the team gets the lineup for information.
+ *
+ * A first publish with nobody in it is always refused: it could only tell the
+ * whole team they're sitting out. Open positions are refused unless the
+ * caller passes `acceptOpenings` (see ADR 0005).
  */
 export async function publishLineup(
   db: DB,
@@ -286,6 +346,13 @@ export async function publishLineup(
       return { ok: false as const, conflict: true as const, errors: [{ message: STALE_LINEUP_ERROR }] };
     }
 
+    if (current.match.status === "cancelled") {
+      return { ok: false as const, conflict: false as const, errors: [{ message: "This match was cancelled. Nobody was notified." }] };
+    }
+    if (opts.expectedReview !== undefined && opts.expectedReview !== lineupReviewKey(current)) {
+      return { ok: false as const, conflict: true as const, errors: [{ message: STALE_REVIEW_ERROR }] };
+    }
+
     const issues = validateLineup({
       format: current.format,
       teamLevel: current.team.level,
@@ -301,18 +368,29 @@ export async function publishLineup(
     }
 
     const wasPublished = !!current.lineup?.publishedAt;
+    const openings = lineupOpenings(current.format, slots);
+    if (!wasPublished && !openings.players) {
+      return { ok: false as const, conflict: false as const, errors: [{ message: EMPTY_LINEUP_ERROR }] };
+    }
+    if (openings.open.length && !opts.acceptOpenings) {
+      return {
+        ok: false as const,
+        conflict: false as const,
+        openings,
+        errors: [{ message: `Still open: ${openingsText(openings)}. Fill them, or choose to publish them as defaults.` }],
+      };
+    }
     const l = await writeLineupSlots(tx, current, slots, now);
     const next = l.version + 1;
     const rows = await tx.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id));
-    const assigned = new Set(rows.map((r) => r.personId));
+    const audience = publishAudience({
+      firstPublish: !wasPublished,
+      saved: savedSlots(current.slotRows),
+      slots: Object.fromEntries(rows.map((r) => [`${r.line}-${r.position}`, r.personId])),
+      rosterIds: current.candidates.map((c) => c.personId),
+    });
     const kinds = new Map<string, typeof lineupNotice.$inferInsert.kind>();
-    for (const row of rows) if (row.notifiedVersion == null) kinds.set(row.personId, "assignment");
-    for (const row of current.slotRows) {
-      if (row.notifiedVersion != null && !assigned.has(row.personId)) kinds.set(row.personId, "removal");
-    }
-    if (!wasPublished) {
-      for (const c of current.candidates) if (!assigned.has(c.personId)) kinds.set(c.personId, "info");
-    }
+    for (const kind of ["assignment", "removal", "info"] as const) for (const id of audience[kind]) kinds.set(id, kind);
     await tx.update(lineup).set({ version: next, publishedAt: now, updatedAt: now }).where(eq(lineup.id, l.id));
     if (kinds.size) {
       await tx
@@ -327,7 +405,9 @@ export async function publishLineup(
     };
   });
 
-  if (!committed.ok) return { ok: false as const, conflict: committed.conflict, errors: committed.errors };
+  if (!committed.ok) {
+    return { ok: false as const, conflict: committed.conflict, errors: committed.errors, openings: committed.openings };
+  }
   const result = await sendLineupNotices(db, matchId, committed.version, "queued");
   return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
 }

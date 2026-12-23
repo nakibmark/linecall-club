@@ -16,6 +16,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
 import type { RosterRow } from "@/lib/roster";
 import { Badge, cn } from "@/components/kit";
 import { LinkPending } from "@/components/link-pending";
+import { ScrollableTable } from "@/components/scrollable-table";
 
 const formTone = (c: string) => (c === "W" ? "" : "text-muted");
 
@@ -25,6 +26,8 @@ const features = tableFeatures({
   sortedRowModel: createSortedRowModel(),
   sortFns: { basic: sortFn_basic, alphanumeric: sortFn_alphanumeric },
 });
+// A phone starts with the name, one stat and anything wrong. The rest is one tap away.
+const EXTRA = new Set(["rating", "winPct", "form"]);
 const helper = createColumnHelper<typeof features, RosterRow>();
 
 export function RosterTable({ rows, selectedId, teamId, levels }: { rows: RosterRow[]; selectedId?: string; teamId: string; levels: string[] }) {
@@ -34,6 +37,8 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
   const [position, setPosition] = useState("");
   const [side, setSide] = useState("");
   const [status, setStatus] = useState("active");
+  const [allColumns, setAllColumns] = useState(false);
+  const extra = (column: string) => !allColumns && EXTRA.has(column) && "max-sm:hidden";
 
   const data = useMemo(
     () =>
@@ -55,7 +60,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           header: "Player",
           sortFn: "alphanumeric",
           cell: ({ row: { original: r } }) => (
-            <span className="font-medium whitespace-nowrap">
+            <span className="font-medium sm:whitespace-nowrap">
               {r.name}
               {(r.role !== "player" || r.plays) && (
                 <span className="block text-xs font-normal text-muted">
@@ -124,10 +129,10 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <div className="relative min-w-48 flex-1">
-          <Search aria-hidden className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-muted" />
+        <div className="relative min-w-[min(12rem,100%)] flex-1">
+          <Search aria-hidden className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-muted pointer-coarse:top-3.5" />
           <label htmlFor="roster-q" className="sr-only">Filter roster</label>
-          <input id="roster-q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter roster…" className="input pl-8" />
+          <input id="roster-q" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="input pl-8" />
         </div>
         <label htmlFor="roster-rating" className="sr-only">Rating</label>
         <select id="roster-rating" value={rating} onChange={(e) => setRating(e.target.value)} className="input w-auto">
@@ -156,7 +161,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           <option value="all">All</option>
         </select>
       </div>
-      <div className="overflow-x-auto">
+      <ScrollableTable>
         <table className="w-full text-sm">
           <thead className="table-head">
             {table.getHeaderGroups().map((hg) => (
@@ -164,7 +169,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
                 {hg.headers.map((h) => {
                   const sorted = h.column.getIsSorted();
                   return (
-                    <th key={h.id} scope="col" className="px-3 py-2 whitespace-nowrap" aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}>
+                    <th key={h.id} scope="col" className={cn("px-3 py-2 whitespace-nowrap", h.column.id === "name" && "sticky-col pl-2", extra(h.column.id))} aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}>
                       {h.column.getCanSort() ? (
                         <button type="button" onClick={h.column.getToggleSortingHandler()} className="btn btn-sm -mx-2 gap-1 px-2 border-muted/50">
                           <table.FlexRender header={h} />
@@ -181,7 +186,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           </thead>
           <tbody className="divide-y divide-line">
             {table.getRowModel().rows.map((row) => (
-              <tr key={row.id} className={cn("has-data-pending:bg-subtle", row.original.id === selectedId && "bg-subtle")} aria-selected={row.original.id === selectedId}>
+              <tr key={row.id} id={`p-${row.original.id}`} className={cn("has-data-pending:bg-subtle", row.original.id === selectedId && "bg-subtle")} aria-selected={row.original.id === selectedId}>
                 {row.getAllCells().map((cell) => {
                   const player = row.original;
                   const column = cell.column.id;
@@ -189,7 +194,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
                   const contact = column === "status" && !player.flags;
                   const tab = history ? "&tab=history" : contact ? "&tab=contact" : "";
                   return (
-                    <td key={cell.id} className="relative px-3 py-2.5">
+                    <td key={cell.id} className={cn("px-3 py-2.5", column === "name" ? "sticky-col max-w-40 pl-2 sm:max-w-none" : "relative", column === "name" && player.id === selectedId && "bg-subtle", extra(column))}>
                       <Link
                         href={`/teams/${teamId}/roster?player=${player.id}${tab}#player-detail`}
                         prefetch={false}
@@ -208,12 +213,15 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
             ))}
             {!table.getRowModel().rows.length && (
               <tr>
-                <td colSpan={6} className="px-5 py-6 text-center text-muted">No players match these filters.</td>
+                <td colSpan={6} className="px-5 py-6 text-center text-muted">No players match these filters</td>
               </tr>
             )}
           </tbody>
         </table>
-      </div>
+      </ScrollableTable>
+      <button type="button" className="text-link sm:hidden" aria-pressed={allColumns} onClick={() => setAllColumns((x) => !x)}>
+        {allColumns ? "Show fewer columns" : "Compare ratings, wins and form"}
+      </button>
     </div>
   );
 }

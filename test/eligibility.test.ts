@@ -388,14 +388,14 @@ describe("database integration & cross-team authorization", () => {
     }
 
     // Match 1 (local): p2 (Early Start bumped) CAN be published locally; p3 (dynamic_dq) CANNOT.
-    const badLocal = await publishLineup(db, m1.id, { "S1-1": p3.id }, { now: new Date(m1.startsAt.getTime() - DAY) });
+    const badLocal = await publishLineup(db, m1.id, { "S1-1": p3.id }, { acceptOpenings: true, now: new Date(m1.startsAt.getTime() - DAY) });
     expect(badLocal.ok).toBe(false);
 
     const pub1 = await publishLineup(
       db,
       m1.id,
       { "S1-1": p0.id, "S2-1": p1.id, "D1-1": p2.id, "D1-2": a.players[4].id },
-      { now: new Date(m1.startsAt.getTime() - DAY) },
+      { acceptOpenings: true, now: new Date(m1.startsAt.getTime() - DAY) },
     );
     expect(pub1.ok).toBe(true);
 
@@ -421,7 +421,7 @@ describe("database integration & cross-team authorization", () => {
       db,
       m2.id,
       { "S1-1": p0.id, "S2-1": p1.id, "D1-1": p2.id, "D1-2": a.players[4].id },
-      { now: new Date(m2.startsAt.getTime() - DAY) },
+      { acceptOpenings: true, now: new Date(m2.startsAt.getTime() - DAY) },
     );
     expect(pub2.ok).toBe(true);
     await saveLineResults(
@@ -495,13 +495,13 @@ describe("database integration & cross-team authorization", () => {
     }
 
     // p2 (Early Start bumped) and p1 (0 qualifying) cannot be published in District match.
-    const badDistBumped = await publishLineup(db, distMatch.id, { "S1-1": p2.id }, { now: afterM2 });
+    const badDistBumped = await publishLineup(db, distMatch.id, { "S1-1": p2.id }, { acceptOpenings: true, now: afterM2 });
     expect(badDistBumped.ok).toBe(false);
-    const badDistUnder = await publishLineup(db, distMatch.id, { "S1-1": p1.id }, { now: afterM2 });
+    const badDistUnder = await publishLineup(db, distMatch.id, { "S1-1": p1.id }, { acceptOpenings: true, now: afterM2 });
     expect(badDistUnder.ok).toBe(false);
 
     // p0 (2 qualifying) CAN be published in District match!
-    const okDist = await publishLineup(db, distMatch.id, { "S1-1": p0.id }, { now: afterM2 });
+    const okDist = await publishLineup(db, distMatch.id, { "S1-1": p0.id }, { acceptOpenings: true, now: afterM2 });
     expect(okDist.ok).toBe(true);
     await saveLineResults(
       db,
@@ -521,7 +521,7 @@ describe("database integration & cross-team authorization", () => {
     const natCtx = (await loadMatchContext(db, natMatch.id))!;
     const p0Cand = natCtx.candidates.find((c) => c.personId === p0.id)!;
     expect(p0Cand).toMatchObject({ stageQualifying: 3, stageRequired: 3 });
-    const okNat = await publishLineup(db, natMatch.id, { "S1-1": p0.id }, { now: new Date(distStart.getTime() + 2 * DAY) });
+    const okNat = await publishLineup(db, natMatch.id, { "S1-1": p0.id }, { acceptOpenings: true, now: new Date(distStart.getTime() + 2 * DAY) });
     expect(okNat.ok).toBe(true);
   });
 
@@ -546,7 +546,7 @@ describe("database integration & cross-team authorization", () => {
         db,
         m.id,
         { "S1-1": ok.id, "S2-1": dq.id, "D1-1": clearly.id, "D1-2": offRoster.id, "D2-1": expired.id },
-        { now: new Date(m.startsAt.getTime() - DAY) },
+        { acceptOpenings: true, now: new Date(m.startsAt.getTime() - DAY) },
       );
       expect(pub.ok).toBe(true);
     }
@@ -601,7 +601,7 @@ describe("database integration & cross-team authorization", () => {
     const p = a.players[0];
     await db.update(person).set({ ntrp: 3.0, ratingType: "C" }).where(eq(person.id, p.id));
     await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
-    expect((await publishLineup(db, m.id, { "S1-1": p.id }, { now: new Date(m.startsAt.getTime() - DAY) })).ok).toBe(true);
+    expect((await publishLineup(db, m.id, { "S1-1": p.id }, { acceptOpenings: true, now: new Date(m.startsAt.getTime() - DAY) })).ok).toBe(true);
     // What the previous release writes while this one is rolling out.
     await db.insert(lineResult).values({ matchId: m.id, line: "S1", outcome: "won", byDefault: true });
     const report = await teamChampionshipEligibility(db, a.team, new Date(m.startsAt.getTime() + DAY));

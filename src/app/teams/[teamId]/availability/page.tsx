@@ -1,26 +1,39 @@
+import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { format } from "date-fns";
-import { Send } from "lucide-react";
+import { MoreHorizontal, Send } from "lucide-react";
 import { getDb } from "@/db";
-import { delivery, type Response } from "@/db/schema";
+import { delivery } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { askPlan, requestPlan, seasonEventIds, settingsOf } from "@/lib/availability";
 import { channelsFor } from "@/lib/messaging/channels";
-import { inTz, shortWhen } from "@/lib/time";
-import { eventName } from "@/lib/events";
+import { teamPageTitle } from "@/lib/page-title";
+import { inTz, shortWhen, timeRange } from "@/lib/time";
+import { eventLine, eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { AnswerBadge, AnswerDot, AnswerMark, EmptyState, PageHeader, Tabs, pct } from "@/components/kit";
+import { AnswerDot, AnswerMark, EmptyState, PageHeader, Tabs, answerLabel, cn, pct } from "@/components/kit";
 import { Counts } from "@/components/ui";
 import { AnswerCell } from "@/components/answer-cell";
+import { AnswerUndo } from "@/components/answer-undo";
 import { FilterForm } from "@/components/filter-form";
+import { Menu } from "@/components/menu";
+import { RequestReview, ReviewLine, SingleRequest } from "@/components/request-review";
 import { ScrollableTable } from "@/components/scrollable-table";
-import { askNowAction, remindAction } from "@/app/actions";
+import { askNowAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
+
+export function generateMetadata({ params }: PageProps<"/teams/[teamId]/availability">): Promise<Metadata> {
+  return teamPageTitle(params, "Availability");
+}
+
+const COLUMNS = 6;
+const ORDER = [null, "maybe", "yes", "no"] as const;
 
 export default async function AvailabilityPage({ params, searchParams }: PageProps<"/teams/[teamId]/availability">) {
   await io();
@@ -36,36 +49,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   const tz = t.timezone;
   const roster = members.filter((m) => m.membership.active);
   const upcoming = events.filter((e) => e.startsAt > now && e.status === "scheduled");
-  const past = events.filter((e) => e.startsAt <= now && e.status !== "cancelled").slice(-6);
-  const selected = upcoming.find((e) => e.id === sp.event) ?? upcoming[0];
-  const view = sp.view === "players" || sp.view === "past" ? sp.view : "matrix";
-  const matrixEvents = upcoming.slice(0, 6);
-  const db = await getDb();
-  const [data, log] = await Promise.all([
-    getEventData([...new Set([...matrixEvents, ...past, ...(selected ? [selected] : [])].map((e) => e.id))]),
-    // Messages that asked about the selected event (asks, reminders, RSVP pushes).
-    selected
-      ? db
-          .select({ personId: delivery.personId, channel: delivery.channel, kind: delivery.kind, createdAt: delivery.createdAt })
-          .from(delivery)
-          .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
-          .orderBy(desc(delivery.createdAt))
-      : [],
-  ]);
-
-  // The grid looks up every player for every event, so index the rows once.
-  const key = (r: { matchId: string; personId: string }) => `${r.matchId}:${r.personId}`;
-  const answersBy = new Map(data.answers.map((a) => [key(a), a]));
-  const asksBy = new Map(data.asks.map((a) => [key(a), a]));
-  const answerRow = (matchId: string, personId: string) => answersBy.get(key({ matchId, personId }));
-  const askRow = (matchId: string, personId: string) => asksBy.get(key({ matchId, personId }));
-  const base = `/teams/${teamId}/availability`;
-  const qs = (o: Record<string, string | undefined>) => {
-    const u = new URLSearchParams();
-    const merged = { event: selected?.id, view, ...o };
-    for (const [k, v] of Object.entries(merged)) if (v && !(k === "view" && v === "matrix")) u.set(k, v);
-    return `${base}?${u}`;
-  };
+  const past = events.filter((e) => e.startsAt <= now && e.status !== "cancelled").slice(-COLUMNS);
 
   if (!roster.length || !upcoming.length) {
     return (
@@ -81,110 +65,200 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
     );
   }
 
-  const counts = { yes: 0, maybe: 0, no: 0, none: 0 };
-  for (const r of roster) counts[answerRow(selected.id, r.person.id)?.response ?? "none"]++;
-  const needAction = roster
-    .map((r) => ({ ...r, a: answerRow(selected.id, r.person.id), ask: askRow(selected.id, r.person.id) }))
-    .filter((r) => !r.a || r.a.response === "maybe")
-    .sort((x, y) => Number(!!x.a) - Number(!!y.a) || x.person.name.localeCompare(y.person.name));
-  // Players with no usable address can't be reminded; the list links to their contact details instead.
-  const reachable = needAction.filter((r) => channelsFor(r.person).length > 0);
+  const selected = upcoming.find((e) => e.id === sp.event) ?? upcoming[0];
+  const view = sp.view === "players" || sp.view === "past" ? sp.view : "matrix";
+  // Phones start with the one event; the big table is a tap away and has its own address.
+  const compare = typeof sp.view === "string";
+  // The grid moves along with the selected event, so its column is always there.
+  const from = Math.max(0, Math.min(upcoming.indexOf(selected) - 2, upcoming.length - COLUMNS));
+  const matrixEvents = upcoming.slice(from, from + COLUMNS);
+  const next = upcoming.slice(0, COLUMNS);
+  const range = sp.ask === "window" || sp.ask === "season" ? sp.ask : null;
+  const db = await getDb();
+  const [data, log, plan, bulk] = await Promise.all([
+    getEventData([...new Set([...matrixEvents, ...next, ...past].map((e) => e.id))]),
+    // Messages that asked about the selected event (asks, reminders, RSVP pushes).
+    db
+      .select({ personId: delivery.personId, createdAt: delivery.createdAt })
+      .from(delivery)
+      .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), inArray(delivery.status, ["outbox", "sent"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
+      .orderBy(desc(delivery.createdAt)),
+    requestPlan(db, teamId, selected.id, now),
+    range && askPlan(db, teamId, { matchIds: range === "season" ? await seasonEventIds(db, teamId) : undefined, now }),
+  ]);
 
+  // The grid looks up every player for every event, so index the rows once.
+  const key = (r: { matchId: string; personId: string }) => `${r.matchId}:${r.personId}`;
+  const answersBy = new Map(data.answers.map((a) => [key(a), a]));
+  const asksBy = new Map(data.asks.map((a) => [key(a), a]));
+  const answerRow = (matchId: string, personId: string) => answersBy.get(key({ matchId, personId }));
+  const askRow = (matchId: string, personId: string) => asksBy.get(key({ matchId, personId }));
+  const base = `/teams/${teamId}/availability`;
+  const qs = (o: Record<string, string | undefined>) => {
+    const u = new URLSearchParams();
+    const merged = { event: selected.id, view: compare ? view : undefined, ...o };
+    for (const [k, v] of Object.entries(merged)) if (v) u.set(k, v);
+    return `${base}?${u}`;
+  };
+
+  const people = roster
+    .map((r) => ({ ...r, a: answerRow(selected.id, r.person.id), asked: !!askRow(selected.id, r.person.id) }))
+    .sort((x, y) => x.person.name.localeCompare(y.person.name));
+  const groups = ORDER.map((answer) => ({ answer, people: people.filter((p) => (p.a?.response ?? null) === answer) })).filter((g) => g.people.length);
+  // Side by side on a wide screen: who still needs asking, and who has settled it.
+  const columns = [groups.filter((g) => !g.answer || g.answer === "maybe"), groups.filter((g) => g.answer === "yes" || g.answer === "no")].filter((c) => c.length);
+  const counts = { yes: 0, maybe: 0, no: 0, none: 0 };
+  for (const p of people) counts[p.a?.response ?? "none"]++;
   const lastContact = (personId: string) => log.find((l) => l.personId === personId); // newest first
-  const lastBroadcastAt = log[0]?.createdAt;
+  const start = inTz(selected.startsAt, tz);
+  const window = `the next ${settingsOf(t).askDaysAhead} days`;
 
   return (
     <div className="space-y-10">
       <PageHeader
         title="Availability"
+        inline
         actions={
-          <>
-            <ActionForm action={askNowAction} className="contents">
-              <input type="hidden" name="teamId" value={teamId} />
-              <SubmitButton name="scope" value="">
-                <Send aria-hidden className="h-4 w-4" /> Ask the team
-              </SubmitButton>
-            </ActionForm>
-            <ActionForm action={askNowAction} className="contents">
-              <input type="hidden" name="teamId" value={teamId} />
-              <SubmitButton className="btn" name="scope" value="season">
-                Ask whole season
-              </SubmitButton>
-            </ActionForm>
-          </>
+          <Menu
+            className="relative"
+            triggerClassName="btn list-none"
+            trigger={
+              <>
+                <MoreHorizontal aria-hidden className="h-4 w-4" /> More
+              </>
+            }
+            panelClassName="absolute right-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-card p-1 text-sm shadow-lg"
+          >
+            <p className="px-3 pt-2 pb-1 text-xs text-muted">Ask about every event in</p>
+            <Link href={qs({ ask: "window" })} className="block rounded-lg px-3 py-2 font-medium hover:bg-subtle pointer-coarse:py-3">
+              Next {settingsOf(t).askDaysAhead} days
+            </Link>
+            <Link href={qs({ ask: "season" })} className="block rounded-lg px-3 py-2 font-medium hover:bg-subtle pointer-coarse:py-3">
+              Rest of season
+            </Link>
+          </Menu>
         }
       />
 
-      <section aria-labelledby="need-action" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1.5">
-            <h2 id="need-action" className="h2">
-              {needAction.length ? `Waiting on ${needAction.length}` : "Everyone answered"}
+      {bulk && (
+        <section aria-labelledby="ask-many" key={range}>
+          <div className="group-box space-y-4 py-4 text-sm">
+            <h2 id="ask-many" className="h2">
+              {range === "season" ? "Ask about the rest of the season" : `Ask about ${window}`}
             </h2>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
-              <Counts c={counts} />
-              <span>{lastBroadcastAt ? `Asked ${format(inTz(lastBroadcastAt, tz), "MMM d")}` : "Not asked yet"}</span>
-            </div>
+            <ActionForm action={askNowAction} className="space-y-4">
+              <input type="hidden" name="teamId" value={teamId} />
+              <input type="hidden" name="scope" value={range ?? ""} />
+              <input type="hidden" name="review" value={bulk.review} />
+              {!bulk.events ? (
+                <p className="text-muted">{range === "season" ? "No events left this season" : `No events in ${window}`}</p>
+              ) : !bulk.ask.length && !bulk.unreachable.length ? (
+                <p className="text-muted">Everyone has been asked or has answered for {bulk.events === 1 ? "the one event" : `all ${bulk.events} events`}</p>
+              ) : (
+                <dl className="space-y-3">
+                  {bulk.ask.length > 0 && (
+                    <ReviewLine
+                      title={`One message each to ${bulk.ask.length} player${bulk.ask.length === 1 ? "" : "s"}, covering the events they haven’t been asked about`}
+                      names={bulk.ask.map((p) => `${p.name} (${p.events})`)}
+                    />
+                  )}
+                  {bulk.unreachable.length > 0 && <ReviewLine title="No way to reach" names={bulk.unreachable} />}
+                </dl>
+              )}
+              <div className="flex flex-wrap gap-2">
+                {bulk.ask.length > 0 && (
+                  <SubmitButton>
+                    <Send aria-hidden className="h-4 w-4" /> Send to {bulk.ask.length} player{bulk.ask.length === 1 ? "" : "s"}
+                  </SubmitButton>
+                )}
+                <Link href={qs({})} className="btn">
+                  {bulk.ask.length ? "Cancel" : "Close"}
+                </Link>
+              </div>
+            </ActionForm>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <FilterForm
-              action={base}
-              keep={{ view: view === "matrix" ? undefined : view }}
-              selects={[{ name: "event", label: "Event", value: selected.id, options: upcoming.map((e) => ({ value: e.id, label: `${shortWhen(e.startsAt, tz)} ${eventName(e)}` })) }]}
-              className="flex min-w-0 items-center gap-2"
-            />
-            {reachable.length > 0 && (
-              <ActionForm action={remindAction}>
-                <input type="hidden" name="teamId" value={teamId} />
-                <input type="hidden" name="matchId" value={selected.id} />
-                <input type="hidden" name="includeMaybe" value="1" />
-                <SubmitButton>Remind all {reachable.length}</SubmitButton>
-              </ActionForm>
-            )}
-          </div>
+        </section>
+      )}
+
+      <section aria-labelledby="event-h" className="space-y-5">
+        <FilterForm
+          action={base}
+          keep={{ view: compare ? view : undefined }}
+          selects={[{ name: "event", label: "Event", value: selected.id, options: upcoming.map((e) => ({ value: e.id, label: `${shortWhen(e.startsAt, tz)} ${eventName(e)}` })) }]}
+          className="max-w-sm *:w-full"
+        />
+        <div className="space-y-1.5">
+          <h2 id="event-h" className="font-display text-2xl leading-tight font-medium">
+            {format(start, "EEEE, MMMM d")}
+          </h2>
+          <p className="text-sm">
+            {eventLine(selected)}
+            <span className="block text-muted">{[timeRange(selected.startsAt, selected.endsAt, tz), selected.venue].filter(Boolean).join(" · ")}</span>
+          </p>
+          <Counts c={counts} />
         </div>
-        {needAction.length ? (
-          <ul className="group-box divide-y divide-line">
-            {needAction.map(({ person: p, a }) => {
-              const lc = lastContact(p.id);
-              const via = channelsFor(p)[0];
-              return (
-                <li key={p.id} className="flex items-center justify-between gap-4 py-3 text-sm">
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-center md:gap-6">
-                    <span className="truncate font-medium md:flex-1">{p.name}</span>
-                    <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted md:w-72 md:gap-x-6">
-                      <span className="inline-flex items-center gap-1.5">
-                        <AnswerBadge answer={a?.response ?? null} />
-                        {a?.note && <span>“{a.note}”</span>}
-                      </span>
-                      <span aria-hidden className="md:hidden">·</span>
-                      <span>{lc ? `Asked ${format(inTz(lc.createdAt, tz), "MMM d")}` : "Not contacted"}</span>
-                    </span>
-                  </div>
-                  <div className="shrink-0">
-                    {via ? (
-                      <ActionForm action={remindAction}>
-                        <input type="hidden" name="teamId" value={teamId} />
-                        <input type="hidden" name="matchId" value={selected.id} />
-                        <input type="hidden" name="personId" value={p.id} />
-                        <SubmitButton className="btn btn-sm bg-card">{a ? "Follow up" : "Remind"}</SubmitButton>
-                      </ActionForm>
-                    ) : (
-                      <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-xs whitespace-nowrap text-no underline underline-offset-4">
-                        Add email
-                      </Link>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="muted">Everyone has given a firm answer for this event</p>
-        )}
+        {plan && <RequestReview key={selected.id} teamId={teamId} matchId={selected.id} startsAt={selected.startsAt.toISOString()} eventLabel={`${shortWhen(selected.startsAt, tz)} ${eventName(selected)}`} plan={plan} />}
+        <div className={cn("gap-x-12", columns.length > 1 ? "lg:grid lg:grid-cols-2" : "lg:max-w-xl")}>
+          {columns.map((column) => (
+          <div key={column[0].answer ?? "none"}>
+          {column.map((g) => (
+            <div key={g.answer ?? "none"} className="pb-5">
+              <h3 className="flex items-center gap-1.5 border-b border-line pb-2 text-xs font-medium text-muted">
+                <AnswerMark answer={g.answer} />
+                {answerLabel(g.answer)}
+              </h3>
+              <ul className="divide-y divide-line">
+                {g.people.map(({ person: p, a, asked }) => {
+                  const lc = lastContact(p.id);
+                  const open = !a || a.response === "maybe";
+                  return (
+                    <li key={p.id} className="flex break-inside-avoid flex-wrap items-center justify-end gap-x-3 py-2 text-sm">
+                      <div className="min-w-[min(4.5rem,100%)] flex-1">
+                        <div className="font-medium">{p.name}</div>
+                        {(a?.note || open) && (
+                          <div className="text-xs text-muted">
+                            {[a?.note && `“${a.note}”`, open && (lc ? `Asked ${format(inTz(lc.createdAt, tz), "MMM d")}` : asked ? "Asked" : !a && "Not asked yet")].filter(Boolean).join(" · ")}
+                          </div>
+                        )}
+                      </div>
+                      {open &&
+                        (channelsFor(p).length ? (
+                          <SingleRequest
+                            teamId={teamId}
+                            matchId={selected.id}
+                            startsAt={selected.startsAt.toISOString()}
+                            eventLabel={`${shortWhen(selected.startsAt, tz)} ${eventName(selected)}`}
+                            person={{ id: p.id, name: p.name }}
+                            label={a ? "Follow up" : asked ? "Remind" : "Ask"}
+                          />
+                        ) : (
+                          <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-xs whitespace-nowrap text-no underline underline-offset-4">
+                            Add email
+                            <span className="sr-only"> for {p.name}</span>
+                          </Link>
+                        ))}
+                      <AnswerCell teamId={teamId} matchId={selected.id} personId={p.id} answer={a?.response ?? null} asked={asked} label={`${p.name}, ${shortWhen(selected.startsAt, tz)}`} />
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+          </div>
+          ))}
+        </div>
       </section>
 
-      <section aria-labelledby="matrix">
+      {!compare && (
+        <Link href={qs({ view: "matrix" })} scroll={false} className="btn md:hidden">
+          Compare events
+        </Link>
+      )}
+
+      <section aria-labelledby="matrix" className={cn(!compare && "max-md:hidden")}>
+        <a href="#after-table" className="skip-link">
+          Skip the table
+        </a>
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
           <h2 id="matrix" className="h2">Everyone</h2>
           <Tabs
@@ -196,16 +270,18 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
             ]}
           />
         </div>
-        <ScrollableTable key={view}>
+        <ScrollableTable key={view} reveal={view === "matrix" ? selected.id : undefined}>
           {view === "matrix" && (
             <table className="w-full text-sm">
               <thead className="table-head">
                 <tr>
                   <th scope="col" className="sticky-col py-2.5 pr-4">Player</th>
                   {matrixEvents.map((e) => (
-                    <th key={e.id} scope="col" className="px-2 py-2.5 font-normal whitespace-nowrap">
-                      <div className="font-semibold text-foreground">{format(inTz(e.startsAt, tz), "EEE, MMM d")}</div>
-                      <div className="text-muted">{eventName(e)}</div>
+                    <th key={e.id} scope="col" data-col={e.id} className={cn("px-2 py-2.5 font-normal whitespace-nowrap", e.id === selected.id && "rounded-t-lg bg-subtle")}>
+                      <Link href={qs({ event: e.id })} scroll={false} aria-current={e.id === selected.id ? "true" : undefined} className="block hover:underline">
+                        <span className="block font-semibold text-foreground">{format(inTz(e.startsAt, tz), "EEE, MMM d")}</span>
+                        <span className="block text-muted">{eventName(e)}</span>
+                      </Link>
                     </th>
                   ))}
                 </tr>
@@ -213,13 +289,13 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <tbody className="divide-y divide-line">
                 {roster.map(({ person: p }) => (
                   <tr key={p.id}>
-                    <th scope="row" className="sticky-col py-2 pr-4 text-left font-normal whitespace-nowrap">
+                    <th scope="row" className="sticky-col max-w-40 py-2 pr-4 text-left font-normal sm:max-w-none sm:whitespace-nowrap">
                       {p.name}
                     </th>
                     {matrixEvents.map((e) => {
                       const a = answerRow(e.id, p.id);
                       return (
-                        <td key={e.id} className="px-1 py-1">
+                        <td key={e.id} className={cn("px-1 py-1", e.id === selected.id && "bg-subtle")}>
                           <AnswerCell
                             teamId={teamId}
                             matchId={e.id}
@@ -238,28 +314,30 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
           )}
           {view === "players" && (
             <table className="w-full text-sm">
+              <caption className="pb-2 text-left text-xs text-muted">{next.length === 1 ? "The next event" : `The next ${next.length} events`}</caption>
               <thead className="table-head">
                 <tr>
                   <th scope="col" className="sticky-col py-2.5 pr-4">Player</th>
-                  <th scope="col" className="px-3 py-2.5">Available</th>
-                  <th scope="col" className="px-3 py-2.5">Maybe</th>
-                  <th scope="col" className="px-3 py-2.5">Unavailable</th>
-                  <th scope="col" className="px-3 py-2.5">Unanswered</th>
+                  {(["yes", "maybe", "no", null] as const).map((a) => (
+                    <th key={a ?? "none"} scope="col" className="px-3 py-2.5 whitespace-nowrap">
+                      {answerLabel(a)}
+                    </th>
+                  ))}
                   <th scope="col" className="px-3 py-2.5">Answered</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {roster.map(({ person: p }) => {
                   const c = { yes: 0, maybe: 0, no: 0, none: 0 };
-                  for (const e of matrixEvents) c[(answerRow(e.id, p.id)?.response ?? "none") as Response | "none"]++;
+                  for (const e of next) c[answerRow(e.id, p.id)?.response ?? "none"]++;
                   return (
                     <tr key={p.id}>
-                      <th scope="row" className="sticky-col py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
+                      <th scope="row" className="sticky-col max-w-40 py-2 pr-4 text-left font-normal sm:max-w-none sm:whitespace-nowrap">{p.name}</th>
                       <td className="px-3 py-2">{c.yes}</td>
                       <td className="px-3 py-2">{c.maybe}</td>
                       <td className="px-3 py-2">{c.no}</td>
                       <td className="px-3 py-2 text-muted">{c.none}</td>
-                      <td className="px-3 py-2">{pct(matrixEvents.length ? (matrixEvents.length - c.none) / matrixEvents.length : null)}</td>
+                      <td className="px-3 py-2">{pct((next.length - c.none) / next.length)}</td>
                     </tr>
                   );
                 })}
@@ -283,7 +361,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                 <tbody className="divide-y divide-line">
                   {roster.map(({ person: p }) => (
                     <tr key={p.id}>
-                      <th scope="row" className="sticky-col py-2 pr-4 text-left font-normal whitespace-nowrap">{p.name}</th>
+                      <th scope="row" className="sticky-col max-w-40 py-2 pr-4 text-left font-normal sm:max-w-none sm:whitespace-nowrap">{p.name}</th>
                       {past.map((e) => (
                         <td key={e.id} className="px-3 py-2 text-center">
                           <AnswerDot answer={answerRow(e.id, p.id)?.response ?? null} asked={!!askRow(e.id, p.id)} />
@@ -297,15 +375,16 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <p className="pb-4 text-sm text-muted">No past events yet</p>
             ))}
         </ScrollableTable>
-        <p className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-muted">
+        <p id="after-table" tabIndex={-1} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-xs text-muted">
           {(["yes", "maybe", "no", null] as const).map((k) => (
             <span key={k ?? "none"} className="inline-flex items-center gap-1.5">
-              <AnswerMark answer={k} /> {k === "yes" ? "Yes" : k === "maybe" ? "Maybe" : k === "no" ? "No" : "No answer"}
+              <AnswerMark answer={k} /> {answerLabel(k)}
             </span>
           ))}
-          <span>Click any cell to edit</span>
+          {view === "matrix" && <span>Pick any cell to change an answer</span>}
         </p>
       </section>
+      <AnswerUndo teamId={teamId} />
     </div>
   );
 }

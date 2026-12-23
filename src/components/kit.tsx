@@ -47,16 +47,16 @@ export function Badge({
 }
 
 const ANSWER: Record<Response | "none" | "pending", { label: string; tone: VariantProps<typeof badgeVariants>["tone"] }> = {
-  yes: { label: "Available", tone: "green" },
-  maybe: { label: "Maybe", tone: "amber" },
-  no: { label: "Unavailable", tone: "neutral" },
-  none: { label: "Unanswered", tone: "neutral" },
+  yes: { label: "Yes", tone: "green" },
+  maybe: { label: "If needed", tone: "amber" },
+  no: { label: "No", tone: "neutral" },
+  none: { label: "No answer", tone: "neutral" },
   pending: { label: "Not asked", tone: "neutral" },
 };
 
 /**
  * The answer as a shape, so it reads without colour (WCAG 1.4.1):
- * filled = yes, half = maybe, cross = no, ring = no answer, dash = not asked.
+ * filled = yes, half = if needed, cross = no, ring = no answer, dash = not asked.
  */
 export function AnswerMark({ answer, asked = true, size = 10, className }: { answer: Response | null; asked?: boolean; size?: number; className?: string }) {
   const k = answer ?? (asked ? "none" : "pending");
@@ -177,9 +177,34 @@ export function StatCard({
   );
 }
 
-export function PageHeader({ title, description, actions }: { title: string; description?: React.ReactNode; actions?: React.ReactNode }) {
+/** One view of the same thing or another. For filters and navigation use Tabs. */
+export function Segmented({ items, label }: { items: { href: string; label: React.ReactNode; active: boolean }[]; label: string }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <nav aria-label={label} className="segmented">
+      {items.map((t) => (
+        <Link key={t.href} href={t.href} scroll={false} aria-current={t.active ? "page" : undefined} className="has-data-pending:text-foreground">
+          {t.label}
+          <LinkPending />
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+export function PageHeader({
+  title,
+  description,
+  actions,
+  inline,
+}: {
+  title: string;
+  description?: React.ReactNode;
+  actions?: React.ReactNode;
+  /** One small action that fits beside the title on a phone too. */
+  inline?: boolean;
+}) {
+  return (
+    <div className={cn("flex gap-3 sm:flex-row sm:items-start sm:justify-between", inline ? "flex-wrap items-center justify-between" : "flex-col")}>
       <div>
         <h1 className="h1">{title}</h1>
         {description && <p className="mt-1.5 max-w-2xl text-muted">{description}</p>}
@@ -212,11 +237,11 @@ export function Tabs({ items, label }: { items: { href: string; label: React.Rea
           scroll={false}
           aria-current={t.active ? "page" : undefined}
           className={cn(
-            "rounded-full px-3 py-1.5 text-sm font-medium whitespace-nowrap",
+            "rounded-full px-3 py-1.5 text-sm font-medium whitespace-nowrap pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center",
             t.active ? "bg-accent-soft text-accent" : "text-muted hover:text-foreground has-data-pending:bg-accent-soft has-data-pending:text-accent",
           )}
         >
-          {t.label}
+          <span>{t.label}</span>
           <LinkPending />
         </Link>
       ))}
@@ -232,7 +257,7 @@ export function pct(v: number | null | undefined) {
 // player waiting to confirm never reads as "said no".
 export const CONFIRMATION = {
   confirmed: { label: "Confirmed", short: "Confirmed", Icon: Check, className: "text-foreground" },
-  pending: { label: "Waiting to confirm", short: "Waiting", Icon: Clock, className: "text-muted/70" },
+  pending: { label: "Waiting to confirm", short: "Waiting", Icon: Clock, className: "text-muted" },
   declined: { label: "Dropped out", short: "Out", Icon: X, className: "text-no" },
 } as const;
 

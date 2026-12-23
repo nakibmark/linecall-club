@@ -61,14 +61,27 @@ describe("parseRoster", () => {
       { name: "Joe Ferraro", phone: null, email: "kevin2@example.com", ntrp: null, ratingType: null },
     ]);
   });
+
+  it("hands back the lines it couldn't read, but not headings", () => {
+    const { rows, unread } = parseRoster("Name, Phone\nDan Reyes, (860) 555-0101\n(860) 555-0102, 3.0C");
+    expect(rows.map((r) => r.name)).toEqual(["Dan Reyes"]);
+    expect(unread).toEqual(["(860) 555-0102, 3.0C"]);
+  });
 });
 
 describe("parseSchedule", () => {
   const tz = "America/New_York";
   const reference = new Date("2026-12-03T12:00:00Z");
 
+  it("keeps invalid and skipped local times for correction", () => {
+    const bad = ["3/14/2027 2:30am vs Hawks", "1/8 14pm vs Aces", "1/9 6:72pm vs Foxes"];
+    const parsed = parseSchedule(bad.join("\n"), { timezone: tz, reference });
+    expect(parsed.rows).toEqual([]);
+    expect(parsed.rejected).toEqual(bad);
+  });
+
   it("parses common formats", () => {
-    const { rows, errors } = parseSchedule(
+    const { rows, errors, rejected } = parseSchedule(
       [
         "1/8 7:30pm vs Glastonbury @ home",
         "Sat 1/16/2027 3 PM at Wethersfield (Wethersfield Tennis Club)",
@@ -79,6 +92,7 @@ describe("parseSchedule", () => {
       { timezone: tz, reference, homeVenue: "Home club" },
     );
     expect(errors).toEqual(['No date found: "no date here"']);
+    expect(rejected).toEqual(["no date here"]);
     expect(rows.map((r) => [shortWhen(r.startsAt, tz), r.opponent, r.homeAway, r.venue])).toEqual([
       ["Fri 1/8 7:30pm", "Glastonbury", "home", "Home club"],
       ["Sat 1/16 3:00pm", "Wethersfield", "away", "Wethersfield Tennis Club"],

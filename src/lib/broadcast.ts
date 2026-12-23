@@ -15,7 +15,11 @@ import {
   type Team,
 } from "@/db/schema";
 import { composeAsk, issueToken, resolveToken, responseUrl } from "./availability";
+import { channelsFor, deliveryMode } from "./messaging/channels";
 import { notifyOnChannels } from "./messaging/notify";
+import { eventOnTeam } from "./guards";
+import { hashToken } from "./tokens";
+import type { Outcome } from "./messaging/outcomes";
 import { eventLine } from "./events";
 import { shortWhen } from "./time";
 
@@ -40,21 +44,30 @@ export type BroadcastInput = {
   createdBy?: string;
 };
 
-export function validateBroadcast(input: BroadcastInput): string | null {
-  if (!input.title.trim()) return "Give it a title.";
-  if (!input.channels.length) return "Pick at least one channel.";
-  if (input.kind === "survey" && (input.options?.length ?? 0) < 2) return "A survey needs at least two choices.";
-  if (input.kind === "rsvp" && !input.matchId) return "Pick the event to collect RSVPs for.";
-  if (input.kind !== "rsvp" && input.kind !== "survey" && !input.body.trim()) return "Write the message.";
+/** What's missing before a message can go out, and the form field to fix. */
+export function broadcastProblem(input: BroadcastInput): { error: string; field: string } | null {
+  if (!input.title.trim()) return { error: "Give it a title.", field: "title" };
+  if (!input.channels.length) return { error: "Pick at least one channel.", field: "channels" };
+  if (input.kind === "survey" && (input.options?.length ?? 0) < 2) return { error: "A survey needs at least two choices.", field: "options" };
+  if (input.kind === "survey" && (input.options?.length ?? 0) > 8) return { error: "Keep up to eight choices.", field: "options" };
+  if (input.kind === "survey" && new Set(input.options).size !== input.options?.length) return { error: "Give each choice a different name.", field: "options" };
+  if (input.kind === "rsvp" && !input.matchId) return { error: "Pick the event to collect RSVPs for.", field: "matchId" };
+  if (input.kind !== "rsvp" && input.kind !== "survey" && !input.body.trim()) return { error: "Write the message.", field: "body" };
   return null;
 }
+
+export function validateBroadcast(input: BroadcastInput): string | null {
+  return broadcastProblem(input)?.error ?? null;
+}
+
+export class BroadcastChangedError extends Error {}
 
 /** Save a draft, schedule it, or send it immediately. All IDs are checked against the team. */
 export async function saveBroadcast(
   db: DB,
   teamId: string,
   input: BroadcastInput,
-  opts: { id?: string; intent: "draft" | "schedule" | "send"; now?: Date },
+  opts: { id?: string; intent: "draft" | "schedule" | "send"; now?: Date; newId?: string; expectedUpdate?: Date; reviewed?: BroadcastPreview["recipients"] },
 ) {
   const now = opts.now ?? new Date();
   if (input.kind === "rsvp" && input.matchId) {
@@ -70,8 +83,9 @@ export async function saveBroadcast(
     options: input.kind === "survey" ? input.options ?? [] : null,
     matchId: input.kind === "rsvp" ? input.matchId ?? null : null,
     includeSchedule: !!input.includeSchedule,
-    status: opts.intent === "schedule" ? ("scheduled" as const) : ("draft" as const),
-    scheduledFor: opts.intent === "schedule" ? input.scheduledFor ?? null : null,
+    status: opts.intent === "schedule" ? ("scheduled" as const) : opts.intent === "send" ? ("sending" as const) : ("draft" as const),
+    // A draft keeps the time the captain picked. Only a scheduled one goes out at it.
+    scheduledFor: opts.intent === "send" ? null : input.scheduledFor ?? null,
     updatedAt: now,
   };
   let row: Broadcast;
@@ -79,15 +93,22 @@ export async function saveBroadcast(
     const [updated] = await db
       .update(broadcast)
       .set(values)
-      .where(and(eq(broadcast.id, opts.id), eq(broadcast.teamId, teamId), inArray(broadcast.status, ["draft", "scheduled"])))
+      .where(and(
+        eq(broadcast.id, opts.id), eq(broadcast.teamId, teamId), inArray(broadcast.status, ["draft", "scheduled"]),
+        opts.expectedUpdate && eq(broadcast.updatedAt, opts.expectedUpdate),
+      ))
       .returning();
-    if (!updated) throw new Error("That broadcast can't be edited (it was sent, or isn't on this team).");
+    if (!updated) throw new BroadcastChangedError("This message changed or was already sent. Reload to check its status before trying again");
     row = updated;
   } else {
-    [row] = await db.insert(broadcast).values({ ...values, createdBy: input.createdBy }).returning();
+    // The same review posted twice must not create two independent broadcasts.
+    const [created] = await db.insert(broadcast).values({ ...values, id: opts.newId, createdBy: input.createdBy })
+      .onConflictDoNothing().returning();
+    if (!created) throw new BroadcastChangedError("Already submitted. Check Messages before sending again");
+    row = created;
   }
-  if (opts.intent === "send") return sendBroadcast(db, teamId, row.id, now);
-  return { broadcast: row, sent: 0 };
+  if (opts.intent === "send") return sendBroadcast(db, teamId, row.id, now, opts.reviewed);
+  return { broadcast: row, sent: 0, outcomes: [] as Outcome[] };
 }
 
 async function upcomingDigest(db: DB, t: Team, now: Date) {
@@ -118,12 +139,85 @@ function compose(b: Broadcast, t: Team, p: Person, url: string, digest: string) 
   };
 }
 
+async function membersOf(db: DB, teamId: string) {
+  const rows = await db
+    .select({ person })
+    .from(membership)
+    .innerJoin(person, eq(person.id, membership.personId))
+    .where(and(eq(membership.teamId, teamId), eq(membership.active, true)))
+    .orderBy(asc(person.name), asc(person.id));
+  return rows.map((r) => r.person);
+}
+
+/** An RSVP push asks only players who haven't answered its event. Everything else goes to the whole team. */
+async function answeredIds(db: DB, b: Pick<Broadcast, "kind" | "matchId">) {
+  if (b.kind !== "rsvp" || !b.matchId) return new Set<string>();
+  const rows = await db.select({ id: availability.personId }).from(availability).where(eq(availability.matchId, b.matchId));
+  return new Set(rows.map((r) => r.id));
+}
+
+export type BroadcastPreview = {
+  /** Everyone it would reach now, with the channels that would be used for each. */
+  recipients: { id: string; name: string; channels: ("sms" | "email")[] }[];
+  /** On the team, but no chosen channel works for them. */
+  excluded: { name: string; reason: string }[];
+  /** RSVP pushes leave out players who already answered. */
+  answered: string[];
+};
+
+/** Rebuild from the live roster and event on final submit. The review never grants access. */
+export async function reviewBroadcast(db: DB, teamId: string, input: BroadcastInput, now: Date, id?: string) {
+  if (id) {
+    const [existing] = await db.select({ id: broadcast.id }).from(broadcast)
+      .where(and(eq(broadcast.id, id), eq(broadcast.teamId, teamId)));
+    if (!existing) throw new Error("That broadcast can't be edited on this team.");
+  }
+  const event = input.kind === "rsvp" && input.matchId ? await eventOnTeam(db, teamId, input.matchId) : null;
+  if (event && (event.status !== "scheduled" || event.startsAt <= now)) {
+    return { error: "Choose an upcoming event. This one is no longer available", field: "matchId" };
+  }
+  if (event && input.scheduledFor && input.scheduledFor >= event.startsAt) {
+    return { error: "Choose a time before the event starts", field: "scheduledFor" };
+  }
+  const preview = await previewBroadcast(db, teamId, input);
+  const key = hashToken(JSON.stringify([teamId, id, input, preview.recipients, event?.startsAt, event && eventLine(event)]));
+  return { preview, key, event };
+}
+
+/** Who a message would go to if it were sent now, for the captain to review first. Sends nothing. */
+export async function previewBroadcast(db: DB, teamId: string, input: Pick<BroadcastInput, "kind" | "channels" | "matchId">): Promise<BroadcastPreview> {
+  const [t] = await db.select().from(team).where(eq(team.id, teamId));
+  if (!t) throw new Error("Team not found");
+  if (input.kind === "rsvp" && input.matchId) await eventOnTeam(db, teamId, input.matchId);
+  const done = await answeredIds(db, { kind: input.kind, matchId: input.matchId ?? null });
+  const out: BroadcastPreview = { recipients: [], excluded: [], answered: [] };
+  for (const p of await membersOf(db, teamId)) {
+    if (done.has(p.id)) {
+      out.answered.push(p.name);
+      continue;
+    }
+    const reachable = channelsFor(p, deliveryMode(p.demo || t.demo));
+    const channels = reachable.filter((c) => input.channels.includes(c));
+    if (channels.length) out.recipients.push({ id: p.id, name: p.name, channels });
+    else out.excluded.push({ name: p.name, reason: unreachableReason(p, input.channels, reachable) });
+  }
+  return out;
+}
+
+function unreachableReason(p: Person, chosen: ("sms" | "email")[], reachable: ("sms" | "email")[]) {
+  if (reachable.length) return reachable.includes("email") ? "only reachable by email" : "only reachable by text";
+  if (p.smsOptOut && chosen.includes("sms")) return "opted out of texts";
+  if (!p.phone && !p.email) return "no phone or email";
+  return "no working phone or email";
+}
+
 /**
- * Send to every active team member who hasn't received it yet.
+ * Send to every active team member who hasn't received it yet (for an RSVP
+ * push, every one who hasn't answered).
  * Safe to retry: each recipient row is claimed (unique per broadcast and
  * person) before the message goes out, so nobody gets it twice.
  */
-export async function sendBroadcast(db: DB, teamId: string, broadcastId: string, now = new Date()) {
+export async function sendBroadcast(db: DB, teamId: string, broadcastId: string, now = new Date(), reviewed?: BroadcastPreview["recipients"]) {
   const [b] = await db
     .update(broadcast)
     .set({ status: "sending", updatedAt: now })
@@ -131,23 +225,25 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
     .returning();
   if (!b) throw new Error("That broadcast was already sent, or isn't on this team.");
   const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
-  const members = await db
-    .select({ person })
-    .from(membership)
-    .innerJoin(person, eq(person.id, membership.personId))
-    .where(and(eq(membership.teamId, t.id), eq(membership.active, true)))
-    .orderBy(asc(person.name));
+  const [members, answered] = await Promise.all([membersOf(db, t.id), answeredIds(db, b)]);
   const digest = b.kind === "newsletter" && b.includeSchedule ? await upcomingDigest(db, t, now) : "";
   const [ev] = b.matchId ? await db.select().from(match).where(and(eq(match.id, b.matchId), eq(match.teamId, t.id))) : [];
   let sent = 0;
-  for (const { person: p } of members) {
+  const outcomes: Outcome[] = [];
+  const audience = reviewed && new Map(reviewed.map((r) => [r.id, r.channels]));
+  for (const p of members) {
+    if (answered.has(p.id)) continue;
+    // Don't widen an immediate send if the roster changes while the message is being saved.
+    const allowed = audience ? audience.get(p.id) ?? [] : b.channels;
     const [claim] = await db
       .insert(broadcastRecipient)
       .values({ broadcastId: b.id, personId: p.id, channels: [], sentAt: now })
       .onConflictDoNothing()
       .returning({ id: broadcastRecipient.id });
     if (!claim) continue; // already sent to this person
-    const channels = await deliverTo(db, b, t, p, ev ?? null, digest, now, false);
+    if (!allowed.length) continue;
+    const { channels, outcomes: attempts } = await deliverTo(db, { ...b, channels: allowed }, t, p, ev ?? null, digest, now, false);
+    outcomes.push(...(attempts.length ? attempts : ["skipped" as const]));
     await db.update(broadcastRecipient).set({ channels }).where(eq(broadcastRecipient.id, claim.id));
     if (channels.length) sent++;
   }
@@ -156,7 +252,7 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
     .set({ status: "sent", sentAt: b.sentAt ?? now, updatedAt: now })
     .where(eq(broadcast.id, b.id))
     .returning();
-  return { broadcast: row, sent };
+  return { broadcast: row, sent, outcomes };
 }
 
 async function deliverTo(
@@ -170,7 +266,7 @@ async function deliverTo(
   reminder: boolean,
 ) {
   if (b.kind === "rsvp") {
-    if (!ev || ev.status !== "scheduled") return [];
+    if (!ev || ev.status !== "scheduled" || ev.startsAt <= now) return { channels: [], outcomes: [] };
     const token = await issueToken(db, {
       kind: "availability",
       personId: p.id,
@@ -209,7 +305,7 @@ export async function pingNonResponders(
   db: DB,
   teamId: string,
   broadcastId: string,
-  opts: { personIds?: string[]; now?: Date } = {},
+  opts: { personIds?: string[]; expectedPings?: Map<string, number>; now?: Date } = {},
 ) {
   const now = opts.now ?? new Date();
   const stats = await broadcastDetail(db, broadcastId);
@@ -218,20 +314,28 @@ export async function pingNonResponders(
   if (b.status !== "sent") throw new Error("Send it before nudging anyone.");
   const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
   const [ev] = b.matchId ? await db.select().from(match).where(eq(match.id, b.matchId)) : [];
+  const active = new Set((await membersOf(db, teamId)).map((p) => p.id));
   const targets = recipients.filter((r) =>
-    opts.personIds ? opts.personIds.includes(r.person.id) : r.state === "pending" || r.state === "unopened",
+    active.has(r.person.id) && (!opts.personIds || opts.personIds.includes(r.person.id)) &&
+    (r.state === "pending" || r.state === "unopened"),
   );
+  const outcomes: Outcome[] = [];
   let pinged = 0;
   for (const r of targets) {
-    const channels = await deliverTo(db, b, t, r.person, ev ?? null, "", now, true);
-    if (!channels.length) continue;
-    await db
-      .update(broadcastRecipient)
-      .set({ pings: sql`${broadcastRecipient.pings} + 1` })
-      .where(eq(broadcastRecipient.id, r.id));
-    pinged++;
+    if (opts.expectedPings && opts.expectedPings.get(r.id) !== r.pings) continue;
+    const [claim] = await db.update(broadcastRecipient).set({ pings: r.pings + 1 })
+      .where(and(eq(broadcastRecipient.id, r.id), eq(broadcastRecipient.pings, r.pings)))
+      .returning({ id: broadcastRecipient.id });
+    if (!claim) continue;
+    const { channels, outcomes: attempts } = await deliverTo(db, b, t, r.person, ev ?? null, "", now, true);
+    outcomes.push(...(attempts.length ? attempts : ["skipped" as const]));
+    if (channels.length) pinged++;
+    else if (!attempts.includes("unknown")) {
+      await db.update(broadcastRecipient).set({ pings: r.pings })
+        .where(and(eq(broadcastRecipient.id, r.id), eq(broadcastRecipient.pings, r.pings + 1)));
+    }
   }
-  return { pinged };
+  return { pinged, outcomes };
 }
 
 /** Scheduled broadcasts whose time has come. Called by the scheduler. */
@@ -297,7 +401,7 @@ function detailOf(b: Broadcast, rows: RecipientRow[], rsvp: RsvpRow[]) {
     const expectsAnswer = b.kind === "survey" || b.kind === "rsvp";
     let state: RecipientState;
     if (!r.channels.length) state = "unreachable";
-    else if (expectsAnswer) state = answer && (b.kind !== "rsvp" || answer !== "maybe") ? "responded" : "pending";
+    else if (expectsAnswer) state = answer ? "responded" : "pending";
     else state = r.answer ? "responded" : r.openedAt ? "opened" : "unopened";
     return { ...r, person: p, answer, answeredAt, state };
   });

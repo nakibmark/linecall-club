@@ -1,24 +1,24 @@
 import Link from "next/link";
-import { LogOut, Palette, Users } from "lucide-react";
+import { Inbox, LogOut, Palette, Users } from "lucide-react";
 import { logoutAction } from "@/app/actions";
 import { Avatar } from "./kit";
 import { Menu } from "./menu";
 
-const item = "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-subtle";
+const item = "flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm hover:bg-subtle pointer-coarse:min-h-11";
 
-export function AccountMenu({ name, role }: { name: string; role?: string }) {
+export function AccountMenu({ name, role, outbox }: { name: string; role?: string; /** Phones have no room for the Outbox button, so it's in here. */ outbox?: boolean }) {
   const title = role ? `${name}, ${role}` : name;
   return (
     <Menu
       title={title}
-      triggerClassName="flex cursor-pointer list-none rounded-full p-1 hover:bg-subtle"
+      triggerClassName="flex cursor-pointer list-none items-center justify-center rounded-full p-1 hover:bg-subtle pointer-coarse:size-11"
       trigger={
         <>
           <Avatar name={name} className="bg-accent-soft text-accent" />
           <span className="sr-only">{title}. Account menu</span>
         </>
       }
-      panelClassName="absolute right-0 z-30 mt-1 w-52 rounded-xl border border-line bg-card p-1 shadow-lg"
+      panelClassName="absolute right-0 z-30 mt-1 max-h-[70dvh] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl border border-line bg-card p-1 shadow-lg"
     >
       <div className="mx-3 truncate border-b border-line py-2.5 text-sm font-semibold">{name}</div>
       <Link href="/" className={item}>
@@ -27,6 +27,11 @@ export function AccountMenu({ name, role }: { name: string; role?: string }) {
       <Link href="/preferences" className={item}>
         <Palette aria-hidden className="size-4" /> Preferences
       </Link>
+      {outbox && (
+        <Link href="/dev/outbox" className={`${item} sm:hidden`}>
+          <Inbox aria-hidden className="size-4" /> Outbox
+        </Link>
+      )}
       <form action={logoutAction}>
         <button className={item}>
           <LogOut aria-hidden className="size-4" /> Sign out

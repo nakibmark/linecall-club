@@ -9,7 +9,16 @@ import { cn } from "./kit";
  *   cells fade in a hairline and soft shadow along their right edge.
  * - Shows a subtle right-edge fade while more columns remain off-screen.
  */
-export function ScrollableTable({ children, className }: { children: React.ReactNode; className?: string }) {
+export function ScrollableTable({
+  children,
+  className,
+  reveal,
+}: {
+  children: React.ReactNode;
+  className?: string;
+  /** Scroll sideways to the column whose heading has this `data-col`. */
+  reveal?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ left: false, right: false });
 
@@ -35,9 +44,30 @@ export function ScrollableTable({ children, className }: { children: React.React
     };
   }, []);
 
+  useEffect(() => {
+    const el = ref.current;
+    const col = reveal && el?.querySelector<HTMLElement>(`[data-col="${CSS.escape(reveal)}"]`);
+    if (!el || !col) return;
+    // Clear of the frozen first column.
+    const frozen = el.querySelector<HTMLElement>(".sticky-col")?.offsetWidth ?? 0;
+    const left = col.offsetLeft - frozen;
+    const right = col.offsetLeft + col.offsetWidth - el.clientWidth;
+    if (el.scrollLeft > left || el.scrollLeft < right) el.scrollLeft = Math.min(left, Math.max(right, left - 24));
+  }, [reveal]);
+
   return (
     <div className={cn("relative", className)} data-scrolled-left={edges.left ? "true" : undefined}>
-      <div ref={ref} className="overflow-x-auto">
+      <div
+        ref={ref}
+        className="overflow-x-auto"
+        onFocus={(e) => {
+          // Tabbing backwards stops at a cell under the frozen column, so bring it out.
+          const frozen = e.currentTarget.querySelector(".sticky-col");
+          if (!frozen || e.target.closest(".sticky-col")) return;
+          const under = frozen.getBoundingClientRect().right + 4 - e.target.getBoundingClientRect().left;
+          if (under > 0) e.currentTarget.scrollLeft -= under;
+        }}
+      >
         {children}
       </div>
       <div
