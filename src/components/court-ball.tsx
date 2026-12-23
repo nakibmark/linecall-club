@@ -154,6 +154,9 @@ const KNOCKS: Record<"wide" | "phone", readonly Spot[]> = {
 /** The ball comes in once per visit. Going back to Overview from another tab finds it where it stopped. */
 let served = false;
 
+// Read the same container query that positions the ball, including at larger text sizes.
+const wideCourt = (root: HTMLElement) => getComputedStyle(root).getPropertyValue("--court-wide") === "1";
+
 /** The ball on Overview's court. Clicking it knocks it somewhere else, just for fun. */
 export function HeroBall({ court }: { court: Court }) {
   const [at] = useState<Spot | null>(() => (served ? [0, 0] : null));
@@ -166,7 +169,7 @@ export function HeroBall({ court }: { court: Court }) {
     const scene = root?.offsetParent;
     if (served || !root || !scene) return;
     served = true;
-    send([0, 0], { from: [scene.clientWidth - root.offsetLeft + 40, scene.clientWidth < 768 ? 24 : 96], height: 0.34 });
+    send([0, 0], { from: [scene.clientWidth - root.offsetLeft + 40, wideCourt(root) ? 96 : 24], height: 0.34 });
   });
 
   return (
@@ -174,9 +177,9 @@ export function HeroBall({ court }: { court: Court }) {
       ref={ref}
       radius={15}
       at={at}
-      className="right-[220px] bottom-[72px] md:right-[300px] md:bottom-[110px]"
+      className="right-[220px] bottom-[72px] @3xl/team:right-[300px] @3xl/team:bottom-[110px] @3xl/team:[--court-wide:1]"
       onClick={() => {
-        const spots = KNOCKS[window.matchMedia("(min-width: 48rem)").matches ? "wide" : "phone"];
+        const spots = KNOCKS[ref.current && wideCourt(ref.current) ? "wide" : "phone"];
         knock.current = (knock.current + 1) % spots.length;
         send(spots[knock.current]);
       }}

@@ -99,7 +99,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
             </form>
           </div>
         )}
-        <div className="relative flex flex-1 flex-col">
+        <div className="@container/team relative flex flex-1 flex-col">
           {/* Above lg the sidebar has the wordmark. Below it, the wordmark scrolls away and
               only the toolbar and tabs stay: 6rem in all, or just the toolbar on a short
               screen. globals.css keeps the same room clear when something scrolls into view. */}
@@ -107,11 +107,11 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
             <Logo href="/" />
           </div>
           <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent lg:backdrop-blur-none">
-            <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:px-16 lg:pt-6">
+            <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:@3xl/team:px-16 lg:pt-6">
               <div className="min-w-0 flex-1 lg:hidden">
                 <div className="flex">{switcher}</div>
               </div>
-              <div className="hidden min-w-0 flex-1 truncate text-sm text-muted lg:block">
+              <div className="hidden min-w-0 flex-1 truncate text-sm text-muted lg:block @max-[22rem]/team:invisible">
                 {[t.league, t.flight].filter(Boolean).join(" · ") || subtitle}
               </div>
               <Link href={`/teams/${t.id}/schedule?add=match#add-event`} className="btn shrink-0 px-3 sm:px-4">

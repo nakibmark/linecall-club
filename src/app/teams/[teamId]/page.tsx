@@ -145,7 +145,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         // The court goes from edge to edge and up behind the toolbar, and leaves room for its lines beside or below the text.
         <header
           data-court-hero={court ? "" : undefined}
-          className={court ? "on-court relative -mx-4 px-4 pt-6 pb-[128px] sm:-mx-6 sm:px-6 md:pt-10 md:pr-[min(420px,50%)] md:pb-12 lg:-mx-16 lg:pt-24 lg:pl-16" : undefined}
+          className={court ? "on-court relative -mx-4 px-4 pt-6 pb-[128px] sm:-mx-6 sm:px-6 md:pt-10 @3xl/team:pr-[min(420px,50%)] @3xl/team:pb-12 lg:-mx-16 lg:pt-24 lg:@3xl/team:pl-16" : undefined}
         >
           {court && (
             <CourtScene court={court}>
