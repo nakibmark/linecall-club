@@ -1,4 +1,5 @@
 "use client";
+import { useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown } from "lucide-react";
@@ -39,26 +40,38 @@ export function navItems(teamId: string) {
 
 const PENDING = "text-muted hover:text-foreground has-data-pending:bg-accent-soft has-data-pending:text-accent";
 const CURRENT = "bg-accent-soft font-semibold text-accent";
-const CURRENT_BALL = "font-semibold text-foreground pl-8";
+const CURRENT_BALL = "font-semibold text-foreground";
+/**
+ * Which row the ball is on, with fractions on the way. Only this is animated.
+ * The ball and every title are placed from it, so they can't get out of step.
+ */
+const ROLL = "transition-[--ball-row] ease-[cubic-bezier(0.4,0,0.3,1)] motion-reduce:transition-none";
+/** Longer rolls take longer, so the titles on the way have time to move aside calmly. */
+const rollTime = (rows: number) => `${300 + 110 * rows}ms`;
+/** A title moves aside as the ball comes within a row of it, and back as the ball leaves. */
+const asideFromBall = (row: number) => `calc(0.6875rem * (1 + cos(180deg * clamp(-1, var(--ball-row) - ${row}, 1))))`;
 const TAB = "items-center rounded-full px-1.5 py-1.5 text-[0.8125rem] whitespace-nowrap @min-[22rem]:px-2.5 @min-[22rem]:text-sm @min-[39rem]:px-3 pointer-coarse:min-h-11";
 
 /** Sidebar navigation (desktop) and a one-line bar with a More menu (phones and tablets). */
 export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "sidebar" | "bar"; /** Mark the current page in the sidebar with a tennis ball. */ ball?: boolean }) {
   const path = usePathname();
   const items = navItems(teamId).map((i) => ({ ...i, active: i.match ? i.match(path) : path.startsWith(i.href) }));
+  const at = items.findIndex((i) => i.active);
+  const [roll, setRoll] = useState({ from: at, to: at });
+  if (roll.to !== at) setRoll({ from: roll.to, to: at });
 
   if (variant === "sidebar") {
     return (
-      <nav aria-label="Team" className="relative space-y-0.5">
-        {ball && <NavBall at={items.findIndex((i) => i.active)} of={items.length} />}
-        {items.map(({ href, label, active }) => (
+      <nav aria-label="Team" className={cn("relative space-y-0.5", ball && ROLL)} style={ball ? ({ "--ball-row": at, transitionDuration: rollTime(Math.abs(roll.to - roll.from)) } as CSSProperties) : undefined}>
+        {ball && at >= 0 && <NavBall of={items.length} />}
+        {items.map(({ href, label, active }, row) => (
           <Link
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
-            className={cn("flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[0.95rem] whitespace-nowrap pointer-coarse:min-h-11", ball && "transition-[padding] duration-200 motion-reduce:transition-none", active ? (ball ? CURRENT_BALL : CURRENT) : PENDING)}
+            className={cn("flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[0.95rem] whitespace-nowrap pointer-coarse:min-h-11", active ? (ball ? CURRENT_BALL : CURRENT) : PENDING)}
           >
-            {label}
+            <span style={ball ? { translate: asideFromBall(row) } : undefined}>{label}</span>
             <LinkPending />
           </Link>
         ))}
@@ -121,16 +134,14 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
 }
 
 /** Rolls to the page that was picked. Navigation is used all day, so it doesn't bounce. */
-function NavBall({ at, of }: { at: number; of: number }) {
-  if (at < 0) return null;
-  const move = "transition-transform duration-200 ease-out motion-reduce:transition-none";
+function NavBall({ of }: { of: number }) {
   return (
     <span
       aria-hidden
-      className={cn("pointer-events-none absolute top-0 left-2.5 z-1 flex items-center", move)}
-      style={{ height: `calc((100% - ${(of - 1) * 0.125}rem) / ${of})`, transform: `translateY(calc(${at} * (100% + 0.125rem)))` }}
+      className="pointer-events-none absolute top-0 left-2.5 z-1 flex items-center"
+      style={{ height: `calc((100% - ${(of - 1) * 0.125}rem) / ${of})`, transform: "translateY(calc(var(--ball-row) * (100% + 0.125rem)))" }}
     >
-      <svg viewBox="-7 -7 14 14" className={cn("size-3.5", move)} style={{ transform: `rotate(${at * 120}deg)` }}>
+      <svg viewBox="-7 -7 14 14" className="size-3.5" style={{ transform: "rotate(calc(var(--ball-row) * 120deg))" }}>
         <circle r={6.4} fill="#dcef3a" stroke="#6d7a00" strokeWidth={0.8} />
         <path d="M-5-4Q0 0-5 4M5-4Q0 0 5 4" fill="none" stroke="#fff" />
       </svg>
