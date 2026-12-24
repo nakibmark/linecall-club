@@ -160,8 +160,8 @@ function useThrow(ref: RefObject<HTMLDivElement | null>, { radius, court, at }: 
       path, from, ux, uy, turn: was.turn, frame: 0,
       moves: [
         ball.animate(points.map(({ offset, spot, height }) => ({ offset, transform: ballTransform(radius, spot, height) })), duration),
-        // The other lights' shadows are hidden.
-        ...shadows.flatMap((el, i) => (el.checkVisibility() ? [el.animate(points.map(({ offset, spot, height }) => ({ offset, ...shadowStyle(radius, spot, height, LIGHTS[i]) })), duration)] : [])),
+        // The other lights are display:none. Safari before 17.4 lacks checkVisibility().
+        ...shadows.flatMap((el, i) => (el.getClientRects().length ? [el.animate(points.map(({ offset, spot, height }) => ({ offset, ...shadowStyle(radius, spot, height, LIGHTS[i]) })), duration)] : [])),
       ],
     };
     flight.current = f;

@@ -70,6 +70,26 @@ it("keeps the tabs on one line on phones, whatever the current page is called", 
   }
 });
 
+it("leaves room for the current page in More at each tab breakpoint", async () => {
+  for (const page of ["/communications", "/settings"]) {
+    await phone.open(home + page);
+    const wrapped = await phone.run(async () => {
+      await document.fonts.ready;
+      const nav = [...document.querySelectorAll<HTMLElement>('nav[aria-label="Team"]')].find((n) => n.checkVisibility())!;
+      // Set the container width itself. The scrollbar and Safari's minimum window
+      // size can otherwise move us to the other side of a breakpoint.
+      const widths = [304, 320, 336, 372, 400, 432, 480, 512, 560, 624, 656, 736];
+      return widths.filter((width) => {
+        nav.style.width = width + "px";
+        const tabs = [...nav.firstElementChild!.children].filter((tab) => tab.checkVisibility());
+        const tops = tabs.map((tab) => tab.getBoundingClientRect().top);
+        return Math.max(...tops) - Math.min(...tops) > 8;
+      });
+    }, undefined);
+    expect(wrapped, page).toEqual([]);
+  }
+});
+
 it("keeps what someone types before the page is ready", async () => {
   /** Opens a page in a frame, types at the end of a box as soon as it shows, and says what's there once React has taken over. */
   const typeEarly = (url: string, box: string) =>

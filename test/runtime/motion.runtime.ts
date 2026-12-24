@@ -24,6 +24,16 @@ afterAll(async () => {
   await season?.stop();
 });
 
+/** Control the app's motion preference for this document alone, including on Safari. */
+async function openPage(url: string, reduce = false) {
+  await captain.open(url);
+  await captain.run((reduce) => {
+    const match = window.matchMedia.bind(window);
+    window.matchMedia = (query) => match(query === "(prefers-reduced-motion: reduce)" ? (reduce ? "all" : "not all") : query);
+  }, reduce);
+  await captain.settle();
+}
+
 type Move = { of: string; changes: string[]; linear: boolean };
 
 /** Runs `act` in the page, and lists what was moved during the next `ms`, and how. */
@@ -75,16 +85,22 @@ const offTitle = (w: Window) =>
   }, undefined);
 
 it("rolls the ball in the sidebar to the page that was picked, and moves the titles aside", async () => {
-  await captain.open(season.pages.team[0]);
-  await captain.settle();
+  await openPage(season.pages.team[0]);
   expect(await offTitle(captain)).toBeCloseTo(0, 0);
   expectSmooth(await watch(captain, pick("Settings"), 1300), "data-ball", "data-title");
   await expect.poll(() => offTitle(captain)).toBeCloseTo(0, 0);
 });
 
+it("puts the ball beside the new title without rolling when motion is reduced", async () => {
+  await openPage(season.pages.team[0] + "/roster", true);
+  const moves = await watch(captain, pick("Settings"), 1300);
+  await captain.until("Settings to open", () => location.pathname.endsWith("/settings"), undefined);
+  expect(moves.filter((m) => m.of === "data-ball" || m.of === "data-title")).toEqual([]);
+  expect(await offTitle(captain)).toBeCloseTo(0, 0);
+});
+
 it("carries on from where the ball is when another page is picked before it gets there", async () => {
-  await captain.open(season.pages.team[0]);
-  await captain.settle();
+  await openPage(season.pages.team[0]);
   const tops = await captain.run(async ({ there, back }) => {
     const ball = () => [...document.querySelectorAll('nav[aria-label="Team"] [data-ball]')].find((b) => b.checkVisibility())!.getBoundingClientRect().top;
     const tops: number[] = [ball()];
@@ -109,7 +125,9 @@ it("carries on from where the ball is when another page is picked before it gets
 });
 
 it("knocks the ball on Overview somewhere else, leaving its marks on clay as it lands", async () => {
-  await captain.open(season.pages.team[0]);
+  // Enter from another tab so the preference is in place before the first throw.
+  await openPage(season.pages.team[0] + "/roster");
+  await captain.run((overview) => (0, eval)(overview), pick("Overview"));
   const flying = () => captain.run(() => document.querySelector("[data-court-hero] [data-ball]")!.getAnimations().length, undefined);
   await captain.until("the ball to have come in", () => !!document.querySelector("[data-court-hero] [data-marks] i") && !document.querySelector("[data-court-hero] [data-ball]")!.getAnimations().length, undefined);
   const spot = () => captain.run(() => document.querySelector("[data-court-hero] [data-ball]")!.getBoundingClientRect().toJSON() as DOMRect, undefined);
@@ -123,8 +141,9 @@ it("knocks the ball on Overview somewhere else, leaving its marks on clay as it 
 });
 
 it("throws in an answer, sends its card to the back, and spreads the cards out and back", async () => {
-  await captain.open(season.pages.open[1]);
-  await captain.settle();
+  await openPage(season.pages.open[1]);
+  // Safari 16.4–17.3: a missing visibility API must never interrupt an answer.
+  expect(await captain.run(() => Reflect.deleteProperty(Element.prototype, "checkVisibility"), undefined)).toBe(true);
   const front = () => captain.run(() => document.querySelector<HTMLElement>("#deck > [data-front=true]")!.dataset.card, undefined);
   const first = await front();
   expectSmooth(await watch(captain, click("#deck > [data-front=true] [data-answers] button"), 2200), "data-ball", "data-shadow", "data-card");
