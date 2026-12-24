@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -35,14 +35,13 @@ jobs:
             run: npx next typegen && npx tsc --noEmit
           - name: Test
             run: npm test
-          - name: Build
-            # Then serve that build and fail on anything it logs, or that
-            # doesn't work in Firefox or Chrome. The runner has both.
-            run: npm run build && npm run test:runtime && npm run test:chrome
-          - name: Safari
-            # The runner lets Safari be automated already.
-            os: macos-26
-            run: npm run build && npm run test:safari
+          # Build on each runner so neither browser waits for the other.
+          - name: Firefox
+            build: true
+            run: npm run test:runtime
+          - name: Chrome
+            build: true
+            run: npm run test:chrome
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,7 +53,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - if: matrix.name == 'Build' || matrix.name == 'Safari'
+      - if: matrix.build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
@@ -67,10 +66,12 @@ jobs:
             nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
             nextjs-${{ runner.os }}-
       - run: npm ci
+      - if: matrix.build
+        run: npm run build
       - run: ${{ matrix.run }}
 
-  # The ruleset on main requires this one check; it passes only if every
-  # check above passed.
+  # The ruleset on main requires every check above via this one result.
+  # Safari reports separately in safari.yml so macOS queues can't block merges.
   verify:
     name: Verify app
     if: always()
