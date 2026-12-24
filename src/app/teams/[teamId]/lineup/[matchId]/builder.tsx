@@ -209,7 +209,8 @@ export function LineupBuilder(p: Props) {
   const live = !!p.published;
 
   return (
-    <div id="lineup" className="@container flex flex-col gap-5">
+    // Blocks in print: Firefox prints a grid or flex column that crosses a page on top of what follows.
+    <div id="lineup" className="@container flex flex-col gap-5 print:block print:space-y-5">
       <p aria-live="polite" className="sr-only">{announce}</p>
 
       {/* Above the courts on a wide screen, within thumb's reach on a phone. */}
@@ -339,7 +340,7 @@ export function LineupBuilder(p: Props) {
         </div>
       </div>
 
-      <div className="grid items-start gap-x-10 gap-y-10 @min-[40rem]:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] @min-[64rem]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_minmax(0,0.7fr)]">
+      <div className="grid items-start gap-x-10 gap-y-10 print:block print:space-y-10 @min-[40rem]:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] @min-[64rem]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.3fr)_minmax(0,0.7fr)]">
         {/* Phones pick players from a court instead (see PlayerPicker). */}
         <section aria-labelledby="roster-h" className="space-y-2 @max-[40rem]:hidden">
           <h2 id="roster-h" className="h2">

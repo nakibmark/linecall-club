@@ -183,7 +183,8 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
 
       {members.length ? (
         <>
-        <div className="grid grid-cols-1 gap-10 @min-[79rem]/team:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] @min-[63rem]/team:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+        {/* A block in print: Firefox prints a grid that crosses a page on top of what follows. */}
+        <div className="grid grid-cols-1 gap-10 print:block print:space-y-10 @min-[79rem]/team:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] @min-[63rem]/team:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
           <section className="min-w-0" aria-labelledby="roster-h">
             <h2 id="roster-h" className="sr-only">Team roster</h2>
             {selected && (
