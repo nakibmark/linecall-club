@@ -63,9 +63,15 @@ npm test
 
 Covers the parsers, eligibility and default rules, lineup suggestions, and the full ask, reply, remind, publish and dropout flow against an in-memory database.
 
+```bash
+npm run build && npm run test:runtime
+```
+
+Runs the built app and the dev server on a throwaway database with a local stand-in for Supabase Auth, opens every page as a captain, a demo captain, a player and a signed-out visitor, and fails if either server logs anything. Add new pages to `test/runtime/season.ts`.
+
 ## Deploying to Vercel + Supabase
 
-1. Import the repo at vercel.com/new. The `vercel-build` script applies database migrations, then builds.
+1. Import the repo at vercel.com/new. The `vercel-build` script applies database migrations, then builds. `vercel.json` clears `npm_config_cache_dir` first: Vercel sets that pnpm option for every build, and npm warns that it will stop accepting it.
 2. Production uses Supabase: connect the Supabase project through Supabase's Vercel integration, which sets `POSTGRES_URL` (transaction pooler) on Production. The app and migrations prefer `POSTGRES_URL` over `DATABASE_URL` (see `src/db/url.ts`). Redeploy.
    Previews must not share the production database: `vercel-build` runs migrations on every deploy, so a PR's preview would apply its migrations to production. The Preview environment has no `POSTGRES_URL` and uses its own `DATABASE_URL` (today a Neon branch named `preview`). Lock down Supabase's Data API before creating tables: the app connects only as the server role, and `anon`/`authenticated` get no grants in `public`.
 3. Environment variables:

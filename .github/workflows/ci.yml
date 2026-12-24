@@ -20,6 +20,10 @@ jobs:
     timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
+      # Name the branch `git init` creates in actions/checkout; git asks for one.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
     strategy:
       # Report every failing check, not just the first.
       fail-fast: false
@@ -32,7 +36,8 @@ jobs:
           - name: Test
             run: npm test
           - name: Build
-            run: npm run build
+            # Then serve that build and fail on anything it logs.
+            run: npm run build && npm run test:runtime
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
