@@ -130,11 +130,11 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
           <div>
             <h2 id="opted-out-h" className="flex items-start gap-2 text-lg font-semibold text-no">
               <MailX aria-hidden className="mt-1 h-5 w-5 shrink-0" />
-              {optedOut.length === 1 ? `${optedOut[0].p.name} opted out, so you’ll have to contact them yourself` : `${optedOut.length} players opted out, so you’ll have to contact them yourself`}
+              {optedOut.length === 1 ? `${optedOut[0].p.name} opted out` : `${optedOut.length} players opted out`}
             </h2>
             <p className="mt-1 text-sm">
-              They won’t hear about requests, lineups or cancellations. When they tell you whether they can play, enter it in{" "}
-              <Link href={`/teams/${teamId}/availability`} className="underline underline-offset-4">Availability</Link>.
+              They won’t get requests, lineups, or cancellations — enter their answers in{" "}
+              <Link href={`/teams/${teamId}/availability`} className="underline underline-offset-4">Availability</Link>
             </p>
           </div>
           <ul className="divide-y divide-no/25">
@@ -440,7 +440,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
         )}
         </>
       ) : (
-        <EmptyState title="No players yet">Add players above to build your roster</EmptyState>
+        <EmptyState title="No players yet" />
       )}
     </div>
   );

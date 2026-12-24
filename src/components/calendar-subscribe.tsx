@@ -6,13 +6,13 @@ import { calendarAction } from "@/app/calendar-actions";
 import type { CalendarScope } from "@/db/schema";
 import type { SubscriptionInfo } from "@/lib/calendar/subscriptions";
 
-const options: Record<CalendarScope, [string, string]> = {
-  team: ["Team schedule", "Every match, practice, clinic, and social event"],
-  matches: ["Matches only", "Home and away matches for this team"],
-  other: ["Practices & other events", "Practices, clinics, and social events"],
-  "all-teams": ["All teams I captain", "Every event across the teams you captain or co-captain"],
-  personal: ["My schedule", "Everything you’re available for, and whether you’re playing or an alternate once the lineup is out"],
-  "player-team": ["Team schedule", "Every team event, even when you aren’t playing"],
+const options: Record<CalendarScope, [string, string?]> = {
+  team: ["Team schedule"],
+  matches: ["Matches only"],
+  other: ["Practices & other events"],
+  "all-teams": ["All teams I captain"],
+  personal: ["My schedule", "Events you’re available for, plus your line once published"],
+  "player-team": ["Team schedule"],
 };
 
 function CalendarLink({ url }: { url: string }) {
@@ -27,7 +27,7 @@ function CalendarLink({ url }: { url: string }) {
   }
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium">Copy this private link now, since it’s only shown once</p>
+      <p className="text-sm font-medium">Shown once — copy it now</p>
       <input aria-label="Private calendar URL" className="input min-h-11 text-base" value={url} readOnly onFocus={e => e.target.select()} />
       <div className="flex flex-wrap items-center gap-2">
         <a className="btn-primary min-h-11" href={url.replace(/^https?:/, "webcal:")} referrerPolicy="no-referrer">Apple Calendar</a>
@@ -82,7 +82,7 @@ export function CalendarSubscribe(props: Props) {
               onChange={e => setScope(choices.find(value => value === e.target.value) ?? choices[0])}>
               {choices.map(value => <option key={value} value={value}>{options[value][0]}</option>)}
             </select>
-            <p className="muted mt-2">{description}</p>
+            {description && <p className="muted mt-2">{description}</p>}
           </div>
           {state?.error && <p className="text-sm text-no" role="alert">{state.error}</p>}
           {state?.message && <p className="text-sm" role="status">{state.message}</p>}
@@ -92,7 +92,7 @@ export function CalendarSubscribe(props: Props) {
             {active ? (
               <>
                 <input type="hidden" name="id" value={active.id} />
-                <p className="muted">Active until {active.expiresAt.toISOString().slice(0, 10)} (revoke it first if you want a new one)</p>
+                <p className="muted">Active until {active.expiresAt.toISOString().slice(0, 10)}</p>
                 <button type="submit" name="intent" value="revoke" disabled={pending} className="btn min-h-11"
                   onClick={e => { if (!window.confirm(`Stop updates for every device using this ${label} link?`)) e.preventDefault(); }}>
                   Revoke link
@@ -101,12 +101,10 @@ export function CalendarSubscribe(props: Props) {
             ) : (
               <>
                 <input type="hidden" name="scope" value={scope} />
-                <p className="muted">Anyone with the link can view this calendar; it expires after a year and can be revoked anytime</p>
                 <button type="submit" name="intent" value="create" disabled={pending} className="btn-primary min-h-11 w-full">Create private link</button>
               </>
             )}
           </form>
-          <p className="muted border-t border-line pt-3">Calendars refresh automatically, though updates can take up to a day to appear</p>
         </div>
       </dialog>
     </div>

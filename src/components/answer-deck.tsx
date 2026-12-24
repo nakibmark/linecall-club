@@ -352,10 +352,10 @@ export function AnswerDeck({
       : failing.length
         ? [`${answers(failing.length)} ${failing.length === 1 ? "hasn’t" : "haven’t"} saved yet`, "We’ll keep trying"]
         : sending
-          ? [`Saving ${answers(sending)}…`, "This only takes a moment"]
+          ? [`Saving ${answers(sending)}…`, null]
           : cards.some(askCaptain)
             ? [`Check with your captain, ${first}`, "Your answers are saved, but you’re not back in the lineup"]
-            : [`You’re all set, ${first}`, "You can change an answer here anytime"];
+            : [`You’re all set, ${first}`, null];
 
   /** What became of an answer changed on this page, for beside the answer itself. */
   const outcome = (id: string) =>
@@ -398,7 +398,7 @@ export function AnswerDeck({
           </h1>
           <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
             <div className="min-w-[min(8rem,100%)] flex-1">
-              <p className="text-muted">{detail}</p>
+              {detail && <p className="text-muted">{detail}</p>}
               <div role="status">
                 {failed && count > 0 ? (
                   <p>

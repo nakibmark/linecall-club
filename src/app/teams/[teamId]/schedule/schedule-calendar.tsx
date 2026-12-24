@@ -92,7 +92,7 @@ export function ScheduleCalendar({
 
   return (
     <>
-      <p role="status" className="mb-3 text-sm text-muted">{notice || "Select an empty day to add an event"}</p>
+      <p role="status" className="mb-3 text-sm text-muted empty:hidden">{notice}</p>
       <Sheet open={!!adding} onClose={() => setAdding(null)} title="Add an event" sub={adding?.label}>
         {adding && (
           <AddEventForm

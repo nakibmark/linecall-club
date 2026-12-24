@@ -40,9 +40,6 @@ export function SingleRequest({ teamId, matchId, startsAt, eventLabel, person, l
           <input type="hidden" name="personId" value={person.id} />
           <input type="hidden" name="startsAt" value={startsAt} />
           {label === "Follow up" && <input type="hidden" name="includeMaybe" value="1" />}
-          <p className="mb-4 text-sm text-muted">
-            {label === "Follow up" ? "They answered If needed. Ask again for a firm answer." : "Only this player will get a message."}
-          </p>
           <div className="flex flex-wrap gap-2">
             <SubmitButton>{label === "Ask" ? "Send request" : label === "Remind" ? "Send reminder" : "Send follow-up"}</SubmitButton>
             <button type="button" className="btn" onClick={close}>Cancel</button>

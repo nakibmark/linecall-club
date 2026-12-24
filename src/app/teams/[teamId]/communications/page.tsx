@@ -213,11 +213,8 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
               </table>
             </ScrollableTable>
           ) : (
-            <p className="pb-4 text-sm text-muted">Send a message to see delivery and engagement here</p>
+            <p className="pb-4 text-sm text-muted">No sent messages yet</p>
           )}
-          <p className="border-t border-line pt-3 text-xs text-muted">
-            “Opened” counts players who opened their personal link (email open pixels and SMS delivery receipts need provider webhooks once connected)
-          </p>
         </section>
       ) : (
         <div className="grid grid-cols-1 gap-12 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
@@ -288,9 +285,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                 icon={<Megaphone className="h-6 w-6" />}
                 title={list.length ? "Nothing in this view" : "No messages yet"}
                 action={<Link href={`${base}?new=announcement#compose`} className="btn-primary">Write an announcement</Link>}
-              >
-                Let everyone know at once by text and email, and see who has read it
-              </EmptyState>
+              />
             )}
           </section>
 
@@ -339,8 +334,8 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
               <h2 className="h2">Default channels</h2>
               <ActionForm action={updateChannelsAction} className="space-y-1.5 text-sm">
                 <input type="hidden" name="teamId" value={teamId} />
-                <label className="flex flex-wrap items-center gap-2"><SavedCheckbox name="channels" value="email" saved={defaults.includes("email")} /> Email (detailed newsletters, links) <Badge>{providers.email ? "Connected" : "Outbox only"}</Badge></label>
-                <label className="flex flex-wrap items-center gap-2"><SavedCheckbox name="channels" value="sms" saved={defaults.includes("sms")} /> Text (alerts, RSVP questions) <Badge>{providers.sms ? "Connected" : "Outbox only"}</Badge></label>
+                <label className="flex flex-wrap items-center gap-2"><SavedCheckbox name="channels" value="email" saved={defaults.includes("email")} /> Email <Badge>{providers.email ? "Connected" : "Outbox only"}</Badge></label>
+                <label className="flex flex-wrap items-center gap-2"><SavedCheckbox name="channels" value="sms" saved={defaults.includes("sms")} /> Text <Badge>{providers.sms ? "Connected" : "Outbox only"}</Badge></label>
                 <SubmitButton className="btn btn-sm">Save default channels</SubmitButton>
               </ActionForm>
               {showOutbox && <Link href="/dev/outbox" className="text-sm underline underline-offset-4">Test channels in the Outbox</Link>}
