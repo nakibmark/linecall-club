@@ -194,40 +194,75 @@
   }
 }
 
-/* Everything on the far side of the line, in the second shade. */
+/*
+ * Everything on the far side of the line, in the second shade. These are
+ * gradients at an angle in a box that isn't turned itself: Firefox takes about
+ * three times as long to draw a turned box this big, on every frame of a card
+ * that moves. 50% is always the middle of the line, and edges are softened over
+ * a pixel because gradients don't do that themselves.
+ */
 .court-side {
+  --across: calc(var(--turn) + 90deg);
   position: absolute;
-  top: -3000px;
-  left: 0;
-  width: 3000px;
-  height: 6000px;
-  background: var(--court-2);
+  inset: -3000px;
+  background: linear-gradient(var(--across), transparent calc(50% - 0.5px), var(--court-2) calc(50% + 0.5px));
 }
 .court-side[data-inside] {
-  background: var(--court);
+  background: linear-gradient(var(--across), transparent calc(50% - 0.5px), var(--court) calc(50% + 0.5px));
 }
 /* Mown in stripes, on both sides. */
 .court-side[data-surface="grass"] {
-  left: -2960px;
-  width: 5920px;
-  background: repeating-linear-gradient(90deg, var(--court-2) 0 74px, transparent 74px 148px);
+  background: repeating-linear-gradient(
+    var(--across),
+    var(--court-2) calc(50% + 0.5px) calc(50% + 73.5px),
+    transparent calc(50% + 74.5px) calc(50% + 147.5px),
+    var(--court-2) calc(50% + 148.5px)
+  );
 }
-/* Swept with a drag brush. */
-.court-side[data-surface="clay"]::after {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 56px;
-  width: 140px;
-  background: repeating-linear-gradient(90deg, rgb(255 255 255 / 0.13) 0 1.5px, transparent 1.5px 9px);
+/* Swept with a drag brush, which shows through a gap in the shade above it. */
+.court-side[data-surface="clay"] {
+  background:
+    linear-gradient(
+      var(--across),
+      var(--court) calc(50% - 0.5px),
+      var(--court-2) calc(50% + 0.5px) calc(50% + 55px),
+      transparent calc(50% + 55px) calc(50% + 196px),
+      var(--court-2) calc(50% + 196px)
+    ),
+    repeating-linear-gradient(
+      var(--across),
+      transparent calc(50% + 55.5px),
+      rgb(255 255 255 / 0.13) calc(50% + 56.5px) calc(50% + 57px),
+      transparent calc(50% + 58px) calc(50% + 64.5px)
+    ),
+    var(--court-2);
 }
 .court-grit {
   position: absolute;
   inset: 0;
-  background: url("./grit.svg") 0 0 / 240px 240px;
   opacity: 0.13;
 }
-.court-line {
-  background: url("./line.svg") 0 0 / 100% 1200px;
+/*
+ * Safari draws the filters in an SVG at one dot per CSS pixel, which is blurry
+ * on a Retina screen. So both textures are laid out at twice their size and
+ * then scaled down, which looks the same everywhere else.
+ */
+.court-grit::before,
+.court-line::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  height: 200%;
+  transform: scale(0.5);
+  transform-origin: 0 0;
+}
+.court-grit::before {
+  background: url("./grit.svg") 0 0 / 480px 480px;
+}
+.court-line::before {
+  background: url("./line.svg") 0 0 / 100% 2400px;
 }
 
 /*

@@ -6,6 +6,13 @@ import type { FormState } from "@/app/actions";
 
 const FIELD_ERROR = "data-field-error";
 
+/**
+ * Call after a script changes a field. Safari goes on calling a date field
+ * invalid once a script has emptied it, and won't send its form or say why.
+ * Setting an empty message makes it look again.
+ */
+export const recheck = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) => el.setCustomValidity("");
+
 /** Where an ActionForm's last save stands, for the fields in saved-field.tsx. */
 export const SaveStatus = createContext<"saving" | "saved" | undefined>(undefined);
 
@@ -61,7 +68,9 @@ export function ActionForm({
     if (resetOnSuccess && state.message && !state.error) form.reset();
     for (const [name, value] of Object.entries(state.values ?? {})) {
       const el = form.elements.namedItem(name);
-      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.value = value;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) continue;
+      el.value = value;
+      recheck(el);
     }
     const named = state.error && state.field ? form.elements.namedItem(state.field) : null;
     const field = named instanceof RadioNodeList ? named[0] : named;

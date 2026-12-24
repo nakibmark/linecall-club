@@ -15,7 +15,9 @@ let theirs: Window;
 let home: string;
 
 beforeAll(async () => {
-  [season, browser] = await Promise.all([serveSeason("start"), openBrowser()]);
+  // One after the other, so whichever started is stopped if the other can't.
+  browser = await openBrowser();
+  season = await serveSeason("start");
   home = season.pages.team[0];
   mine = await browser.window(season.app.url, season.demoCookie);
   theirs = await browser.window(season.app.url, season.supabase.signedIn());
@@ -58,6 +60,8 @@ const type = (w: Window, selector: string, value: string) =>
     // Until React has taken over the page, it wouldn't notice.
     if (!el || !Object.keys(el).some((k) => k.startsWith("__reactProps"))) return false;
     Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")?.set?.call(el, value);
+    // Only a script that empties a date field confuses Safari (see `recheck` in forms.tsx), not a person.
+    el.setCustomValidity("");
     for (const event of ["input", "change"]) el.dispatchEvent(new Event(event, { bubbles: true }));
     return true;
   }, { selector, value });
@@ -93,7 +97,9 @@ describe.each([
     captain.hold();
     await tab(captain, name);
     await heading(captain, title);
-    expect(captain.held()).toBeGreaterThan(0);
+    // The prefetched heading can appear before the refresh reaches the proxy.
+    // Keep the response blocked until we've seen both.
+    await vi.waitFor(() => expect(captain.held()).toBeGreaterThan(0));
     await captain.release();
     await captain.settle();
     await heading(captain, title);
@@ -136,7 +142,7 @@ it("shows a captain's own change on the next tab, never the page from before it"
   await heading(mine, "Availability");
   // In a menu, so not in the text on screen.
   await mine.until("the new number of days", () => document.querySelector("#main")?.textContent?.includes("Next 17 days"), undefined);
-  expect(mine.held()).toBeGreaterThan(0);
+  await vi.waitFor(() => expect(mine.held()).toBeGreaterThan(0));
 });
 
 it("updates scores a co-captain entered, but not one being typed", async () => {
@@ -530,6 +536,20 @@ describe("editing an event two captains have open", () => {
     expect(await stored("venue", "notes")).toEqual({ venue: "Their club", notes: "Gate code 12" });
   });
 
+  it("still saves after following an end time their co-captain took out", async () => {
+    await theyChange({ "[name=endsAt]": "2031-05-10T21:00" });
+    await mine.open(edit);
+    expect(await field(mine, "[name=endsAt]")).toBe("2031-05-10T21:00");
+    await leave();
+    await theyChange({ "[name=endsAt]": "" });
+    await comeBack();
+    expect(await field(mine, "[name=endsAt]")).toBe("");
+    await type(mine, "[name=notes]", "Until dark");
+    await tap(mine, "Save changes");
+    await says(mine, "Saved");
+    expect(await stored("endsAt", "notes")).toEqual({ endsAt: "", notes: "Until dark" });
+  });
+
   it("notices what was typed before the page was ready, and a half-typed date", async () => {
     const half = "[name=endsAt]";
     const edits = [
@@ -540,7 +560,8 @@ describe("editing an event two captains have open", () => {
         await tap(mine, "Save changes");
         await says(mine, "Saved");
         await mine.run((half) => document.querySelector<HTMLElement>(half)?.focus(), half);
-        await mine.press("1");
+        // Firefox waits for the second digit of a month before it counts one.
+        await mine.press("12");
         expect(await mine.run((half) => document.querySelector<HTMLInputElement>(half)?.validity.badInput, half)).toBe(true);
       },
     ];
@@ -624,7 +645,11 @@ describe("a message two captains are writing", () => {
     if ((await ticked(w, box)) !== on) await w.run((box) => [...document.querySelectorAll<HTMLElement>(box)].find((e) => e.checkVisibility())?.click(), box);
   };
   const composer = (w: Window) =>
-    w.run(() => [...document.querySelectorAll<HTMLElement>("#compose")].find((e) => e.checkVisibility())?.innerText ?? "", undefined);
+    w.run(() => {
+      const shown = [...document.querySelectorAll<HTMLElement>("#compose")].find((e) => e.checkVisibility());
+      // Firefox leaves the choices of a drop-down out of innerText.
+      return [shown?.innerText, ...[...(shown?.querySelectorAll("option") ?? [])].map((o) => o.text)].join("\n");
+    }, undefined);
   const composerSays = (w: Window, words: string) =>
     w.until(`the composer to say “${words}”`, (words) =>
       [...document.querySelectorAll<HTMLElement>("#compose")].some((e) => e.checkVisibility() && e.innerText.includes(words)), words);
@@ -777,7 +802,7 @@ describe("a message two captains are writing", () => {
     mine.hold();
     await goTo(mine, review);
     await composerSays(mine, "Court change v1");
-    expect(mine.held()).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(mine.held()).toBeGreaterThan(0));
     await mine.release();
     await composerSays(mine, "Court change v2");
     expect(await composer(mine)).toContain("Play on court 7");

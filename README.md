@@ -67,7 +67,7 @@ Covers the parsers, eligibility and default rules, lineup suggestions, and the f
 npm run build && npm run test:runtime
 ```
 
-Runs the built app and the dev server on a throwaway database with a local stand-in for Supabase Auth, opens every page as a captain, a demo captain, a player and a signed-out visitor, and fails if either server logs anything. Add new pages to `test/runtime/season.ts`.
+Runs the built app and the dev server on a throwaway database with a local stand-in for Supabase Auth, opens every page as a captain, a demo captain, a player and a signed-out visitor, and fails if either server logs anything. Add new pages to `test/runtime/season.ts`. It also uses the app in Firefox, which has to be installed. `npm run test:safari` and `npm run test:chrome` do the same in those browsers.
 
 ## Deploying to Vercel + Supabase
 

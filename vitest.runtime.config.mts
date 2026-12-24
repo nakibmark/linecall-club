@@ -11,5 +11,7 @@ export default defineConfig({
     include: ["test/runtime/**/*.runtime.ts"],
     testTimeout: 60000,
     hookTimeout: 60000,
+    // Safari can only be driven by one test file at a time.
+    fileParallelism: process.env.BROWSER !== "safari",
   },
 });

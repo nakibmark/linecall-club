@@ -19,10 +19,15 @@ export function Sheet({ open, onClose, title, sub, children, footer, tall }: {
   tall?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   useEffect(() => {
     const el = dialog.current;
-    if (open && !el?.open) el?.showModal();
+    if (open && !el?.open) {
+      el?.showModal();
+      // Firefox would start on the close button.
+      heading.current?.focus();
+    }
     if (!open && el?.open) el.close();
   }, [open]);
   return (
@@ -37,7 +42,7 @@ export function Sheet({ open, onClose, title, sub, children, footer, tall }: {
         <>
           <div className="flex shrink-0 items-start justify-between gap-3 pt-3 pr-3 pb-2 pl-5">
             <div className="min-w-0 pt-2">
-              <h2 id={titleId} tabIndex={-1} autoFocus className="text-lg leading-tight font-semibold tracking-tight outline-none">
+              <h2 ref={heading} id={titleId} tabIndex={-1} className="text-lg leading-tight font-semibold tracking-tight outline-none">
                 {title}
               </h2>
               {sub && <p className="mt-1 text-sm text-muted">{sub}</p>}

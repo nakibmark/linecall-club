@@ -176,7 +176,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
                   return (
                     <th key={h.id} scope="col" className={cn("px-3 py-2 whitespace-nowrap", h.column.id === "name" && "sticky-col pl-2", extra(h.column.id))} aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}>
                       {h.column.getCanSort() ? (
-                        <button type="button" onClick={h.column.getToggleSortingHandler()} className="btn btn-sm -mx-2 gap-1 px-2 border-muted/50">
+                        <button type="button" onClick={h.column.getToggleSortingHandler()} className="btn btn-sm -mx-2 max-w-none gap-1 px-2 border-muted/50">
                           <table.FlexRender header={h} />
                           {sorted === "asc" ? <ArrowUp aria-hidden className="h-3 w-3" /> : sorted === "desc" ? <ArrowDown aria-hidden className="h-3 w-3" /> : <ArrowUpDown aria-hidden className="h-3 w-3 opacity-50" />}
                         </button>
@@ -203,7 +203,7 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
                       <Link
                         href={`/teams/${teamId}/roster?player=${player.id}${tab}#player-detail`}
                         prefetch={false}
-                        className="cursor-pointer after:absolute after:inset-0 hover:underline focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
+                        className="cursor-pointer after:absolute after:inset-0 hover:underline outline-hidden! focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-accent"
                       >
                         <table.FlexRender cell={cell} />
                         <span className="sr-only">

@@ -1,7 +1,7 @@
 "use client";
 
-import { type ComponentProps, useContext, useLayoutEffect, useRef } from "react";
-import { SaveStatus } from "./forms";
+import { type ComponentProps, useContext, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { recheck, SaveStatus } from "./forms";
 
 /**
  * Fields that start from a saved value and follow it until someone edits them.
@@ -29,7 +29,10 @@ function useSaved<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaE
     }
     const unedited = save === "saved" ? (sent.current ?? last.current) : last.current;
     // A half-typed date reads as empty, so `badInput` is the only sign of it.
-    if (el[holds] === unedited && !el.validity.badInput) el[holds] = saved;
+    if (el[holds] === unedited && !el.validity.badInput) {
+      el[holds] = saved;
+      recheck(el);
+    }
     last.current = saved;
     sent.current = undefined;
   }, [holds, saved, save]);
@@ -48,10 +51,39 @@ export function SavedCheckbox({ saved, ...props }: Omit<ComponentProps<"input">,
   return <input {...props} type="checkbox" ref={useSaved<HTMLInputElement, "checked">("checked", saved)} defaultChecked={saved} />;
 }
 
-export function SavedTextarea({ saved, ...props }: Omit<ComponentProps<"textarea">, "ref" | "value" | "defaultValue"> & { saved: string }) {
+const typedEarly = new WeakMap<Element, string>();
+const never = () => () => {};
+
+/**
+ * Someone can type into a page before React has taken it over, on a slow phone
+ * above all. React leaves that alone in an input, but puts the server's text
+ * back in a textarea. This hands over what they typed, once, to `restore`.
+ */
+export function useTypedEarly(id: string, restore: (typed: string) => void) {
+  const takingOver = useSyncExternalStore(never, () => false, () => true);
+  const [typed] = useState(() => {
+    if (!takingOver || typeof document === "undefined") return undefined;
+    const el = document.getElementById(id);
+    if (!(el instanceof HTMLTextAreaElement)) return undefined;
+    // React may start over, and by then it has already put the server's text back.
+    if (el.value !== el.defaultValue) typedEarly.set(el, el.value);
+    return typedEarly.get(el);
+  });
+  const done = useRef(false);
+  const handOver = useEffectEvent(restore);
+  useLayoutEffect(() => {
+    if (typed === undefined || done.current) return;
+    done.current = true;
+    handOver(typed);
+  }, [typed]);
+}
+
+export function SavedTextarea({ id, saved, ...props }: Omit<ComponentProps<"textarea">, "ref" | "value" | "defaultValue"> & { id: string; saved: string }) {
   // Forms post line breaks as CRLF, but a textarea's value has only LF.
   const text = saved.replace(/\r\n?/g, "\n");
-  return <textarea {...props} ref={useSaved<HTMLTextAreaElement, "value">("value", text)} defaultValue={text} />;
+  const field = useSaved<HTMLTextAreaElement, "value">("value", text);
+  useTypedEarly(id, (typed) => field.current?.setRangeText(typed, 0, field.current.value.length, "end"));
+  return <textarea {...props} id={id} ref={field} defaultValue={text} />;
 }
 
 /**

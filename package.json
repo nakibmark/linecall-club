@@ -10,6 +10,8 @@
     "lint": "eslint",
     "test": "vitest run",
     "test:runtime": "vitest run --config vitest.runtime.config.mts",
+    "test:safari": "BROWSER=safari npm run test:runtime -- team-tabs motion layout first-paint",
+    "test:chrome": "BROWSER=chrome npm run test:runtime -- team-tabs motion layout first-paint",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",

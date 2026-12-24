@@ -130,7 +130,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
               <AccountMenu name={user.name} role={role} outbox={outboxAllowedFor(user.email)} />
             </div>
           </TeamHeader>
-          <div className="sticky top-13 z-19 border-b border-line bg-background/95 pb-1.5 backdrop-blur lg:hidden short:static short:z-auto">
+          <div className="sticky top-13 z-19 border-b border-line bg-background/95 pb-1.5 backdrop-blur lg:hidden print:hidden short:static short:z-auto">
             <TeamNav teamId={t.id} variant="bar" />
           </div>
           <main id="main" className="w-full max-w-[1240px] flex-1 space-y-10 px-4 py-6 sm:px-6 lg:px-16 lg:py-8">

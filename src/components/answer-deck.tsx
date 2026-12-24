@@ -47,7 +47,13 @@ const HOLD_LINK_MS = 2000;
 const LAND_MS = 240;
 const EASE = "cubic-bezier(0.3, 0.7, 0.2, 1)";
 
-/** Cards further back than this hide exactly behind the last visible edge. */
+/** Going to the back: up and out, then down behind the others. */
+const TO_BACK_MS = 480;
+const OUT = 0.45;
+/** Spreading the cards out, and stacking them again. */
+const GLIDE_MS = 380;
+
+/** Cards further back than this are exactly behind the last visible edge, so they aren't drawn. */
 const VISIBLE_BEHIND = 2;
 const stacked = (depth: number) => {
   const d = Math.min(depth, VISIBLE_BEHIND);
@@ -248,17 +254,17 @@ export function AnswerDeck({
     if (reducedMotion()) return;
     for (const el of items) {
       if (el.dataset.card === from.toBack) {
-        // Up and out, then down behind the others.
-        const { transform, zIndex } = el.style;
         el.animate(
           [
-            { transform: "none", zIndex: 50, easing: "cubic-bezier(0.3, 0, 0.5, 1)" },
-            { transform: "translateY(-42%) scale(0.92)", zIndex: 50, offset: 0.45 },
-            { transform: "translateY(-42%) scale(0.92)", zIndex, offset: 0.451, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
-            { transform, zIndex },
+            { transform: "none", easing: "cubic-bezier(0.3, 0, 0.5, 1)" },
+            { transform: "translateY(-42%) scale(0.92)", offset: OUT, easing: "cubic-bezier(0.4, 0, 0.2, 1)" },
+            { transform: el.style.transform },
           ],
-          { duration: 480 },
+          TO_BACK_MS,
         );
+        // On their own, because browsers only run movement without the page if nothing else is in it.
+        el.animate({ zIndex: [50, 50] }, TO_BACK_MS * OUT);
+        el.animate({ visibility: ["visible", "visible"] }, TO_BACK_MS);
       } else if (!from.toBack) {
         const was = from.rects.get(el.dataset.card!);
         if (!was) continue;
@@ -270,8 +276,9 @@ export function AnswerDeck({
             { translate: `${dx}px ${was.bottom - now.bottom}px`, scale: was.width / now.width },
             { translate: "0 0", scale: 1 },
           ],
-          { duration: 380, easing: EASE },
+          { duration: GLIDE_MS, easing: EASE },
         );
+        el.animate({ visibility: ["visible", "visible"] }, GLIDE_MS);
       }
     }
   }, [front, expanded]);
@@ -463,7 +470,12 @@ export function AnswerDeck({
                 tabIndex={-1}
                 inert={!expanded && !isFront}
                 aria-labelledby={`date-${c.id}`}
-                style={{ transform: expanded ? "none" : stacked(depth), zIndex: order.length - depth, transitionTimingFunction: EASE }}
+                style={{
+                  transform: expanded ? "none" : stacked(depth),
+                  zIndex: order.length - depth,
+                  visibility: expanded || depth <= VISIBLE_BEHIND ? undefined : "hidden",
+                  transitionTimingFunction: EASE,
+                }}
                 className={cn(
                   "flex origin-bottom scroll-mt-4 flex-col rounded-2xl border border-line bg-card p-5 transition-transform duration-300 outline-none motion-reduce:transition-none",
                   !expanded && "[grid-area:1/1]",
