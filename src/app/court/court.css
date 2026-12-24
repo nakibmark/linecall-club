@@ -223,11 +223,29 @@
 .court-grit {
   position: absolute;
   inset: 0;
-  background: url("./grit.svg") 0 0 / 240px 240px;
   opacity: 0.13;
 }
-.court-line {
-  background: url("./line.svg") 0 0 / 100% 1200px;
+/*
+ * Safari draws the filters in an SVG at one dot per CSS pixel, which is blurry
+ * on a Retina screen. So both textures are laid out at twice their size and
+ * then scaled down, which looks the same everywhere else.
+ */
+.court-grit::before,
+.court-line::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 200%;
+  height: 200%;
+  transform: scale(0.5);
+  transform-origin: 0 0;
+}
+.court-grit::before {
+  background: url("./grit.svg") 0 0 / 480px 480px;
+}
+.court-line::before {
+  background: url("./line.svg") 0 0 / 100% 2400px;
 }
 
 /*
