@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "./db";
+import { resendReply } from "./resend";
 import type { DB } from "@/db";
 import { delivery, lineupNotice, lineupSlot, membership, person } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -128,9 +129,7 @@ describe("lineup notices", () => {
     const { m, slots } = await published();
     emailOnlyProduction();
     const failing = seed.players.find((p) => Object.values(slots).includes(p.id))!;
-    fetchMock.mockImplementation(async (_url, init) =>
-      JSON.parse(String(init?.body)).to === failing.email ? status(422) : ok({ id: crypto.randomUUID() }),
-    );
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init, (e) => e.to === failing.email && "Invalid `to` field"));
     const res = await publishLineup(db, m.id, slots, now);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
@@ -176,9 +175,7 @@ describe("lineup notices", () => {
     const { m, slots } = await published();
     emailOnlyProduction();
     const leaving = seed.players.find((p) => Object.values(slots).includes(p.id))!;
-    fetchMock.mockImplementation(async (_url, init) =>
-      JSON.parse(String(init?.body)).to === leaving.email ? status(422) : ok({ id: crypto.randomUUID() }),
-    );
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init, (e) => e.to === leaving.email && "Invalid `to` field"));
     const res = await publishLineup(db, m.id, slots, now);
     if (!res.ok) throw new Error("publish failed");
     await db.update(membership).set({ active: false })

@@ -22,8 +22,8 @@ import {
 } from "@/db/schema";
 import { eventOnTeam } from "./guards";
 import { eventLine, eventName, eventTimesError } from "./events";
-import { issueToken, responseUrl, settingsOf } from "./availability";
-import { notifyPerson } from "./messaging/notify";
+import { claimAsks, issueTokens, responseUrl, settingsOf } from "./availability";
+import { notifyAll, type Outgoing } from "./messaging/notify";
 import type { Outcome } from "./messaging/outcomes";
 import { inTz, shortWhen } from "./time";
 import { format } from "date-fns";
@@ -300,8 +300,6 @@ async function sendScheduleNotices(
   recipients: AffectedRecipient[],
   now: Date,
 ): Promise<{ notified: number; outcomes: Outcome[] }> {
-  const outcomes: Outcome[] = [];
-  let notified = 0;
   const tz = t.timezone;
   const oldWhen = timeRange(before, tz);
   const newWhen = timeRange(after, tz);
@@ -312,27 +310,29 @@ async function sendScheduleNotices(
     after.startsAt > now &&
     after.startsAt.getTime() <= now.getTime() + s.askDaysAhead * DAY;
 
-  for (const rec of recipients) {
-    const { person: p, answer, slot } = rec;
+  // A cancellation has nothing left to answer.
+  const expiresAt = new Date(Math.max(after.startsAt.getTime(), now.getTime()) + 2 * DAY);
+  const links = analysis.change === "cancelled" ? [] : await issueTokens(db, recipients.map(({ person: p, slot }) =>
+    slot
+      ? { kind: "lineup", personId: p.id, teamId: t.id, matchId: after.id, expiresAt }
+      : { kind: "availability", personId: p.id, teamId: t.id, expiresAt },
+  ));
+
+  function compose({ person: p, answer, slot }: AffectedRecipient, link: string | undefined): Omit<Outgoing, "at"> {
     const first = p.name.split(" ")[0];
     const partner = slot?.partnerName ? ` with ${slot.partnerName}` : "";
-
-    let res: Awaited<ReturnType<typeof notifyPerson>>;
-
-    if (analysis.change === "cancelled") {
-      const where = whereLabel(before);
+    if (link === undefined) {
       const lineNote = slot ? `\n\nYou were scheduled to play ${slot.line}${partner}.` : "";
-      res = await notifyPerson(db, p, {
+      return {
         kind: "other",
-        teamId: t.id,
-        at: now,
         sms: `Line Call Club (${t.name}): cancelled — ${oldWhen} ${eventLine(before)}.`,
         subject: `Cancelled: ${oldWhen} ${eventName(before)}`,
-        email: `Hi ${first},\n\n${eventLine(before)} on ${oldWhen}${where} has been cancelled.${lineNote}\n`,
-      });
-    } else if (analysis.change === "rescheduled" || analysis.change === "reopened") {
+        email: `Hi ${first},\n\n${eventLine(before)} on ${oldWhen}${whereLabel(before)} has been cancelled.${lineNote}\n`,
+      };
+    }
+    const url = responseUrl(link);
+    if (analysis.change === "rescheduled" || analysis.change === "reopened") {
       const where = whereLabel(after);
-      const tokenExpires = new Date(Math.max(after.startsAt.getTime(), now.getTime()) + 2 * DAY);
       const intro =
         analysis.change === "reopened"
           ? `${eventLine(after)} is back on for ${newWhen}${where}.`
@@ -344,18 +344,8 @@ async function sendScheduleNotices(
       const subjectPrefix = analysis.change === "reopened" ? "Back on the schedule" : "Rescheduled";
 
       if (slot) {
-        const token = await issueToken(db, {
+        return {
           kind: "lineup",
-          personId: p.id,
-          teamId: t.id,
-          matchId: after.id,
-          expiresAt: tokenExpires,
-        });
-        const url = responseUrl(token);
-        res = await notifyPerson(db, p, {
-          kind: "lineup",
-          teamId: t.id,
-          at: now,
           context: { type: "lineup", matchIds: [after.id] },
           sms: `Line Call Club (${t.name}): ${smsIntro} You're on ${slot.line}${partner} — reply Y to re-confirm or N if you can't make it: ${url}`,
           subject: `${subjectPrefix}: ${newWhen} ${eventName(after)} (${slot.line})`,
@@ -364,76 +354,49 @@ async function sendScheduleNotices(
             `You're on ${slot.line}${partner}. Please re-confirm for the updated schedule:\n\n` +
             `Confirm: ${url}?a=yes\n` +
             `Can't make it: ${url}?a=no\n`,
-        });
-      } else {
-        const token = await issueToken(db, {
-          kind: "availability",
-          personId: p.id,
-          teamId: t.id,
-          expiresAt: tokenExpires,
-        });
-        const url = responseUrl(token);
-        const currentNote = answer ? `\n\nYour current answer is ${ANSWER_TEXT[answer]}.` : "";
-        res = await notifyPerson(db, p, {
-          kind: "ask",
-          teamId: t.id,
-          at: now,
-          context: { type: "availability", matchIds: [after.id] },
-          sms: `Line Call Club (${t.name}): ${smsIntro} Reply Y, N or M for the new time, or tap ${url}`,
-          subject: `${subjectPrefix}: ${newWhen} ${eventName(after)}`,
-          email:
-            `Hi ${first},\n\n${intro}${currentNote}\n\n` +
-            `Update your availability: ${url}?m=${after.id}\n`,
-        });
+        };
       }
-    } else {
-      // Location or end-time update (start time unchanged).
-      const details: string[] = [];
-      if (analysis.locationChanged) {
-        details.push(`Location is now ${locationDisplay(after)}`);
-      }
-      if (analysis.endChanged) {
-        details.push(`time is now ${newWhen}`);
-      }
-      const changeText = details.join("; ");
-      const tokenExpires = new Date(Math.max(after.startsAt.getTime(), now.getTime()) + 2 * DAY);
-      const token = await issueToken(
-        db,
-        slot
-          ? { kind: "lineup", personId: p.id, teamId: t.id, matchId: after.id, expiresAt: tokenExpires }
-          : { kind: "availability", personId: p.id, teamId: t.id, expiresAt: tokenExpires },
-      );
-      const url = responseUrl(token);
-      const linkLine = slot
-        ? `View or update your confirmation: ${url}`
-        : `Update your availability if needed: ${url}?m=${after.id}`;
-      res = await notifyPerson(db, p, {
-        kind: "other",
-        teamId: t.id,
-        at: now,
-        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. ${url}`,
-        subject: `Schedule update: ${newWhen} ${eventName(after)}`,
-        email: `Hi ${first},\n\n${eventLine(after)} on ${newWhen} has been updated: ${changeText}.\n\n${linkLine}\n`,
-      });
+      const currentNote = answer ? `\n\nYour current answer is ${ANSWER_TEXT[answer]}.` : "";
+      return {
+        kind: "ask",
+        context: { type: "availability", matchIds: [after.id] },
+        sms: `Line Call Club (${t.name}): ${smsIntro} Reply Y, N or M for the new time, or tap ${url}`,
+        subject: `${subjectPrefix}: ${newWhen} ${eventName(after)}`,
+        email:
+          `Hi ${first},\n\n${intro}${currentNote}\n\n` +
+          `Update your availability: ${url}?m=${after.id}\n`,
+      };
     }
-
-    const status: Outcome = res?.status ?? "failed";
-    outcomes.push(status);
-    if (status === "sent" || status === "outbox") {
-      notified++;
-      // If a rescheduled/reopened event is already inside the ask window and the
-      // player hasn't answered yet, start a fresh reminder clock from now so
-      // they aren't double-asked by the next scheduler run.
-      if (reAskInWindow && answer === null && !slot) {
-        await db
-          .insert(availabilityRequest)
-          .values({ matchId: after.id, personId: p.id, sentAt: now })
-          .onConflictDoNothing();
-      }
+    // Location or end-time update (start time unchanged).
+    const details: string[] = [];
+    if (analysis.locationChanged) {
+      details.push(`Location is now ${locationDisplay(after)}`);
     }
+    if (analysis.endChanged) {
+      details.push(`time is now ${newWhen}`);
+    }
+    const changeText = details.join("; ");
+    const linkLine = slot
+      ? `View or update your confirmation: ${url}`
+      : `Update your availability if needed: ${url}?m=${after.id}`;
+    return {
+      kind: "other",
+      sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. ${url}`,
+      subject: `Schedule update: ${newWhen} ${eventName(after)}`,
+      email: `Hi ${first},\n\n${eventLine(after)} on ${newWhen} has been updated: ${changeText}.\n\n${linkLine}\n`,
+    };
   }
 
-  return { notified, outcomes };
+  const sent = await notifyAll(db, t.id, recipients.map((r, i) => ({ person: r.person, msg: { ...compose(r, links[i]), at: now } })));
+  const outcomes = sent.map((r): Outcome => r?.status ?? "failed");
+  const told = recipients.filter((_, i) => outcomes[i] === "sent" || outcomes[i] === "outbox");
+  // If a rescheduled/reopened event is already inside the ask window and the
+  // player hasn't answered yet, start a fresh reminder clock from now so
+  // they aren't double-asked by the next scheduler run.
+  if (reAskInWindow) {
+    await claimAsks(db, told.filter((r) => r.answer === null && !r.slot).map((r) => ({ matchId: after.id, personId: r.person.id })), now);
+  }
+  return { notified: told.length, outcomes };
 }
 
 /**

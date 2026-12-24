@@ -18,7 +18,7 @@ import { ymd } from "./time";
  * Isolation: each visitor is a new made-up person (person.demo) who captains
  * only their own new team (team.demo), so the normal team-scoped checks keep
  * them out of every real team. Messages for demo teams never reach Twilio or
- * Resend (see notifyPerson). Demo people are never matched to real people by
+ * Resend (see notifyAll). Demo people are never matched to real people by
  * phone or email. `npm run demo:wipe` deletes all of it.
  */
 
