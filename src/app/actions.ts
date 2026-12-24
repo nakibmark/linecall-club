@@ -345,7 +345,9 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
   if (!rating.success) return { error: "Choose a valid NTRP rating", field: "ntrp" };
   const utr = Number(str(fd, "utr"));
   const phoneRaw = str(fd, "phone");
+  // Both decide who can open the team. A form left open may hold older ones, so only a change made in it counts.
   const role = str(fd, "role");
+  const active = fd.get("active") === "on";
   const prefers = str(fd, "prefers");
   const eligibilityRaw = str(fd, "eligibilityStatus");
   const eligibilityParsed = eligibilityRaw ? eligibilityStatusSchema.safeParse(eligibilityRaw) : null;
@@ -361,12 +363,12 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
     ...rating.data,
     utr: str(fd, "utr") && Number.isFinite(utr) && utr > 0 && utr <= 16.5 ? utr : null,
   }, {
-    role: role === "captain" || role === "co-captain" ? role : "player",
+    role: str(fd, "roleWas") === role ? undefined : role === "captain" || role === "co-captain" ? role : "player",
     prefers: prefers === "singles" || prefers === "doubles" ? prefers : "either",
     ustaExpires: str(fd, "ustaExpires") || null,
     onTennisLink: fd.get("onTennisLink") === "on",
     eligibilityStatus: eligibilityParsed ? eligibilityParsed.data : undefined,
-    active: fd.get("active") === "on",
+    active: str(fd, "activeWas") === (active ? "on" : "off") ? undefined : active,
     statusNote: str(fd, "statusNote") || null,
   });
   if ("error" in result) return result;

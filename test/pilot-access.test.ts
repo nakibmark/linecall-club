@@ -116,6 +116,25 @@ describe("roster contacts", () => {
     expect((await get(captain.id)).email).toBe(captain.email);
   });
 
+  it("changes a player's access only when the captain did, even from a form that was open before", async () => {
+    const { team, players } = await seedNct(db);
+    const personId = players[0].id;
+    const mine = and(eq(membership.teamId, team.id), eq(membership.personId, personId));
+    const access = async () => (await db.select({ role: membership.role, active: membership.active, statusNote: membership.statusNote }).from(membership).where(mine))[0];
+    // Opened while they were an active co-captain. Someone has demoted and removed them since.
+    const open = { teamId: team.id, personId, ntrp: "3.0", roleWas: "co-captain", activeWas: "on" };
+    await db.update(membership).set({ role: "player", active: false }).where(mine);
+
+    await updateMemberAction(undefined, form({ ...open, role: "co-captain", active: "on", statusNote: "Back Tuesday" }));
+    expect(await access()).toEqual({ role: "player", active: false, statusNote: "Back Tuesday" });
+    await updateMemberAction(undefined, form({ ...open, role: "captain", active: "on" }));
+    expect(await access()).toMatchObject({ role: "captain", active: false });
+    await updateMemberAction(undefined, form({ ...open, roleWas: "captain", activeWas: "off", role: "captain", active: "on" }));
+    expect(await access()).toMatchObject({ role: "captain", active: true });
+    await updateMemberAction(undefined, form({ ...open, roleWas: "captain", role: "player" }));
+    expect(await access()).toMatchObject({ role: "player", active: false });
+  });
+
   it("rolls back an entire import on a database error", async () => {
     const { team } = await seedNct(db, { players: [] });
     const row = { name: "Test", phone: null, email: null, ntrp: null, ratingType: null };

@@ -181,6 +181,163 @@ it("shows notes a co-captain saved instead of calling the old ones unsaved", asy
   expect(await mine.text()).not.toContain("Not saved yet");
 });
 
+it("keeps a demoted player demoted when another captain saves a status note", async () => {
+  const editFirst = async (w: Window) => {
+    await w.open(`${home}/roster`);
+    await heading(w, "Roster");
+    await tap(w, "Edit profile info");
+  };
+  const waitForDemotion = (w: Window) =>
+    w.until("the player role in the profile", () => document.querySelector("#player-detail")?.textContent?.includes("player · prefers"), undefined);
+
+  await editFirst(theirs);
+  await type(theirs, "#f-role", "co-captain");
+  await tap(theirs, "Save profile");
+  await says(theirs, "Profile saved");
+
+  await mine.open(home);
+  await mine.settle();
+  await type(theirs, "#f-role", "player");
+  await tap(theirs, "Save profile");
+  await waitForDemotion(theirs);
+
+  await tab(mine, "Roster");
+  await heading(mine, "Roster");
+  await waitForDemotion(mine);
+  await mine.settle();
+  await tap(mine, "Edit profile info");
+  await type(mine, "#f-status", "Back Tuesday");
+  await tap(mine, "Save profile");
+  await says(mine, "Profile saved");
+
+  await editFirst(theirs);
+  expect(await field(theirs, "#f-status")).toBe("Back Tuesday");
+  expect(await field(theirs, "#f-role")).toBe("player");
+});
+
+it("shows the first rating a co-captain gave a player, not the lowest on the list", async () => {
+  await mine.open(`${home}/roster`);
+  const unrated = await mine.until("the co-captain", (name) =>
+    [...document.querySelectorAll<HTMLElement>('#main a[href*="player="]')].find((a) => a.innerText.includes(name))?.getAttribute("href"), CAPTAIN_NAME);
+  const profile = String(unrated).split("#")[0];
+  await mine.open(profile);
+  await tap(mine, "Edit profile info");
+  expect(await field(mine, "#f-ntrp")).toBe("");
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+
+  await theirs.open(profile);
+  await tap(theirs, "Edit profile info");
+  await type(theirs, "#f-ntrp", "3.5");
+  await tap(theirs, "Save profile");
+  await says(theirs, "Profile saved");
+
+  await mine.run((to) => (window as unknown as { next: { router: { push(to: string): void } } }).next.router.push(to), profile);
+  await heading(mine, "Roster");
+  await mine.settle();
+  expect(await field(mine, "#f-ntrp")).toBe("3.5");
+});
+
+it("keeps both removals when editing the same lineup through the tab and Overview", async () => {
+  await mine.open(`${home}/lineup`);
+  await heading(mine, "Lineup vs");
+  await mine.settle();
+  await tap(mine, "Edit lineup");
+  await tap(mine, "Remove");
+  await says(mine, "7 of 8 spots filled · Unsaved changes");
+
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await tap(mine, "Open lineup");
+  await says(mine, "7 of 8 spots filled · Unsaved changes");
+  await tap(mine, "Remove");
+  await says(mine, "6 of 8 spots filled · Unsaved changes");
+
+  await tab(mine, "Lineups");
+  await mine.settle();
+  await heading(mine, "Lineup vs");
+  expect(await mine.text()).toContain("6 of 8 spots filled · Unsaved changes");
+
+  // Undo goes back through both, and the other page follows.
+  await tap(mine, "Undo");
+  await says(mine, "7 of 8 spots filled · Unsaved changes");
+  await tap(mine, "Undo");
+  await says(mine, "8 of 8 spots filled · Version");
+  await tap(mine, "Stop editing");
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await tap(mine, "Open lineup");
+  await heading(mine, "Lineup vs");
+  await mine.settle();
+  expect(await mine.text()).toContain("8 of 8 spots filled · Version");
+  expect(await mine.text()).toContain("Edit lineup");
+});
+
+it("shows the default channels a co-captain saved, not the ones it was prefetched with", async () => {
+  const texts = "[name=channels][value=sms]";
+  const ticked = (w: Window) =>
+    w.until("the Text box", (texts) => {
+      const box = [...document.querySelectorAll<HTMLInputElement>(texts)].find((e) => e.checkVisibility());
+      return box && { on: box.checked };
+    }, texts).then((box) => box?.on);
+  await mine.open(home);
+  await mine.settle();
+  await theirs.open(`${home}/communications`);
+  await theirs.settle();
+  const before = await ticked(theirs);
+  await theirs.run((texts) => document.querySelector<HTMLElement>(texts)?.click(), texts);
+  await tap(theirs, "Save default channels");
+  await says(theirs, "Default channels saved");
+
+  await tab(mine, "Messages");
+  await heading(mine, "Messages");
+  await mine.settle();
+  expect(await ticked(mine)).toBe(!before);
+});
+
+it("keeps an unsaved score out of a different match when the last match changes", async () => {
+  const ended = await serveSeason("start", { ended: true });
+  const team = ended.pages.team[0];
+  const score = '[name="score:S1"]';
+  const captain = await browser.window(ended.app.url, ended.demoCookie);
+  const other = await browser.window(ended.app.url, ended.supabase.signedIn());
+  try {
+    await captain.open(`${team}/lineup`);
+    await heading(captain, "Lineup vs Sample Team C");
+    await type(captain, score, "6-0 6-0");
+    await tab(captain, "Overview");
+    await captain.until("Overview", (url) => location.pathname === url, team);
+    await captain.settle();
+
+    await other.open(`${team}/schedule?when=past`);
+    await tap(other, "Edit");
+    await type(other, "[name=status]", "cancelled");
+    await tap(other, "Save changes");
+    await says(other, "Saved");
+
+    await tab(captain, "Lineups");
+    await heading(captain, "Lineup vs Sample Team B");
+    await captain.settle();
+    const previous = `${team}/lineup/${ended.previousMatch.id}`;
+    await other.open(previous);
+    await heading(other, "Lineup vs Sample Team B");
+    const original = await field(other, score);
+    expect(original).not.toBe("6-0 6-0");
+
+    await type(captain, '[name="score:S2"]', "7-5 7-5");
+    await tap(captain, "Save results");
+    await says(captain, "Saved results");
+    await other.open(previous);
+    await other.settle();
+    expect(await field(other, '[name="score:S2"]')).toBe("7-5 7-5");
+    expect(await field(other, score)).toBe(original);
+  } finally {
+    await captain.close();
+    await other.close();
+    await ended.stop();
+  }
+});
+
 it("swaps in a co-captain's change, and keeps lineup edits made on top of it", async () => {
   // Without the published match, the next lineup is one that can just be saved.
   await theirs.open(`${home}/schedule`);

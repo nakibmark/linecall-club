@@ -141,7 +141,8 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
   );
 
   return (
-    <div className="space-y-8">
+    // The Lineups tab moves on to another match by itself. Nothing typed or shown for this one may carry over.
+    <div key={m.id} className="space-y-8">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="text-muted">
@@ -282,7 +283,7 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
       )}
 
       <LineupBuilder
-        key={`${m.id}:${draft?.id ?? ""}`}
+        key={draft?.id ?? ""}
         teamId={teamId}
         matchId={m.id}
         teamName={t.name}

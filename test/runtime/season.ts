@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gt } from "drizzle-orm";
 import { createPgliteDb } from "@/db/pglite";
-import { delivery, lineup, membership, person, session } from "@/db/schema";
+import { delivery, lineup, match, membership, person, session } from "@/db/schema";
 import { createSubscription } from "@/lib/calendar/subscriptions";
 import { createDemoTeam, demoPlayerLink } from "@/lib/demo";
 import { hashToken } from "@/lib/tokens";
@@ -15,11 +16,12 @@ export const DEMO_CAPTAIN_NAME = "Demo Captain";
 export const TEAM_NAME = "Ace Angels";
 
 /** The app serving a mid-season team that both a real captain and a demo captain run. */
-export async function serveSeason(mode: "start" | "dev") {
+export async function serveSeason(mode: "start" | "dev", { ended = false } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
   const data = path.join(dir, "db");
   const db = await createPgliteDb(data);
   const { team, captain, players, matches } = await createDemoTeam(db);
+  if (ended) await db.update(match).set({ status: "cancelled" }).where(gt(match.startsAt, new Date()));
   const [real] = await db.insert(person).values({ name: CAPTAIN_NAME, email: CAPTAIN.email, channel: "email" }).returning();
   await db.insert(membership).values({ teamId: team.id, personId: real.id, role: "captain" });
   await db.insert(session).values({
@@ -56,6 +58,7 @@ export async function serveSeason(mode: "start" | "dev") {
     outsiderCookie: "cc_session=outsider-session",
     playerName: players[0].name,
     lastMatch: matches[2],
+    previousMatch: matches[1],
     timezone: team.timezone,
     pages: {
       team: ["", "/availability", "/communications", "/lineup", `/lineup/${matchId}`, "/roster", "/schedule", "/settings"].map((p) => home + p),

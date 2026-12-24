@@ -23,6 +23,7 @@ import { AnswerBadge, AnswerMark, Badge, ConfirmationBadge, cn } from "@/compone
 import { Menu } from "@/components/menu";
 import { isUndoKey } from "@/components/undo-key";
 import { useUnsavedWarning } from "@/components/unsaved";
+import { useLineupEdits } from "./edits";
 import { PlayerPicker, playerStats } from "./picker";
 import { LineupReview } from "./review";
 
@@ -58,37 +59,15 @@ type Props = {
 
 type Filter = "available" | "all" | "unanswered";
 
-/** Unsaved changes, kept while someone looks at another page. `base` is the saved lineup they were made to. */
-type Unsaved = { base: string; slots: Slots; undo: Slots[]; editing: boolean };
-const unsaved = new Map<string, Unsaved>();
-
 const lineOf = (key: string) => key.replace(/-\d$/, "");
 const slotId = (key: string) => `slot-${key}`;
 
 export function LineupBuilder(p: Props) {
   const initialSlotsKey = JSON.stringify(clean(p.initial));
   const initialKey = `${p.lineupRevision}:${p.draft?.revision ?? 0}:${initialSlotsKey}`;
-  const memory = `${p.teamId}:${p.matchId}:${p.draft?.id ?? ""}`;
-  const [kept] = useState(() => {
-    const k = unsaved.get(memory);
-    return k?.base === initialKey ? k : undefined;
-  });
-  const [slots, setSlots] = useState<Slots>(kept?.slots ?? p.initial);
-  const [undo, setUndo] = useState<Slots[]>(kept?.undo ?? []);
   // A published lineup is locked until the captain chooses to edit it, so a
   // stray drag can't change what players were asked to confirm.
-  const [editing, setEditing] = useState(kept?.editing ?? false);
-  const [seenInitial, setSeenInitial] = useState(initialKey);
-  if (initialKey !== seenInitial) {
-    // A page can open on an older prefetched lineup, so the changes kept above
-    // may belong to the one that has just arrived.
-    const k = unsaved.get(memory);
-    const again = k?.base === initialKey ? k : undefined;
-    setSeenInitial(initialKey);
-    setSlots(again?.slots ?? p.initial);
-    setUndo(again?.undo ?? []);
-    setEditing(again?.editing ?? false);
-  }
+  const { slots, undo, editing, edit } = useLineupEdits(`${p.teamId}:${p.matchId}:${p.draft?.id ?? ""}`, initialKey, p.initial);
   const sent = !!p.published && !p.draft;
   const frozen = p.locked || (sent && !editing);
   const [picked, setPicked] = useState<string | null>(null);
@@ -117,10 +96,6 @@ export function LineupBuilder(p: Props) {
   const pickedPlayer = picked ? byId.get(picked) : undefined;
 
   useUnsavedWarning(dirty);
-  useEffect(() => {
-    if (dirty) unsaved.set(memory, { base: initialKey, slots, undo, editing });
-    else if (unsaved.get(memory)?.base === initialKey) unsaved.delete(memory);
-  }, [memory, initialKey, dirty, slots, undo, editing]);
 
   const visible = p.players
     .filter((c) => !used.has(c.personId))
@@ -131,8 +106,7 @@ export function LineupBuilder(p: Props) {
   /** Every edit goes through here, so every edit can be undone. */
   function change(next: Slots, what: string) {
     if (frozen || pending) return;
-    setUndo((u) => [...u.slice(-49), slots]);
-    setSlots(next);
+    edit({ slots: next, undo: [...undo.slice(-49), slots] });
     setPicked(null);
     setResult(undefined);
     setAnnounce(what);
@@ -156,8 +130,7 @@ export function LineupBuilder(p: Props) {
   }
   function undoLast() {
     if (frozen || pending || !undo.length) return;
-    setSlots(undo[undo.length - 1]);
-    setUndo(undo.slice(0, -1));
+    edit({ slots: undo[undo.length - 1], undo: undo.slice(0, -1) });
     setPicked(null);
     setResult(undefined);
     setAnnounce("Last change undone");
@@ -271,7 +244,7 @@ export function LineupBuilder(p: Props) {
           </button>
         )}
         {sent && !p.locked && !editing && (
-          <button type="button" className="btn-primary" onClick={() => setEditing(true)}>
+          <button type="button" className="btn-primary" onClick={() => edit({ editing: true })}>
             <Pencil aria-hidden className="h-4 w-4" /> Edit lineup
           </button>
         )}
@@ -280,10 +253,8 @@ export function LineupBuilder(p: Props) {
             type="button"
             className="btn"
             onClick={() => {
-              setSlots(p.initial);
-              setUndo([]);
+              edit(null);
               setPicked(null);
-              setEditing(false);
               setResult(undefined);
               setAnnounce(dirty ? "Changes discarded" : "Editing stopped");
             }}

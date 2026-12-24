@@ -13,7 +13,7 @@ import { cacheLife } from "next/cache";
  *
  * React applies a field's `defaultValue` only once, so a form of saved values
  * would keep the older ones and undo a co-captain's change when saved. Use
- * SavedInput and SavedSelect for those, or don't cache the page (Settings).
+ * the fields in saved-field.tsx for those, or don't cache the page (Settings).
  */
 export function openFromPrefetch() {
   cacheLife({ stale: 60 });
