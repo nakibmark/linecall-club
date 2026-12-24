@@ -1,0 +1,87 @@
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+
+type Prefetch = { path: string; url: string; headers: Record<string, string> };
+
+/** Between two machines only, so not passed on, and not for a test to send again. */
+const HOP = new Set(["host", "connection", "keep-alive", "transfer-encoding", "upgrade", "accept-encoding"]);
+const SIGN_IN = "/__sign-in";
+
+let gates = 0;
+
+/**
+ * Stands between one browser window and the app: it signs the window in, and
+ * can hold back its requests. Every browser can be watched this way, while
+ * their own ways to do it differ and Safari has none. The window gets a host
+ * name of its own, so its cookies and storage aren't shared with the others.
+ */
+export async function openGate(app: string, cookie: string) {
+  // While holding, requests that open a page wait, or the ones that save something. The rest go through.
+  let holding: "open" | "action" | null = null;
+  const held: (() => void)[] = [];
+  let opened = 0;
+  let prefetched: Prefetch[] = [];
+
+  const server = createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === SIGN_IN) {
+      res.setHeader("set-cookie", cookie.split("; ").filter(Boolean).map((pair) => `${pair}; Path=/`));
+      res.setHeader("content-type", "text/html");
+      res.end("<!doctype html><title>Signed in</title>");
+      return;
+    }
+    const isAction = "next-action" in req.headers;
+    const rsc = "rsc" in req.headers && !isAction;
+    const opens = rsc && !("next-router-prefetch" in req.headers);
+    if (opens) opened++;
+    else if (rsc) {
+      // Without the cookie, so a test can ask for the same thing as someone else.
+      const headers = Object.entries(req.headers).flatMap(([name, value]) => (typeof value === "string" && name !== "cookie" && !HOP.has(name) ? [[name, value]] : []));
+      prefetched.push({ path: url.split("?")[0], url: app + url, headers: Object.fromEntries(headers) });
+    }
+    const forward = () => {
+      const passed = request(app + url, { method: req.method, headers: req.headers }, (answer) => {
+        const headers = { ...answer.headers };
+        // Safari keeps no Secure cookies here, and won't clear them either. In production everything is HTTPS.
+        if (headers["set-cookie"]) headers["set-cookie"] = headers["set-cookie"].map((c) => c.replace(/; *secure/i, ""));
+        res.writeHead(answer.statusCode ?? 502, headers);
+        answer.pipe(res);
+      });
+      passed.on("error", () => res.destroy());
+      res.on("close", () => passed.destroy());
+      req.pipe(passed);
+    };
+    if ((holding === "open" && opens) || (holding === "action" && isAction)) held.push(forward);
+    else forward();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
+  const { port } = server.address() as AddressInfo;
+  const origin = `http://w${++gates}.localhost:${port}`;
+
+  return {
+    origin,
+    signIn: origin + SIGN_IN,
+    /** Page opens and prefetches so far. */
+    seen: () => opened + prefetched.length,
+    hold(kind: "open" | "action" = "open") {
+      holding = kind;
+    },
+    release() {
+      holding = null;
+      for (const forward of held.splice(0)) forward();
+    },
+    /** Lets only the request held longest through, and keeps holding. */
+    releaseOldest() {
+      held.shift()?.();
+    },
+    held: () => held.length,
+    /** What was prefetched since the last call. */
+    takePrefetched: () => prefetched.splice(0),
+    async close() {
+      held.length = 0;
+      prefetched = [];
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}

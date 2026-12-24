@@ -1,7 +1,7 @@
 "use client";
 
 import { type ComponentProps, useContext, useLayoutEffect, useRef } from "react";
-import { SaveStatus } from "./forms";
+import { recheck, SaveStatus } from "./forms";
 
 /**
  * Fields that start from a saved value and follow it until someone edits them.
@@ -29,7 +29,10 @@ function useSaved<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaE
     }
     const unedited = save === "saved" ? (sent.current ?? last.current) : last.current;
     // A half-typed date reads as empty, so `badInput` is the only sign of it.
-    if (el[holds] === unedited && !el.validity.badInput) el[holds] = saved;
+    if (el[holds] === unedited && !el.validity.badInput) {
+      el[holds] = saved;
+      recheck(el);
+    }
     last.current = saved;
     sent.current = undefined;
   }, [holds, saved, save]);

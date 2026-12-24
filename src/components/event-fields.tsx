@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { defaultEventEnd } from "@/lib/events";
 import { fromLocalInput, toLocalInput } from "@/lib/time";
 import type { EventKind, MatchStage } from "@/db/schema";
+import { recheck } from "./forms";
 import { SavedInput, SavedSelect } from "./saved-field";
 
 const KINDS: { value: EventKind; label: string }[] = [
@@ -73,6 +74,7 @@ export function EventFields({ d, idPrefix, timezone }: { d: EventDefaults; idPre
     if (!(start instanceof HTMLInputElement) || !(end instanceof HTMLInputElement)) return;
     if (end.value && end.value !== filledEnd.current && end.value !== suggestedEnd(d.kind, saved.startsAt, timezone)) return;
     end.value = filledEnd.current = suggestedEnd(type, start.value, timezone);
+    recheck(end);
   }
 
   // The other type's fields stay in the form, hidden and not sent, so switching back finds what was typed.
