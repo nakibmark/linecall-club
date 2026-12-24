@@ -139,6 +139,13 @@ export async function openBrowser() {
         until,
         /** What the page (not the frame around it) shows. */
         text,
+        /** Presses these keys, for what setting a field's value can't do. */
+        async press(keys: string) {
+          for (const key of keys) {
+            await page("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
+            await page("Input.dispatchKeyEvent", { type: "keyUp", key });
+          }
+        },
         async open(url: string) {
           await page("Page.navigate", { url: origin + url });
           await until(`${url} to load`, () => document.readyState === "complete" && !!document.querySelector("#main h1"), undefined);

@@ -28,7 +28,8 @@ function useSaved<T extends HTMLInputElement | HTMLSelectElement, K extends keyo
       return;
     }
     const unedited = save === "saved" ? (sent.current ?? last.current) : last.current;
-    if (el[holds] === unedited) el[holds] = saved;
+    // A half-typed date reads as empty, so `badInput` is the only sign of it.
+    if (el[holds] === unedited && !el.validity.badInput) el[holds] = saved;
     last.current = saved;
     sent.current = undefined;
   }, [holds, saved, save]);

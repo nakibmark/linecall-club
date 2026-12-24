@@ -59,6 +59,7 @@ export async function serveSeason(mode: "start" | "dev", { ended = false } = {})
     playerName: players[0].name,
     lastMatch: matches[2],
     previousMatch: matches[1],
+    laterMatch: matches[5],
     timezone: team.timezone,
     pages: {
       team: ["", "/availability", "/communications", "/lineup", `/lineup/${matchId}`, "/roster", "/schedule", "/settings"].map((p) => home + p),

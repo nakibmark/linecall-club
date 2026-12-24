@@ -414,12 +414,22 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   if ("error" in fields) return fields;
   const times = eventTimesError(startsAt, fields.endsAt);
   if (times) return { error: times, field: "endsAt" };
-  const r = await updateEvent(db, teamId, str(fd, "matchId"), {
-    ...fields,
-    startsAt,
-    status: status === "cancelled" || status === "played" ? status : "scheduled",
-  });
-  if (!r.ok) return { error: r.error };
+  const r = await updateEvent(
+    db,
+    teamId,
+    str(fd, "matchId"),
+    {
+      ...fields,
+      startsAt,
+      status: status === "cancelled" || status === "played" ? status : "scheduled",
+    },
+    { expectedVersion: str(fd, "eventVersion") },
+  );
+  if (!r.ok) {
+    // Bring in what changed, so the captain can decide what to do about it.
+    if (r.stale) revalidatePath(`/teams/${teamId}`, "layout");
+    return { error: r.error };
+  }
   revalidatePath(`/teams/${teamId}`, "layout");
   const summary = deliverySummary(r.outcomes);
   if (!summary) return { message: "Saved." };
@@ -489,8 +499,11 @@ export async function deleteMatchAction(_: FormState, fd: FormData): Promise<For
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const db = await getDb();
-  const r = await deleteEvent(db, teamId, str(fd, "matchId"));
-  if (!r.ok) return { error: r.error };
+  const r = await deleteEvent(db, teamId, str(fd, "matchId"), { expectedVersion: str(fd, "eventVersion") });
+  if (!r.ok) {
+    if (r.stale) revalidatePath(`/teams/${teamId}`, "layout");
+    return { error: r.error };
+  }
   revalidatePath(`/teams/${teamId}`, "layout");
   redirect(`/teams/${teamId}/schedule`);
 }
