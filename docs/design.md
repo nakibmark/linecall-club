@@ -36,7 +36,7 @@ Quiet is the default. The other themes are the courts of the four majors and the
 
 A court theme also shows the court from above, unless the person checks **Disable whimsy** in Preferences (`person.whimsy`, on by default). `courtOf(user)` in `src/lib/preferences.ts` gives the court to draw, or null for Quiet, signed-out visitors and anyone who turned it off, and they get the theme exactly as described above. The rules for the court:
 
-- **It has three places.** The next match on Overview, the top of a player's card and the theme previews. Pages people work in (Schedule, Availability, Lineups, Roster, Messages) only get the ball in the sidebar and the scorecard numbers under it.
+- **It has three places.** The next match on Overview, the top of a player's card and the theme previews. Pages people work in (Schedule, Availability, Lineups, Roster, Messages) usually only get the ball in the sidebar and the scorecard numbers under it. The Paris cat also slips off court after dark to peek out from Everyone's answers and nap at the foot of team Settings. Disable whimsy hides her there too.
 - **The page stays white, or near black in dark mode.** Don't tint backgrounds. Color comes from the court itself and from the controls.
 - **Flat, not glossy.** Painted lines, grit and one hard shadow by day or four under the lights. No shading, gloss, bevels or glass.
 - **The ball makes the call.** On a player's card it lands in for Yes, on the line for If needed and out for No. The chosen answer still says so on its own, with a check on Yes, a cross on No and just the fill on If needed because its words are longer, so the court is hidden from screen readers.

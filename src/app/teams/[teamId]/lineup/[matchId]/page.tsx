@@ -14,12 +14,14 @@ import { deliverySummary } from "@/lib/messaging/outcomes";
 import { availableSubs, settingsOf } from "@/lib/availability";
 import { getEvents, getTeamStats } from "@/lib/team-data";
 import { teamPageTitle } from "@/lib/page-title";
+import { courtOf } from "@/lib/preferences";
 import { headToHead, matchOutcome } from "@/lib/stats";
 import { inTz, longWhen, scheduleWindowWarning, shortWhen, ymd } from "@/lib/time";
 import { formatNtrp } from "@/lib/usta";
 import type { Slots } from "@/lib/lineup";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerBadge, cn } from "@/components/kit";
+import { ParisCat } from "@/components/paris-cat";
 import { ScrollableTable } from "@/components/scrollable-table";
 import { deleteDraftAction, retryLineupNoticesAction, saveResultsAction } from "@/app/actions";
 import { LineupBuilder } from "./builder";
@@ -42,7 +44,7 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
   // page's data from streaming.
-  await captainOrRedirect(teamId);
+  const user = await captainOrRedirect(teamId);
   const sp = await searchParams;
   const db = await getDb();
   const ctx = await loadMatchContext(db, matchId);
@@ -282,7 +284,10 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
             </li>
           ))}
         </ul>
-        <Link href={`/teams/${teamId}/availability?event=${m.id}`} className="text-sm underline underline-offset-4">Follow up on availability</Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/teams/${teamId}/availability?event=${m.id}`} className="text-sm underline underline-offset-4">Follow up on availability</Link>
+          <ParisCat court={courtOf(user)} pose="peek" />
+        </div>
         </div>
       </details>
 

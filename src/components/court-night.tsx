@@ -1,3 +1,5 @@
+import { CatFace } from "./paris-cat";
+
 export type CourtView = { small: boolean; phone: boolean };
 
 /*
@@ -31,22 +33,21 @@ export function Cat(view: CourtView) {
           <path d="M-5-2.4h.1M-2-5.4h.1M2-5.4h.1M5-2.4h.1" stroke="#2a0c04" strokeWidth="3" strokeLinecap="round" />
         </g>
       ))}
-      <path transform="translate(4 6)" d="M-20-8Q-4-24 14-18Q34-10 31 8Q26 24 4 22Q-18 22-24 8Z" opacity=".34" />
-      <path d="M24 6Q46 14 44-6Q42-20 30-19" fill="none" stroke="#16131a" strokeWidth="7.5" strokeLinecap="round" />
-      <path d="M-14-10Q2-22 17-16Q33-8 29 8Q22 20 2 18Q-14 16-18 6Z" fill="#16131a" />
-      <path d="M-14 12Q-26 17-32 14M-15-9Q-26-15-33-10" fill="none" stroke="#16131a" strokeWidth="7" strokeLinecap="round" />
-      <path d="M-6-15Q8-18 20-10M-4 14Q10 17 22 8" fill="none" stroke="#4a4353" strokeWidth="1.8" strokeLinecap="round" />
-      <path d="M-31-12Q-34-24-24-22L-15-16Q-7-9-8 1Q-8 11-16 15L-25 20Q-34 21-31 9Q-34-1-31-12Z" fill="#211d27" />
-      <path d="M-29-18L-22-17L-27-11ZM-29 15L-22 13L-27 8Z" fill="#8d5a66" />
-      <path d="M-23-10Q-14-11-15-3Q-23-2-23-10ZM-23 8Q-14 9-15 1Q-23 0-23 8Z" fill="#ffdc4a" />
-      <path d="M-21-8.4L-17-4.6M-21 6.4L-17 2.6" stroke="#16131a" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M-28-1L-25-3V1Z" fill="#e58c93" />
-      <g transform="translate(-51 2) rotate(82)">
-        <path transform="translate(3 6)" d="M-21 9Q-17-13 0-13T21 9Q15 11 11 5Q6-1 0-1T-11 5Q-15 11-21 9Z" opacity=".34" />
+      <ellipse cx="1" cy="10" rx="37" ry="20" opacity=".34" />
+      <path d="M22 10C49 19 56-21 39-23Q30-24 30-15" fill="none" stroke="#16131a" strokeWidth="8" strokeLinecap="round" />
+      <ellipse cx="8" cy="3" rx="23" ry="19" fill="#16131a" />
+      <path d="M5-12Q20-14 26-2" fill="none" stroke="#4a4353" strokeWidth="2" strokeLinecap="round" />
+      <path d="M-29 5Q-37 8-36 18M-2 9Q2 13-2 20" fill="none" stroke="#16131a" strokeWidth="11" strokeLinecap="round" />
+      <g transform="translate(-18 -4) rotate(-8)">
+        <CatFace pose="court" />
+      </g>
+      <g transform="translate(-19 24) rotate(6)">
+        <path transform="translate(2 4)" d="M-21 9Q-17-13 0-13T21 9Q15 11 11 5Q6-1 0-1T-11 5Q-15 11-21 9Z" opacity=".34" />
         <path d="M-21 9Q-17-13 0-13T21 9Q15 11 11 5Q6-1 0-1T-11 5Q-15 11-21 9Z" fill="#e09a45" />
         <path d="M-17-4L-10 4M-9-11L-5 0M9-11L5 0M17-4L10 4" stroke="#a55f21" strokeWidth="2.4" strokeLinecap="round" />
         <path d="M-13-6Q-11-9-8-10M-3-11H3M10-9Q13-7 14-4" fill="none" stroke="#ffd28a" strokeWidth="2.2" strokeLinecap="round" />
-        <path d="M-27 3h.1M-22-12h.1M27 14h.1M6 14h.1" stroke="#ffd28a" strokeWidth="2.6" strokeLinecap="round" />
+        <path d="M-27 3h.1M-31-2h.1M27 9h.1M6 11h.1" stroke="#ffd28a" strokeWidth="2.6" strokeLinecap="round" />
+        <path d="M-17-5h.1M17-5h.1" stroke="#211d27" strokeWidth="11" strokeLinecap="round" />
       </g>
     </g>
   );
