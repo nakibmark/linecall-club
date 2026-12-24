@@ -217,7 +217,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
           )}
         </section>
       ) : (
-        <div className="grid grid-cols-1 gap-12 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-12 @min-[63rem]/team:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <section aria-labelledby="list-h" className="space-y-3">
             <h2 id="list-h" className="sr-only">Messages</h2>
             {shown.length ? (

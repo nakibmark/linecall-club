@@ -274,23 +274,23 @@ function EventRow({
   const answerDetail = [c.none ? `${c.none} no answer` : null, c.no ? `${c.no} out` : null].filter(Boolean).join(", ");
   return (
     <li id={`e-${e.id}`} className={cn("border-b border-line", e.status === "cancelled" && "text-muted")}>
-      <div className="flex items-start gap-4 py-4 @min-[56rem]:grid @min-[56rem]:grid-cols-[3.5rem_minmax(0,1fr)_8.5rem_7.5rem_18rem] @min-[56rem]:items-center @min-[56rem]:gap-x-5">
-        <div className="w-11 shrink-0 pt-0.5 text-center @min-[56rem]:w-auto">
+      <div className="flex items-start gap-4 py-4 @min-[55rem]:grid @min-[55rem]:grid-cols-[3.5rem_minmax(0,1fr)_8.5rem_7.5rem_18rem] @min-[55rem]:items-center @min-[55rem]:gap-x-5">
+        <div className="w-11 shrink-0 pt-0.5 text-center @min-[55rem]:w-auto">
           <div className="text-[11px] font-medium text-muted">{format(start, "MMM")}</div>
           <div className="font-display text-2xl leading-none font-medium">{format(start, "d")}</div>
           <div className="mt-0.5 text-[11px] text-muted">{format(start, "EEE")}</div>
         </div>
-        <div className="min-w-0 flex-1 @min-[56rem]:contents">
+        <div className="min-w-0 flex-1 @min-[55rem]:contents">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-              <div className={cn("min-w-0 font-semibold @min-[56rem]:font-medium", e.status === "cancelled" && "line-through")}>
+              <div className={cn("min-w-0 font-semibold @min-[55rem]:font-medium", e.status === "cancelled" && "line-through")}>
                 {eventName(e)}
                 {e.kind === "match" && e.stage !== "local" && <span className="font-normal text-muted"> · {STAGE_LABEL[e.stage]}</span>}
                 {e.kind !== "match" && e.title && <span className="font-normal text-muted"> · {KIND_LABEL[e.kind]}</span>}
                 {e.status !== "scheduled" && <span className={cn("ml-2 text-sm font-normal", e.status === "cancelled" ? "text-no" : "text-muted")}>{e.status === "cancelled" ? "Cancelled" : "Played"}</span>}
               </div>
               {lineupText && (
-                <span className={cn("text-xs @min-[56rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
+                <span className={cn("text-xs @min-[55rem]:hidden", lineupText === "Lineup set" ? "font-medium text-foreground" : "text-muted")}>
                   {lineupText}
                 </span>
               )}
@@ -301,21 +301,21 @@ function EventRow({
             </div>
             {warn && <div className="mt-1 text-xs text-no">{warn}</div>}
           </div>
-          <div className="mt-1.5 text-xs @min-[56rem]:mt-0 @min-[56rem]:text-sm">
+          <div className="mt-1.5 text-xs @min-[55rem]:mt-0 @min-[55rem]:text-sm">
             {e.capacity ? (
-              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[56rem]:block">
-                <span className="font-medium @min-[56rem]:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
-                <span className="text-muted @min-[56rem]:block">
-                  <span aria-hidden className="@min-[56rem]:hidden">· </span>
+              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[55rem]:block">
+                <span className="font-medium @min-[55rem]:font-normal">{Math.min(c.yes, e.capacity)} of {e.capacity} spots</span>
+                <span className="text-muted @min-[55rem]:block">
+                  <span aria-hidden className="@min-[55rem]:hidden">· </span>
                   {full ? `Full${c.yes > e.capacity ? `, ${c.yes - e.capacity} waitlisted` : ""}` : `${e.capacity - c.yes} open`}
                 </span>
               </div>
             ) : asked || c.yes || c.no ? (
-              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[56rem]:block">
-                <span className="font-medium @min-[56rem]:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
+              <div className="flex flex-wrap items-baseline gap-x-1.5 @min-[55rem]:block">
+                <span className="font-medium @min-[55rem]:font-normal">{c.yes} yes{e.kind !== "match" ? ` of ${rosterSize}` : ""}</span>
                 {answerDetail && (
-                  <span className="text-muted @min-[56rem]:block">
-                    <span aria-hidden className="@min-[56rem]:hidden">· </span>
+                  <span className="text-muted @min-[55rem]:block">
+                    <span aria-hidden className="@min-[55rem]:hidden">· </span>
                     {answerDetail}
                   </span>
                 )}
@@ -324,8 +324,8 @@ function EventRow({
               <span className="text-muted">Not asked yet</span>
             )}
           </div>
-          <div className={cn("hidden text-sm @min-[56rem]:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
-          <div className="mt-3 flex flex-wrap items-center gap-2 @min-[56rem]:mt-0 @min-[56rem]:justify-end">
+          <div className={cn("hidden text-sm @min-[55rem]:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 @min-[55rem]:mt-0 @min-[55rem]:justify-end">
             {scoreLabel && (
               <Link href={`/teams/${teamId}/lineup/${e.id}#results`} className="btn btn-sm">
                 {scoreLabel}

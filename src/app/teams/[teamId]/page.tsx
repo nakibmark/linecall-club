@@ -180,7 +180,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         </header>
       )}
 
-      <div className="grid max-w-[1112px] grid-cols-1 gap-12 xl:grid-cols-2 xl:gap-14">
+      <div className="grid max-w-[1112px] grid-cols-1 gap-12 @min-[63rem]/team:grid-cols-2 @min-[63rem]/team:gap-14">
         <div className="space-y-10">
           <section aria-labelledby="needs">
             <h2 id="needs" className="h2 mb-2">Needs you</h2>
