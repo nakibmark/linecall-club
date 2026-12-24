@@ -16,8 +16,8 @@ let gates = 0;
  * name of its own, so its cookies and storage aren't shared with the others.
  */
 export async function openGate(app: string, cookie: string) {
-  // While holding, requests that open a page wait, or the ones that save something. The rest go through.
-  let holding: "open" | "action" | null = null;
+  // While holding, requests that open a page wait, or the ones that save something, or scripts. The rest go through.
+  let holding: "open" | "action" | "script" | null = null;
   const held: (() => void)[] = [];
   let opened = 0;
   let prefetched: Prefetch[] = [];
@@ -51,7 +51,7 @@ export async function openGate(app: string, cookie: string) {
       res.on("close", () => passed.destroy());
       req.pipe(passed);
     };
-    if ((holding === "open" && opens) || (holding === "action" && isAction)) held.push(forward);
+    if ((holding === "open" && opens) || (holding === "action" && isAction) || (holding === "script" && url.endsWith(".js"))) held.push(forward);
     else forward();
   });
   await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
@@ -63,7 +63,7 @@ export async function openGate(app: string, cookie: string) {
     signIn: origin + SIGN_IN,
     /** Page opens and prefetches so far. */
     seen: () => opened + prefetched.length,
-    hold(kind: "open" | "action" = "open") {
+    hold(kind: "open" | "action" | "script" = "open") {
       holding = kind;
     },
     release() {

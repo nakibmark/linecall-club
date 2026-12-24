@@ -141,6 +141,16 @@
   --sidebar: color-mix(in srgb, var(--accent) 4%, var(--background));
 }
 
+/* Shows until Fraunces is here, and takes up about the same room, so nothing jumps. */
+@font-face {
+  font-family: "Fraunces Fallback";
+  src: local("Times New Roman");
+  ascent-override: 84.71%;
+  descent-override: 22.09%;
+  line-gap-override: 0%;
+  size-adjust: 115.45%;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -161,7 +171,7 @@
   --color-no-soft: var(--no-soft);
   --color-ball: var(--ball);
   --font-sans: var(--font-public-sans), system-ui, sans-serif;
-  --font-display: var(--font-fraunces), Georgia, serif;
+  --font-display: var(--font-fraunces), var(--font-fraunces-latin-ext), var(--font-fraunces-vietnamese), "Fraunces Fallback", Georgia, serif;
 }
 
 body {
