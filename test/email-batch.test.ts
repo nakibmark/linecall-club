@@ -25,7 +25,7 @@ let db: DB;
 let a: Awaited<ReturnType<typeof seedNct>>;
 
 const fetchMock = vi.fn<typeof fetch>();
-const isText = (url: unknown) => String(url).includes("api.twilio.com");
+const isText = (url: unknown) => new URL(String(url)).hostname === "api.twilio.com";
 const emailCalls = () => fetchMock.mock.calls.filter(([url]) => !isText(url));
 const emails = () => emailCalls().flatMap(([, init]) => emailsIn(init));
 const texts = () => fetchMock.mock.calls.filter(([url]) => isText(url)).map(([, init]) => String((init?.body as URLSearchParams).get("To")));
