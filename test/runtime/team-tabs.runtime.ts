@@ -122,8 +122,12 @@ it("prefetches a team only for its captains, and never into a shared cache", asy
   await mine.open(home);
   await mine.settle();
   const asked = mine.takePrefetched();
-  // Without this, the checks below would pass on nothing.
-  expect(asked.length).toBeGreaterThan(0);
+  // Every tab with players on it, or the checks below would miss some.
+  const tabs = ["/availability", "/communications", "/lineup", "/roster", "/schedule"].map((page) => home + page);
+  await vi.waitFor(() => {
+    asked.push(...mine.takePrefetched());
+    expect(asked.map((request) => request.path)).toEqual(expect.arrayContaining(tabs));
+  }, { timeout: 10_000 });
   // Ask again for exactly what the browser did, as someone else.
   const ask = async (cookie: string) => {
     const found = [];

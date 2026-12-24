@@ -32,13 +32,51 @@ describe("editing an event two captains have open", () => {
   };
   const pickType = (w: Window, kind: string) =>
     w.until(`the type ${kind}`, (kind) => {
-      const el = [...document.querySelectorAll<HTMLInputElement>(`[name=kind][value=${kind}]`)].find((e) => e.closest("form")?.checkVisibility());
+      const el = [...document.querySelectorAll<HTMLElement>(`[name=kind][value=${kind}]`)].find((e) => e.closest("form")?.checkVisibility());
       if (!el || !Object.keys(el).some((k) => k.startsWith("__reactProps"))) return false;
-      if (!el.checked) el.click();
-      // Only once React has applied it, or the fields for this type aren't there yet.
-      return el.checked;
+      el.click();
+      return true;
     }, kind);
   const CONFLICT = "Someone else changed this event while you were editing it";
+
+  it("shows the fields for a type picked before the page was ready", async () => {
+    await mine.open(edit);
+    // Still a match, so another type has other fields.
+    await field(mine, "[name=opponent]");
+    const after = await mine.run(async (url) => {
+      const frame = document.createElement("iframe");
+      // In view, because Safari won't draw a frame that isn't, and React waits for that.
+      frame.style.cssText = "position: fixed; inset: 0; z-index: 99; width: 100%; height: 100%; background: Canvas";
+      frame.src = url;
+      document.body.append(frame);
+      const find = (field: string) => [...(frame.contentDocument?.querySelectorAll<HTMLInputElement>(field) ?? [])].find((el) => el.closest("form")?.checkVisibility());
+      const until = async (done: () => unknown) => {
+        for (const end = performance.now() + 10_000; !done() && performance.now() < end; ) {
+          // Sooner than a timer, to be there before React.
+          await new Promise((r) => {
+            const { port1, port2 } = new MessageChannel();
+            port1.onmessage = r;
+            port2.postMessage(0);
+          });
+        }
+      };
+      const ready = (el?: Element) => !!el && Object.keys(el).some((key) => key.startsWith("__react"));
+      await until(() => find("[name=kind][value=social]"));
+      const early = !ready(find("[name=kind][value=social]"));
+      find("[name=kind][value=social]")!.click();
+      await until(() => ready(find("[name=kind][value=social]")));
+      await new Promise((r) => setTimeout(r, 500));
+      const result = {
+        early,
+        type: find("[name=kind]:checked")?.value,
+        title: find("[name=title]")?.checkVisibility(),
+        opponent: find("[name=opponent]")?.checkVisibility(),
+      };
+      frame.remove();
+      return result;
+    }, edit);
+    expect(after).toEqual({ early: true, type: "social", title: true, opponent: false });
+  });
 
   it("shows their change on coming back, and saves on top of it", async () => {
     await mine.open(edit);

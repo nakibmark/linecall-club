@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { defaultEventEnd } from "@/lib/events";
 import { fromLocalInput, toLocalInput } from "@/lib/time";
 import type { EventKind, MatchStage } from "@/db/schema";
@@ -77,12 +77,24 @@ export function EventFields({ d, idPrefix, timezone }: { d: EventDefaults; idPre
     recheck(end);
   }
 
+  // Someone can pick a type before React has taken over the page. The browser
+  // keeps that choice and would send it, so show the fields that go with it.
+  const types = useRef<HTMLFieldSetElement>(null);
+  const followPicked = useEffectEvent(() => {
+    const picked = types.current?.querySelector<HTMLInputElement>("[name=kind]:checked");
+    const type = KINDS.find((k) => k.value === picked?.value)?.value;
+    if (!picked || !type || type === kind) return;
+    setKind(type);
+    updateEnd(picked.form, type);
+  });
+  useLayoutEffect(() => followPicked(), []);
+
   // The other type's fields stay in the form, hidden and not sent, so switching back finds what was typed.
   const isMatch = kind === "match";
   const id = (k: string) => `${idPrefix}-${k}`;
   return (
     <div className="grid grid-cols-1 gap-3 @min-[29rem]:grid-cols-2 @min-[48rem]:grid-cols-3">
-      <fieldset className="col-span-full">
+      <fieldset ref={types} className="col-span-full">
         <legend className="label">Type</legend>
         <div className="flex flex-wrap gap-2">
           {KINDS.map((k) => (
