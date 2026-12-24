@@ -18,7 +18,7 @@ npm run test:runtime
 
 The runtime suite uses Firefox. For changes to navigation, forms or motion, also run `npm run test:chrome` and, on a Mac, `npm run test:safari`.
 
-The required `Verify app` check includes the checks above and Chrome. Firefox and Chrome run in parallel. Safari reports separately on pull requests and pushes to `main`, so a queue for a Mac won't hold up a merge.
+The required `Verify app` check includes the checks above and Chrome. Firefox and Chrome run in parallel, and each test suite is split over two runners by file. Files run side by side and the slowest one sets the pace, so start a new file in `test/runtime/` for a new area instead of growing one. Safari reports separately on pull requests and pushes to `main`, so a queue for a Mac won't hold up a merge.
 
 Open a pull request with the problem, the change and how you verified it. For UI changes, include a phone-sized screenshot using sample data. Report [security issues privately](SECURITY.md).
 

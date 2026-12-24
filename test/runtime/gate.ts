@@ -19,8 +19,10 @@ export async function openGate(app: string, cookie: string) {
   // While holding, requests that open a page wait, or the ones that save something, or scripts. The rest go through.
   let holding: "open" | "action" | "script" | null = null;
   const held: (() => void)[] = [];
-  let opened = 0;
   let prefetched: Prefetch[] = [];
+  // Requests the app hasn't finished answering, and when it last did.
+  let waiting = 0;
+  let answered = 0;
 
   const server = createServer((req, res) => {
     const url = req.url ?? "/";
@@ -33,13 +35,14 @@ export async function openGate(app: string, cookie: string) {
     const isAction = "next-action" in req.headers;
     const rsc = "rsc" in req.headers && !isAction;
     const opens = rsc && !("next-router-prefetch" in req.headers);
-    if (opens) opened++;
-    else if (rsc) {
+    if (rsc && !opens) {
       // Without the cookie, so a test can ask for the same thing as someone else.
       const headers = Object.entries(req.headers).flatMap(([name, value]) => (typeof value === "string" && name !== "cookie" && !HOP.has(name) ? [[name, value]] : []));
       prefetched.push({ path: url.split("?")[0], url: app + url, headers: Object.fromEntries(headers) });
     }
     const forward = () => {
+      // The browser may have given up on one that was held back.
+      if (!res.closed) waiting++;
       const passed = request(app + url, { method: req.method, headers: req.headers }, (answer) => {
         const headers = { ...answer.headers };
         // Safari keeps no Secure cookies here, and won't clear them either. In production everything is HTTPS.
@@ -48,7 +51,11 @@ export async function openGate(app: string, cookie: string) {
         answer.pipe(res);
       });
       passed.on("error", () => res.destroy());
-      res.on("close", () => passed.destroy());
+      res.on("close", () => {
+        waiting--;
+        answered = Date.now();
+        passed.destroy();
+      });
       req.pipe(passed);
     };
     if ((holding === "open" && opens) || (holding === "action" && isAction) || (holding === "script" && url.endsWith(".js"))) held.push(forward);
@@ -61,8 +68,8 @@ export async function openGate(app: string, cookie: string) {
   return {
     origin,
     signIn: origin + SIGN_IN,
-    /** Page opens and prefetches so far. */
-    seen: () => opened + prefetched.length,
+    /** When the last request was answered, or nothing while one still isn't. Those held back don't count. */
+    quietSince: () => (waiting ? undefined : answered),
     hold(kind: "open" | "action" | "script" = "open") {
       holding = kind;
     },

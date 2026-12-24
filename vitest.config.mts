@@ -13,9 +13,10 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     globalSetup: ["test/global-setup.ts"],
-    // Worker threads start faster than the default child processes. Nothing
-    // here needs process isolation (no native modules or process.chdir).
-    pool: "threads",
+    // Not "threads", though they start faster: with PGlite's WebAssembly in
+    // several threads of one process, V8 now and then crashed the whole run
+    // ("Check failed: jit_page_->allocations_.erase").
+    pool: "forks",
     testTimeout: 30000,
   },
 });
