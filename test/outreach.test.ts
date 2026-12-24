@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "./db";
+import { emailsIn, resendReply, type SentEmail } from "./resend";
 import type { DB } from "@/db";
 import { availabilityRequest, delivery, match, membership, person, responseToken, team } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
@@ -33,9 +34,8 @@ vi.mock("@/lib/supabase/server", () => ({
 }));
 
 const fetchMock = vi.fn<typeof fetch>();
-type Payload = { to: string; text: string; html?: string; reply_to?: string[]; headers?: Record<string, string> };
-const emails = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Payload);
-const stopToken = (e: Payload) => e.text.match(/\/unsubscribe\/([\w-]{22})/)![1];
+const emails = () => fetchMock.mock.calls.flatMap(([, init]) => emailsIn(init));
+const stopToken = (e: SentEmail) => e.text.match(/\/unsubscribe\/([\w-]{22})/)![1];
 
 /** Production with email connected and texting off, as in the pilot. */
 beforeEach(async () => {
@@ -53,7 +53,7 @@ beforeEach(async () => {
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "test");
   vi.stubEnv("AUTH_PROVIDER", undefined);
   fetchMock.mockReset();
-  fetchMock.mockImplementation(async () => new Response(JSON.stringify({ id: crypto.randomUUID() }), { status: 200 }));
+  fetchMock.mockImplementation(async (url, init) => resendReply(url, init));
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => {

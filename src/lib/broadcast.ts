@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -14,8 +14,9 @@ import {
   type Person,
   type Team,
 } from "@/db/schema";
-import { composeAsk, issueToken, resolveToken, responseUrl } from "./availability";
-import { channelsFor, deliveryMode, emailOptedOut } from "./messaging/channels";
+import { composeAsk, issueTokens, resolveToken, responseUrl } from "./availability";
+import { channelsFor, deliveryMode, emailOptedOut, type Channel } from "./messaging/channels";
+import { claimable } from "./messaging/claim";
 import { notifyOnChannels } from "./messaging/notify";
 import { eventOnTeam } from "./guards";
 import { hashToken } from "./tokens";
@@ -229,73 +230,72 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
   const [members, answered] = await Promise.all([membersOf(db, t.id), answeredIds(db, b)]);
   const digest = b.kind === "newsletter" && b.includeSchedule ? await upcomingDigest(db, t, now) : "";
   const [ev] = b.matchId ? await db.select().from(match).where(and(eq(match.id, b.matchId), eq(match.teamId, t.id))) : [];
-  let sent = 0;
-  const outcomes: Outcome[] = [];
   const audience = reviewed && new Map(reviewed.map((r) => [r.id, r.channels]));
-  for (const p of members) {
-    if (answered.has(p.id)) continue;
+  const pending = members.filter((p) => !answered.has(p.id));
+  const claims = pending.length
+    ? await db
+        .insert(broadcastRecipient)
+        // Overlapping sends insert in the same order, so they can't deadlock.
+        .values(pending.map((p) => ({ broadcastId: b.id, personId: p.id, channels: [], sentAt: now })).sort((x, y) => (x.personId < y.personId ? -1 : 1)))
+        .onConflictDoNothing()
+        .returning({ id: broadcastRecipient.id, personId: broadcastRecipient.personId })
+    : [];
+  // Anyone without a claim was already sent this.
+  const claimOf = new Map(claims.map((c) => [c.personId, c.id]));
+  const to = pending
+    .filter((p) => claimOf.has(p.id))
     // Don't widen an immediate send if the roster changes while the message is being saved.
-    const allowed = audience ? audience.get(p.id) ?? [] : b.channels;
-    const [claim] = await db
-      .insert(broadcastRecipient)
-      .values({ broadcastId: b.id, personId: p.id, channels: [], sentAt: now })
-      .onConflictDoNothing()
-      .returning({ id: broadcastRecipient.id });
-    if (!claim) continue; // already sent to this person
-    if (!allowed.length) continue;
-    const { channels, outcomes: attempts } = await deliverTo(db, { ...b, channels: allowed }, t, p, ev ?? null, digest, now, false);
-    outcomes.push(...(attempts.length ? attempts : ["skipped" as const]));
-    await db.update(broadcastRecipient).set({ channels }).where(eq(broadcastRecipient.id, claim.id));
-    if (channels.length) sent++;
+    .map((person) => ({ person, channels: audience ? audience.get(person.id) ?? [] : b.channels }))
+    .filter((x) => x.channels.length);
+  const results = await deliverTo(db, b, t, to, ev ?? null, digest, now, false);
+  const reached = to.map((x, i) => ({ id: claimOf.get(x.person.id)!, channels: results[i].channels })).filter((r) => r.channels.length);
+  for (const group of Map.groupBy(reached, (r) => r.channels.join()).values()) {
+    await db.update(broadcastRecipient).set({ channels: group[0].channels }).where(inArray(broadcastRecipient.id, group.map((r) => r.id)));
   }
   const [row] = await db
     .update(broadcast)
     .set({ status: "sent", sentAt: b.sentAt ?? now, updatedAt: now })
     .where(eq(broadcast.id, b.id))
     .returning();
-  return { broadcast: row, sent, outcomes };
+  return { broadcast: row, sent: reached.length, outcomes: results.flatMap(outcomesOf) };
 }
 
+/** Someone a message was claimed for but not tried for was skipped. */
+const outcomesOf = (r: { outcomes: Outcome[] }) => (r.outcomes.length ? r.outcomes : ["skipped" as const]);
+
+/** Send the broadcast to people already claimed for it. One result per person, in order. */
 async function deliverTo(
   db: DB,
   b: Broadcast,
   t: Team,
-  p: Person,
+  to: { person: Person; channels: Channel[] }[],
   ev: typeof match.$inferSelect | null,
   digest: string,
   now: Date,
   reminder: boolean,
 ) {
-  if (b.kind === "rsvp") {
-    if (!ev || ev.status !== "scheduled" || ev.startsAt <= now) return { channels: [], outcomes: [] };
-    const token = await issueToken(db, {
-      kind: "availability",
-      personId: p.id,
-      teamId: t.id,
-      broadcastId: b.id,
-      expiresAt: new Date(ev.startsAt.getTime() + 2 * DAY),
-    });
-    const msg = composeAsk({ team: t, person: p, matches: [ev], url: responseUrl(token), reminder });
-    return notifyOnChannels(
-      db,
-      p,
-      { kind: "broadcast", teamId: t.id, at: now, ...msg, context: { type: "availability", matchIds: [ev.id] } },
-      b.channels,
-    );
-  }
-  const token = await issueToken(db, {
-    kind: "broadcast",
+  const event = b.kind === "rsvp" && ev?.status === "scheduled" && ev.startsAt > now ? ev : null;
+  if (b.kind === "rsvp" && !event) return to.map(() => ({ channels: [], outcomes: [] }));
+  const links = await issueTokens(db, to.map(({ person: p }) => ({
+    kind: event ? "availability" : "broadcast",
     personId: p.id,
     teamId: t.id,
     broadcastId: b.id,
-    expiresAt: new Date(now.getTime() + 30 * DAY),
-  });
-  const msg = compose(b, t, p, responseUrl(token), digest);
-  if (reminder) {
-    msg.sms = `Reminder: ${msg.sms}`;
-    msg.subject = `Reminder: ${msg.subject}`;
-  }
-  return notifyOnChannels(db, p, { kind: "broadcast", teamId: t.id, at: now, ...msg }, b.channels);
+    expiresAt: event ? new Date(event.startsAt.getTime() + 2 * DAY) : new Date(now.getTime() + 30 * DAY),
+  })));
+  return notifyOnChannels(db, t.id, to.map(({ person: p, channels }, i) => {
+    const url = responseUrl(links[i]);
+    if (event) {
+      const msg = composeAsk({ team: t, person: p, matches: [event], url, reminder });
+      return { person: p, channels, msg: { kind: "broadcast", at: now, ...msg, context: { type: "availability", matchIds: [event.id] } } };
+    }
+    const msg = compose(b, t, p, url, digest);
+    if (reminder) {
+      msg.sms = `Reminder: ${msg.sms}`;
+      msg.subject = `Reminder: ${msg.subject}`;
+    }
+    return { person: p, channels, msg: { kind: "broadcast", at: now, ...msg } };
+  }));
 }
 
 /**
@@ -320,23 +320,22 @@ export async function pingNonResponders(
     active.has(r.person.id) && (!opts.personIds || opts.personIds.includes(r.person.id)) &&
     (r.state === "pending" || r.state === "unopened"),
   );
-  const outcomes: Outcome[] = [];
-  let pinged = 0;
-  for (const r of targets) {
-    if (opts.expectedPings && opts.expectedPings.get(r.id) !== r.pings) continue;
-    const [claim] = await db.update(broadcastRecipient).set({ pings: r.pings + 1 })
-      .where(and(eq(broadcastRecipient.id, r.id), eq(broadcastRecipient.pings, r.pings)))
-      .returning({ id: broadcastRecipient.id });
-    if (!claim) continue;
-    const { channels, outcomes: attempts } = await deliverTo(db, b, t, r.person, ev ?? null, "", now, true);
-    outcomes.push(...(attempts.length ? attempts : ["skipped" as const]));
-    if (channels.length) pinged++;
-    else if (!attempts.includes("unknown")) {
-      await db.update(broadcastRecipient).set({ pings: r.pings })
-        .where(and(eq(broadcastRecipient.id, r.id), eq(broadcastRecipient.pings, r.pings + 1)));
-    }
+  const due = targets.filter((r) => !opts.expectedPings || opts.expectedPings.get(r.id) === r.pings);
+  const pingsAre = (r: (typeof due)[number], pings: number) => and(eq(broadcastRecipient.id, r.id), eq(broadcastRecipient.pings, pings));
+  const claims = due.length
+    ? await db.update(broadcastRecipient).set({ pings: sql`${broadcastRecipient.pings} + 1` })
+        .where(claimable(db, broadcastRecipient, due.map((r) => pingsAre(r, r.pings))))
+        .returning({ id: broadcastRecipient.id })
+    : [];
+  const mine = new Set(claims.map((c) => c.id));
+  const to = due.filter((r) => mine.has(r.id));
+  const results = await deliverTo(db, b, t, to.map((r) => ({ person: r.person, channels: b.channels })), ev ?? null, "", now, true);
+  const unsent = to.filter((_, i) => !results[i].channels.length && !results[i].outcomes.includes("unknown"));
+  if (unsent.length) {
+    await db.update(broadcastRecipient).set({ pings: sql`${broadcastRecipient.pings} - 1` })
+      .where(or(...unsent.map((r) => pingsAre(r, r.pings + 1))));
   }
-  return { pinged, outcomes };
+  return { pinged: results.filter((r) => r.channels.length).length, outcomes: results.flatMap(outcomesOf) };
 }
 
 /** Scheduled broadcasts whose time has come. Called by the scheduler. */
