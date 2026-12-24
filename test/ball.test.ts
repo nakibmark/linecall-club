@@ -34,6 +34,28 @@ describe("throwBall", () => {
     }
   });
 
+  it.each(COURTS)("says when it lands on %s, and which moments to draw so that nothing in between is off by a pixel", (court) => {
+    for (const from of [{ height }, { height: 40, apex: 90 }]) {
+      const path = throwBall({ distance: 147, radius, court, ...from });
+      const { landings, landsAt, moments, seconds, at } = path;
+      expect(landsAt).toHaveLength(landings.length);
+      landsAt.forEach((t, i) => {
+        expect(at(t).height).toBeCloseTo(0, 6);
+        expect(at(t).along).toBeCloseTo(landings[i], 6);
+        expect(moments).toContain(t);
+      });
+      expect(moments[0]).toBe(0);
+      expect(moments.at(-1)).toBe(seconds);
+      moments.slice(1).forEach((t, i) => {
+        const [a, middle, b] = [at(moments[i]), at((moments[i] + t) / 2), at(t)];
+        expect(t).toBeGreaterThan(moments[i]);
+        expect(t - moments[i]).toBeLessThanOrEqual(1 / 60 + 1e-9);
+        expect(Math.abs(middle.height - (a.height + b.height) / 2)).toBeLessThan(0.5);
+        expect(Math.abs(middle.along - (a.along + b.along) / 2)).toBeLessThan(0.5);
+      });
+    }
+  });
+
   it("bounces lower each time, by the square of the speed it keeps", () => {
     const [drop, first, second, third] = peaks(throwBall({ distance: 140, radius, court: "hardcourt", height }));
     expect(drop).toBeCloseTo(height, 3);

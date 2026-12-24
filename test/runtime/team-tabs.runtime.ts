@@ -15,7 +15,9 @@ let theirs: Window;
 let home: string;
 
 beforeAll(async () => {
-  [season, browser] = await Promise.all([serveSeason("start"), openBrowser()]);
+  // One after the other, so whichever started is stopped if the other can't.
+  browser = await openBrowser();
+  season = await serveSeason("start");
   home = season.pages.team[0];
   mine = await browser.window(season.app.url, season.demoCookie);
   theirs = await browser.window(season.app.url, season.supabase.signedIn());

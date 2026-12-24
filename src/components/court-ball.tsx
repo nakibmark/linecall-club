@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import type { Response } from "@/db/schema";
-import { AT_REST, pixelsPerMetre, rollBall, seamPath, throwBall, type Turn } from "@/lib/ball";
+import { AT_REST, pixelsPerMetre, rollBall, seamPath, throwBall, type Throw, type Turn } from "@/lib/ball";
 import { PLACES, type Court } from "@/lib/courts";
 import { cn } from "./kit";
 
@@ -36,7 +36,7 @@ const shadowStyle = (radius: number, [x, y]: Spot, height: number, light: (typeo
 function Ball({ ref, radius, at, className, onClick }: { ref: RefObject<HTMLDivElement | null>; radius: number; at: Spot | null; className: string; onClick?: () => void }) {
   const spot = at ?? ([0, 0] as const);
   return (
-    <div ref={ref} className={cn("absolute size-0", className)} style={{ visibility: at ? "visible" : "hidden" }}>
+    <div ref={ref} className={cn("absolute size-0", className)} style={{ visibility: at ? undefined : "hidden" }}>
       <div data-marks />
       {LIGHTS.map((light) => {
         const [w, h] = [(radius * 2) / Math.sin(light.elevation), radius * 1.94];
@@ -49,7 +49,7 @@ function Ball({ ref, radius, at, className, onClick }: { ref: RefObject<HTMLDivE
           />
         );
       })}
-      <div data-ball className="absolute size-0 will-change-transform" style={{ transform: ballTransform(radius, spot, 0) }}>
+      <div data-ball className="absolute size-0" style={{ transform: ballTransform(radius, spot, 0) }}>
         <svg
           viewBox={`${-radius} ${-radius} ${radius * 2} ${radius * 2}`}
           width={radius * 2}
@@ -66,8 +66,8 @@ function Ball({ ref, radius, at, className, onClick }: { ref: RefObject<HTMLDivE
   );
 }
 
-/** Clay keeps a mark where the ball bounced. */
-function markClay(root: HTMLElement, radius: number, [x, y]: Spot, angle: number, faint: number) {
+/** Clay keeps a mark where the ball bounced, from `seconds` on. */
+function markClay(root: HTMLElement, radius: number, [x, y]: Spot, angle: number, faint: number, seconds: number) {
   const el = document.createElement("i");
   el.className = "absolute rounded-full bg-black";
   Object.assign(el.style, {
@@ -78,68 +78,106 @@ function markClay(root: HTMLElement, radius: number, [x, y]: Spot, angle: number
     opacity: `${0.26 * faint}`,
   });
   root.querySelector("[data-marks]")?.append(el);
+  el.animate({ opacity: [0, 0] }, seconds * 1000);
 }
 
+/** A ball on its way: `path` starts at `from` and goes in the direction `ux`, `uy`. */
+type Flight = { path: Throw; from: Spot; ux: number; uy: number; turn: Turn; moves: Animation[]; frame: number };
+
 /**
- * Moves a `Ball` without rendering it again, since it changes on every frame.
- * With reduced motion it is simply there.
+ * Moves a `Ball` without rendering it again. The whole path is worked out up
+ * front and handed to the browser as an animation of transforms and opacity,
+ * which it can run without the page: the ball keeps flying while a page loads
+ * around it, and Safari shows it at 120 frames a second where a page's own
+ * frames stop at 60. Only the seam is drawn frame by frame.
+ * With reduced motion the ball is simply there.
  */
 function useThrow(ref: RefObject<HTMLDivElement | null>, { radius, court, at }: { radius: number; court: Court; at: Spot | null }) {
-  const ball = useRef<{ at: Spot; height: number; turn: Turn; frame: number }>({ at: at ?? [0, 0], height: 0, turn: AT_REST, frame: 0 });
+  const rest = useRef<{ at: Spot; turn: Turn }>({ at: at ?? [0, 0], turn: AT_REST });
+  const flight = useRef<Flight>(null);
 
-  function draw(root: HTMLElement) {
-    const { at, height, turn } = ball.current;
-    root.querySelectorAll<HTMLElement>("[data-shadow]").forEach((el, i) => Object.assign(el.style, shadowStyle(radius, at, height, LIGHTS[i])));
-    root.querySelector<HTMLElement>("[data-ball]")!.style.transform = ballTransform(radius, at, height);
-    root.querySelector("[data-ball] path")!.setAttribute("d", seamPath(turn, radius));
+  /** Where the ball is and how it's turned right now. */
+  function now() {
+    const f = flight.current;
+    if (!f) return { ...rest.current, height: 0 };
+    const { along, height } = f.path.at(Number(f.moves[0].currentTime ?? 0) / 1000);
+    // It turns slower until the court first takes hold of it.
+    const inAir = Math.min(along, f.path.landings[0]);
+    return {
+      at: [f.from[0] + f.ux * along, f.from[1] + f.uy * along] as const,
+      height,
+      turn: rollBall(f.turn, f.ux, f.uy, (inAir * 0.4 + along - inAir) / radius),
+    };
+  }
+
+  function drawSeam(root: HTMLElement, turn: Turn) {
+    root.querySelector("[data-ball] path")?.setAttribute("d", seamPath(turn, radius));
+  }
+
+  /** Leaves the ball where it is now, and says where that was. */
+  function stop() {
+    const was = now();
+    if (flight.current) {
+      cancelAnimationFrame(flight.current.frame);
+      flight.current.moves.forEach((move) => move.cancel());
+      flight.current = null;
+    }
+    rest.current = { at: was.at, turn: was.turn };
+    return was;
   }
 
   /** Bounces the ball over to a spot, from where it is or thrown in from somewhere else, `height` metres up. */
   function send(to: Spot, thrown?: { from: Spot; height: number; backspin?: boolean }) {
     const root = ref.current;
-    if (!root) return;
-    const b = ball.current;
-    cancelAnimationFrame(b.frame);
-    root.style.visibility = "visible";
+    const ball = root?.querySelector<HTMLElement>("[data-ball]");
+    if (!root || !ball) return;
+    const was = stop();
+    const shadows = [...root.querySelectorAll<HTMLElement>("[data-shadow]")];
+    root.style.visibility = "";
     root.querySelector("[data-marks]")?.replaceChildren();
-    const from = thrown?.from ?? b.at;
+    // It ends up here, once the animation on top of this is over.
+    ball.style.transform = ballTransform(radius, to, 0);
+    shadows.forEach((el, i) => Object.assign(el.style, shadowStyle(radius, to, 0, LIGHTS[i])));
+    rest.current = { at: to, turn: was.turn };
+
+    const from = thrown?.from ?? was.at;
     const [dx, dy] = [to[0] - from[0], to[1] - from[1]];
     const distance = Math.hypot(dx, dy);
-    if (!distance || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      Object.assign(b, { at: to, height: 0 });
-      draw(root);
-      return;
-    }
+    if (distance < 0.5 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const [ux, uy] = [dx / distance, dy / distance];
     const metre = pixelsPerMetre(radius);
     // One that's changing its mind in mid-air carries on from there.
-    const height = thrown ? thrown.height * metre : b.height;
+    const height = thrown ? thrown.height * metre : was.height;
     const apex = thrown ? height : Math.max(height, 0.07 * metre + 0.45 * distance);
     const path = throwBall({ distance, radius, court, height, apex, backspin: thrown?.backspin });
-    let began: number | undefined;
-    let bounces = 0;
-    let along = 0;
-    const step = (time: number) => {
-      if (!root.isConnected) return;
-      began ??= time;
-      const seconds = (time - began) / 1000;
-      const now = path.at(seconds);
-      for (; PLACES[court].surface === "clay" && bounces < Math.min(now.bounces, 5); bounces++) {
-        const landed = path.landings[bounces];
-        markClay(root, radius, [from[0] + ux * landed, from[1] + uy * landed], Math.atan2(uy, ux), 0.73 ** bounces);
-      }
-      b.turn = rollBall(b.turn, ux, uy, ((now.along - along) / radius) * (now.bounces ? 1 : 0.4));
-      along = now.along;
-      b.at = [from[0] + ux * along, from[1] + uy * along];
-      b.height = now.height;
-      draw(root);
-      if (seconds < path.seconds) b.frame = requestAnimationFrame(step);
+
+    const points = path.moments.map((t) => {
+      const { along, height } = path.at(t);
+      return { offset: t / path.seconds, spot: [from[0] + ux * along, from[1] + uy * along] as const, height };
+    });
+    const duration = path.seconds * 1000;
+    const f: Flight = {
+      path, from, ux, uy, turn: was.turn, frame: 0,
+      moves: [
+        ball.animate(points.map(({ offset, spot, height }) => ({ offset, transform: ballTransform(radius, spot, height) })), duration),
+        // The other lights' shadows are hidden.
+        ...shadows.flatMap((el, i) => (el.checkVisibility() ? [el.animate(points.map(({ offset, spot, height }) => ({ offset, ...shadowStyle(radius, spot, height, LIGHTS[i]) })), duration)] : [])),
+      ],
     };
-    b.frame = requestAnimationFrame(step);
+    flight.current = f;
+    if (PLACES[court].surface === "clay") {
+      path.landings.slice(0, 5).forEach((landed, i) => markClay(root, radius, [from[0] + ux * landed, from[1] + uy * landed], Math.atan2(uy, ux), 0.73 ** i, path.landsAt[i]));
+    }
+    const step = () => {
+      drawSeam(root, now().turn);
+      if (f.moves[0].playState === "running") f.frame = requestAnimationFrame(step);
+      else stop();
+    };
+    f.frame = requestAnimationFrame(step);
   }
 
   function hide() {
-    cancelAnimationFrame(ball.current.frame);
+    stop();
     if (ref.current) ref.current.style.visibility = "hidden";
   }
 

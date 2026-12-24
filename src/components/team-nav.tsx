@@ -1,5 +1,5 @@
 "use client";
-import { useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown } from "lucide-react";
@@ -42,15 +42,46 @@ export function navItems(teamId: string) {
 const PENDING = "text-muted hover:text-foreground has-data-pending:bg-accent-soft has-data-pending:text-accent";
 const CURRENT = "bg-accent-soft font-semibold text-accent";
 const CURRENT_BALL = "font-semibold text-foreground";
-/**
- * Which row the ball is on, with fractions on the way. Only this is animated.
- * The ball and every title are placed from it, so they can't get out of step.
- */
-const ROLL = "transition-[--ball-row] ease-[cubic-bezier(0.4,0,0.3,1)] motion-reduce:transition-none";
-/** Longer rolls take longer, so the titles on the way have time to move aside calmly. */
-const rollTime = (rows: number) => `${300 + 110 * rows}ms`;
+const turnedAt = (row: number) => ({ transform: `rotate(${row * 120}deg)` });
 /** A title moves aside as the ball comes within a row of it, and back as the ball leaves. */
-const asideFromBall = (row: number) => `calc(0.6875rem * (1 + cos(180deg * clamp(-1, var(--ball-row) - ${row}, 1))))`;
+const asideAt = (title: number, ball: number) => ({ translate: `${(0.6875 * (1 + Math.cos(Math.PI * Math.min(1, Math.abs(ball - title))))).toFixed(4)}rem` });
+/** Longer rolls take longer, so the titles on the way have time to move aside calmly. */
+const rollTime = (rows: number) => 300 + 110 * rows;
+
+/**
+ * Rolls the ball to row `at` when the page changes. The ball and every title
+ * are placed from the same row and share one easing, so they can't get out of
+ * step. They only move by `transform` and `translate`, worked out up front,
+ * which browsers can run without the page. It is busiest just then, putting up
+ * the page that was picked, and Safari used to freeze the ball meanwhile.
+ */
+function useRoll(nav: RefObject<HTMLElement | null>, at: number) {
+  const roll = useRef<{ from: number; to: number; moves: Animation[] }>({ from: at, to: at, moves: [] });
+  useLayoutEffect(() => {
+    const { from, to, moves } = roll.current;
+    if (to === at) return;
+    // One that's still rolling carries on from there.
+    const progress = moves[0]?.playState === "running" ? (moves[0].effect?.getComputedTiming().progress ?? 1) : 1;
+    const start = from + (to - from) * progress;
+    moves.forEach((move) => move.cancel());
+    roll.current = { from: start, to: at, moves: [] };
+    const [first, second] = [...(nav.current?.querySelectorAll("a") ?? [])].map((a) => a.getBoundingClientRect().top);
+    const apart = second - first;
+    if (!apart || start === at || start < 0 || at < 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const steps = Math.ceil(Math.abs(at - start) * 10);
+    const rows = Array.from({ length: steps + 1 }, (_, i) => start + ((at - start) * i) / steps);
+    const timing = { duration: rollTime(Math.abs(at - to)), easing: "cubic-bezier(0.4, 0, 0.3, 1)" };
+    const move = (selector: string, frames: (i: number) => Keyframe[]) =>
+      [...(nav.current?.querySelectorAll(selector) ?? [])].map((el, i) => el.animate(frames(i), timing));
+    roll.current.moves = [
+      // In pixels: Safari rounds what a percentage here goes by, and ends up beside the row.
+      ...move("[data-ball]", () => [{ transform: `translateY(${(start - at) * apart}px)` }, { transform: "translateY(0)" }]),
+      ...move("[data-ball] > span", () => [turnedAt(start), turnedAt(at)]),
+      ...move("[data-title]", (title) => rows.map((row) => asideAt(title, row))),
+    ];
+  }, [nav, at]);
+}
+
 const TAB = "items-center rounded-full px-1.5 py-1.5 text-[0.8125rem] whitespace-nowrap @min-[22rem]:px-2.5 @min-[22rem]:text-sm @min-[39rem]:px-3 pointer-coarse:min-h-11";
 
 /** Sidebar navigation (desktop) and a one-line bar with a More menu (phones and tablets). */
@@ -58,13 +89,13 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
   const path = usePathname();
   const items = navItems(teamId).map((i) => ({ ...i, active: i.match ? i.match(path) : path.startsWith(i.href) }));
   const at = items.findIndex((i) => i.active);
-  const [roll, setRoll] = useState({ from: at, to: at });
-  if (roll.to !== at) setRoll({ from: roll.to, to: at });
+  const nav = useRef<HTMLElement>(null);
+  useRoll(nav, at);
 
   if (variant === "sidebar") {
     return (
-      <nav aria-label="Team" className={cn("relative space-y-0.5", ball && ROLL)} style={ball ? ({ "--ball-row": at, transitionDuration: rollTime(Math.abs(roll.to - roll.from)) } as CSSProperties) : undefined}>
-        {ball && at >= 0 && <NavBall of={items.length} />}
+      <nav ref={nav} aria-label="Team" className="relative space-y-0.5">
+        {ball && at >= 0 && <NavBall at={at} of={items.length} />}
         {items.map(({ href, label, active, fresh }, row) => (
           <Link
             key={href}
@@ -73,7 +104,7 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
             aria-current={active ? "page" : undefined}
             className={cn("flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[0.95rem] whitespace-nowrap pointer-coarse:min-h-11", active ? (ball ? CURRENT_BALL : CURRENT) : PENDING)}
           >
-            <span style={ball ? { translate: asideFromBall(row) } : undefined}>{label}</span>
+            {ball ? <span data-title style={asideAt(row, at)}>{label}</span> : <span>{label}</span>}
             <LinkPending />
           </Link>
         ))}
@@ -137,17 +168,20 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
 }
 
 /** Rolls to the page that was picked. Navigation is used all day, so it doesn't bounce. */
-function NavBall({ of }: { of: number }) {
+function NavBall({ at, of }: { at: number; of: number }) {
   return (
     <span
+      data-ball
       aria-hidden
-      className="pointer-events-none absolute top-0 left-2.5 z-1 flex items-center"
-      style={{ height: `calc((100% - ${(of - 1) * 0.125}rem) / ${of})`, transform: "translateY(calc(var(--ball-row) * (100% + 0.125rem)))" }}
+      className="pointer-events-none absolute left-2.5 z-1 flex items-center"
+      style={{ top: `calc((100% + 0.125rem) * ${at} / ${of})`, height: `calc((100% + 0.125rem) / ${of} - 0.125rem)` }}
     >
-      <svg viewBox="-7 -7 14 14" className="size-3.5" style={{ transform: "rotate(calc(var(--ball-row) * 120deg))" }}>
-        <circle r={6.4} fill="#dcef3a" stroke="#6d7a00" strokeWidth={0.8} />
-        <path d="M-5-4Q0 0-5 4M5-4Q0 0 5 4" fill="none" stroke="#fff" />
-      </svg>
+      <span style={turnedAt(at)}>
+        <svg viewBox="-7 -7 14 14" className="block size-3.5">
+          <circle r={6.4} fill="#dcef3a" stroke="#6d7a00" strokeWidth={0.8} />
+          <path d="M-5-4Q0 0-5 4M5-4Q0 0 5 4" fill="none" stroke="#fff" />
+        </svg>
+      </span>
     </span>
   );
 }

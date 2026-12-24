@@ -11,7 +11,7 @@ import { cn } from "./kit";
 /** Hardcourts are painted one color between the lines (--court) and another around them (--court-2). */
 const isPainted = (court: Court) => PLACES[court].surface === "hard";
 
-/** The painted lines and the ground on either side, turned around the point where `className` puts them. */
+/** The painted lines and the ground on either side, around the point where `className` puts them and turned by its `--turn`. */
 function Lines({ court, className, line, branch, inside }: { court: Court; className: string; line: string; branch?: string; inside?: boolean }) {
   return (
     <>
@@ -19,8 +19,8 @@ function Lines({ court, className, line, branch, inside }: { court: Court; class
         <div className="court-side" data-surface={PLACES[court].surface} data-inside={inside || undefined} />
       </div>
       <div className="court-grit" />
-      <div className={cn("absolute size-0", className)}>
-        <div className={cn("court-line absolute -top-[1200px] h-[2400px]", line)} />
+      <div className={cn("absolute size-0 rotate-(--turn)", className)}>
+        <div className={cn("court-line absolute", line)} />
         {branch && <div className={cn("court-line absolute origin-top-left", branch)} />}
       </div>
     </>
@@ -41,8 +41,8 @@ export function CourtScene({ court, children }: { court: Court; children?: React
     <div aria-hidden className="absolute inset-0 overflow-hidden bg-(--court)">
       <Lines
         court={court}
-        className="right-[132px] bottom-[44px] rotate-[82deg] @3xl/team:right-[308px] @3xl/team:bottom-[156px] @3xl/team:rotate-[17deg]"
-        line="-left-[15px] w-[30px]"
+        className="right-[132px] bottom-[44px] [--turn:82deg] @3xl/team:right-[308px] @3xl/team:bottom-[156px] @3xl/team:[--turn:17deg]"
+        line="-top-[1200px] -left-[15px] h-[2400px] w-[30px]"
         branch={isPainted(court) ? CENTER_MARK : SERVICE_LINE}
       />
       <Scenery court={court} phone className="h-[136px] @3xl/team:hidden" />
@@ -53,11 +53,11 @@ export function CourtScene({ court, children }: { court: Court; children?: React
   );
 }
 
-/** Along the top of a player's card, and in the theme previews. The court is on the right of the line. */
+/** Along the top of a player's card, and in the theme previews, up to 136 pixels high. The court is on the right of the line, which is kept short because cards move. */
 export function CourtStrip({ court, className, children }: { court: Court; className?: string; children?: React.ReactNode }) {
   return (
     <div aria-hidden className={cn("relative overflow-hidden", isPainted(court) ? "bg-(--court-2)" : "bg-(--court)", className)}>
-      <Lines court={court} className="top-1/2 left-1/2 rotate-[24deg]" line="-left-3 w-6" inside={isPainted(court)} />
+      <Lines court={court} className="top-1/2 left-1/2 [--turn:24deg]" line="-top-[100px] -left-3 h-[200px] w-6" inside={isPainted(court)} />
       <Scenery court={court} className="h-full" />
       {children}
     </div>

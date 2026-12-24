@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
@@ -36,8 +36,13 @@ jobs:
           - name: Test
             run: npm test
           - name: Build
-            # Then serve that build and fail on anything it logs.
-            run: npm run build && npm run test:runtime
+            # Then serve that build and fail on anything it logs, or that
+            # doesn't work in Firefox or Chrome. The runner has both.
+            run: npm run build && npm run test:runtime && npm run test:chrome
+          - name: Safari
+            # The runner lets Safari be automated already.
+            os: macos-26
+            run: npm run build && npm run test:safari
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +54,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - if: matrix.name == 'Build'
+      - if: matrix.name == 'Build' || matrix.name == 'Safari'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache

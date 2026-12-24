@@ -36,7 +36,9 @@ The repo is a single Next.js app at the root, using **npm**, **Postgres on Supab
 npm install
 npm run dev        # embedded PGlite in .data/ when DATABASE_URL is unset
 npm test           # Vitest
-npm run test:runtime  # after `npm run build`: opens every page on the production and dev servers, fails on anything they log, and switches tabs in Chrome (which it needs installed)
+npm run test:runtime  # after `npm run build`: opens every page on the production and dev servers, fails on anything they log, and switches tabs and watches things move in Firefox (which it needs installed)
+npm run test:safari   # the same browser checks in Safari (once: `safaridriver --enable`, then restart Safari)
+npm run test:chrome   # and in Chrome
 npm run lint
 npx tsc --noEmit   # type check
 npm run db:generate  # after editing src/db/schema.ts; commit the generated SQL
@@ -69,6 +71,11 @@ Only report that a build, type check or test passed if you ran it and it passed.
 - Never send SMS, email or push from development or test environments to real people. Providers are off unless their env vars are set; the Outbox captures everything.
 - Outbound messages and scheduled work must be idempotent and safe under at-least-once execution (see ADR 0003).
 - Never let LLM output change scores, lineups, permissions or send messages without human approval.
+
+**Browsers**
+- Firefox comes first: build and look at UI in it, then check Safari (what every iPhone uses), then Chrome. Something that only works or is only smooth in Chrome isn't done. Run the browser checks in all three for changes to navigation, forms or anything that moves.
+- Move things only with `transform`, `translate`, `rotate`, `scale` and `opacity`, as CSS or `element.animate()`: those keep going in every browser while the page is busy. Not with `requestAnimationFrame`, custom properties or `linear()` easing, which Safari runs on the page's own thread. Put anything else that has to change at the same time, like `z-index`, in an animation of its own. `test/runtime/motion.runtime.ts` checks this.
+- Large turned or blurred boxes are slow to draw in Firefox when something moves with them. Draw at an angle inside an unturned box instead (see `.court-side`).
 
 **Code**
 - TypeScript strict. No `any`, no unchecked `as` casts on external data: validate with Zod at the boundary.

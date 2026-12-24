@@ -26,8 +26,11 @@ export const pixelsPerMetre = (radius: number) => radius / 0.0335;
 export type Throw = {
   /** Until the ball has stopped. */
   seconds: number;
-  /** How far along each bounce is. */
+  /** How far along each bounce is, and when it lands there. */
   landings: number[];
+  landsAt: number[];
+  /** Moments to draw the ball at, so that straight lines between them look like its real path: each landing, and 60 a second between those. */
+  moments: number[];
   at(seconds: number): { along: number; height: number; bounces: number };
 };
 
@@ -74,9 +77,16 @@ export function throwBall({
   const roll = (pace * pace) / (2 * drag * gravity);
   const speed = (Math.sqrt(along * along + 4 * roll * distance) - along) / (2 * roll);
   const seconds = time + (speed * pace) / (drag * gravity);
+  const landsAt = [...hops.slice(1).map((h) => h.start), time];
+  const legs = [0, ...landsAt, seconds];
   return {
     seconds,
     landings: [...hops.slice(1).map((h) => h.along * speed), along * speed],
+    landsAt,
+    moments: legs.flatMap((from, i) => {
+      const steps = i ? Math.ceil((from - legs[i - 1]) * 60) : 1;
+      return Array.from({ length: steps }, (_, step) => (i ? legs[i - 1] + ((from - legs[i - 1]) * (step + 1)) / steps : 0));
+    }),
     at(t) {
       if (t >= seconds) return { along: distance, height: 0, bounces: hops.length };
       if (t >= time) {

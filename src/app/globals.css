@@ -395,13 +395,6 @@ html:has(dialog:modal) {
   }
 }
 
-/* Where the ball is in the sidebar (team-nav.tsx). Registered as a number so that it can be animated. */
-@property --ball-row {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: -1;
-}
-
 @keyframes loading-bar {
   0% { opacity: 0; scale: 0 1; }
   1% { opacity: 1; }

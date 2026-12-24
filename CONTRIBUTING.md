@@ -16,6 +16,8 @@ npm run build
 npm run test:runtime
 ```
 
+That last one uses Firefox. For a change to navigation, forms or motion, also run `npm run test:chrome`, and `npm run test:safari` if you have a Mac.
+
 Open a pull request with the problem, the change and how you verified it. For UI changes, include a phone-sized screenshot using sample data. Report [security issues privately](SECURITY.md).
 
 ## Licensing
