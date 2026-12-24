@@ -122,6 +122,8 @@ it("prefetches a team only for its captains, and never into a shared cache", asy
   await mine.open(home);
   await mine.settle();
   const asked = mine.takePrefetched();
+  // Without this, the checks below would pass on nothing.
+  expect(asked.length).toBeGreaterThan(0);
   // Ask again for exactly what the browser did, as someone else.
   const ask = async (cookie: string) => {
     const found = [];

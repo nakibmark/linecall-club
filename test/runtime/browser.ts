@@ -72,6 +72,7 @@ export async function openBrowser() {
           for (;;) {
             const quiet = gate.quietSince();
             if (quiet !== undefined && Date.now() - Math.max(start, quiet) >= QUIET) return;
+            if (Date.now() - start > 20_000) throw new Error("Waited 20 seconds for requests to finish");
             await new Promise((r) => setTimeout(r, 25));
           }
         },

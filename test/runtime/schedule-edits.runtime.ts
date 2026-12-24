@@ -32,10 +32,11 @@ describe("editing an event two captains have open", () => {
   };
   const pickType = (w: Window, kind: string) =>
     w.until(`the type ${kind}`, (kind) => {
-      const el = [...document.querySelectorAll<HTMLElement>(`[name=kind][value=${kind}]`)].find((e) => e.closest("form")?.checkVisibility());
+      const el = [...document.querySelectorAll<HTMLInputElement>(`[name=kind][value=${kind}]`)].find((e) => e.closest("form")?.checkVisibility());
       if (!el || !Object.keys(el).some((k) => k.startsWith("__reactProps"))) return false;
-      el.click();
-      return true;
+      if (!el.checked) el.click();
+      // Only once React has applied it, or the fields for this type aren't there yet.
+      return el.checked;
     }, kind);
   const CONFLICT = "Someone else changed this event while you were editing it";
 
