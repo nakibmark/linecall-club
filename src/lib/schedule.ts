@@ -26,6 +26,7 @@ import { claimAsks, issueTokens, responseUrl, settingsOf } from "./availability"
 import { notifyAll, type Outgoing } from "./messaging/notify";
 import type { Outcome } from "./messaging/outcomes";
 import { inTz, shortWhen } from "./time";
+import { hashToken } from "./tokens";
 import { format } from "date-fns";
 
 const DAY = 86400_000;
@@ -49,8 +50,26 @@ export type EventUpdateInput = {
 
 export type ScheduleChangeKind = "none" | "cancelled" | "rescheduled" | "location" | "reopened";
 
+export const STALE_EVENT_ERROR = "Nothing was saved because the event changed first";
+
+/** Everything a captain can edit. A new field in EventUpdateInput has to be added here to compile. */
+const EDITABLE = {
+  kind: true, title: true, opponent: true, homeAway: true, venue: true, notes: true, priceCents: true, priceNote: true,
+  capacity: true, leader: true, startsAt: true, endsAt: true, status: true, stage: true,
+} satisfies Record<keyof EventUpdateInput, true>;
+
+/**
+ * Identifies what a captain saw when they opened an event, so an edit based on
+ * something older can be turned away. It's made from the editable fields, not
+ * kept in a column: the scheduler also writes to matches (`captainAlertedAt`),
+ * and that shouldn't get in the way of someone's edit.
+ */
+export function eventVersion(m: Pick<Match, keyof EventUpdateInput>) {
+  return hashToken(JSON.stringify((Object.keys(EDITABLE) as (keyof EventUpdateInput)[]).map((k) => m[k] ?? null)));
+}
+
 export type ScheduleChangeResult =
-  | { ok: false; error: string }
+  | { ok: false; error: string; stale?: boolean }
   | {
       ok: true;
       change: ScheduleChangeKind;
@@ -401,14 +420,16 @@ async function sendScheduleNotices(
 
 /**
  * Update a team event, suppress obsolete reminders/tokens when its schedule
- * changes or it is cancelled, and notify affected active players.
+ * changes or it is cancelled, and notify affected active players. With an
+ * `expectedVersion`, an event that has changed since is left alone, unless it
+ * already says what's being saved (the same save sent twice).
  */
 export async function updateEvent(
   db: DB,
   teamId: string,
   matchId: string,
   input: EventUpdateInput,
-  opts: { now?: Date } = {},
+  opts: { now?: Date; expectedVersion?: string } = {},
 ): Promise<ScheduleChangeResult> {
   const now = opts.now ?? new Date();
   const badTimes = eventTimesError(input.startsAt, input.endsAt ?? null);
@@ -427,6 +448,7 @@ export async function updateEvent(
 
     const nextStage: MatchStage = input.kind === "match" ? (input.stage ?? before.stage) : "local";
     const nextCandidate: Match = { ...before, ...input, stage: nextStage };
+    if (opts.expectedVersion !== undefined && ![opts.expectedVersion, eventVersion(nextCandidate)].includes(eventVersion(before))) return "stale";
     const analysis = classifyScheduleChange(before, nextCandidate, now);
     const includeNoResponders = analysis.change === "rescheduled" || analysis.change === "reopened";
 
@@ -493,6 +515,7 @@ export async function updateEvent(
   });
 
   if (!committed) return { ok: false, error: "That event isn't on this team." };
+  if (committed === "stale") return { ok: false, stale: true, error: STALE_EVENT_ERROR };
   if (!committed.analysis.notify || !committed.recipients.length) {
     return { ok: true, change: committed.analysis.change, notified: 0, outcomes: [] };
   }
@@ -524,20 +547,21 @@ function isRestrictViolation(e: unknown): boolean {
  * lineup or results are refused by the `match_keep_history` trigger (migration
  * 0010): the captain cancels them instead, which keeps their history. If it was
  * an upcoming scheduled event that players were already asked about, notify
- * them that it was cancelled.
+ * them that it was cancelled. With an `expectedVersion`, an event that has
+ * changed since is left alone.
  */
 export async function deleteEvent(
   db: DB,
   teamId: string,
   matchId: string,
-  opts: { now?: Date } = {},
-): Promise<{ ok: true; notified: number; outcomes: Outcome[] } | { ok: false; error: string }> {
+  opts: { now?: Date; expectedVersion?: string } = {},
+): Promise<{ ok: true; notified: number; outcomes: Outcome[] } | { ok: false; error: string; stale?: boolean }> {
   const now = opts.now ?? new Date();
   await eventOnTeam(db, teamId, matchId);
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   if (!t) return { ok: true, notified: 0, outcomes: [] };
 
-  let deleted: { before: Match; recipients: AffectedRecipient[] } | null;
+  let deleted: { before: Match; recipients: AffectedRecipient[] } | "stale" | null;
   try {
     deleted = await db.transaction(async (tx) => {
       const [before] = await tx
@@ -546,6 +570,7 @@ export async function deleteEvent(
         .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
         .for("update");
       if (!before) return null;
+      if (opts.expectedVersion !== undefined && eventVersion(before) !== opts.expectedVersion) return "stale";
 
       const shouldNotify = before.status === "scheduled" && before.startsAt > now;
       const affected = shouldNotify
@@ -574,6 +599,7 @@ export async function deleteEvent(
     throw err;
   }
 
+  if (deleted === "stale") return { ok: false, stale: true, error: "Someone else changed this event first, so check it before deleting it" };
   if (!deleted || !deleted.recipients.length) return { ok: true, notified: 0, outcomes: [] };
   const cancelledMatch: Match = { ...deleted.before, status: "cancelled" };
   const sent = await sendScheduleNotices(

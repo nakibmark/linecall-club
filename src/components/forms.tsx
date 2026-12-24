@@ -52,9 +52,12 @@ export function ActionForm({
   const [dismissed, setDismissed] = useState<FormState>();
   const messageId = useId();
   const told = useEffectEvent((s: NonNullable<FormState>) => onResult?.(s));
+  // Effects run again when someone comes back to a page React kept, and the result is still the old one.
+  const handled = useRef<FormState>(undefined);
   useEffect(() => {
     const form = ref.current;
-    if (!form || !state) return;
+    if (!form || !state || handled.current === state) return;
+    handled.current = state;
     if (resetOnSuccess && state.message && !state.error) form.reset();
     for (const [name, value] of Object.entries(state.values ?? {})) {
       const el = form.elements.namedItem(name);

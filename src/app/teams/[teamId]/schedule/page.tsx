@@ -11,19 +11,20 @@ import type { EventKind, Match } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
+import { eventVersion } from "@/lib/schedule";
 import { STAGE_LABEL } from "@/lib/championship-rules";
 import { countAnswers, scoreAction } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { EmptyState, PageHeader, Segmented, Tabs, cn } from "@/components/kit";
-import { EventFields } from "@/components/event-fields";
 import { FilterForm } from "@/components/filter-form";
 import { Menu } from "@/components/menu";
-import { addScheduleAction, deleteMatchAction, updateMatchAction } from "@/app/actions";
+import { addScheduleAction, deleteMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
 import { openFromPrefetch } from "@/lib/tab-cache";
 import { AddEventForm } from "./add-event-form";
+import { EventEditForm } from "./event-edit-form";
 import { ScheduleCalendar, type CalendarDay, type CalendarEvent } from "./schedule-calendar";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
@@ -70,12 +71,15 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const location = typeof sp.location === "string" ? sp.location : "";
   const addKind = (["match", "practice", "clinic", "social"] as const).find((k) => k === sp.add);
 
+  const editing = typeof sp.edit === "string" ? sp.edit : undefined;
   const locations = [...new Set(events.map((e) => e.venue).filter((v): v is string => !!v))].sort();
   const filtered = events.filter(
     (e) =>
-      (kind === "all" || e.kind === kind) &&
-      (!location || e.venue === location) &&
-      (when === "all" || (when === "upcoming" ? e.startsAt > now || (e.endsAt && e.endsAt > now) : e.startsAt <= now)),
+      // An open edit form stays, even when saving moves its event out of these filters.
+      (view === "list" && e.id === editing) ||
+      ((kind === "all" || e.kind === kind) &&
+        (!location || e.venue === location) &&
+        (when === "all" || (when === "upcoming" ? e.startsAt > now || (e.endsAt && e.endsAt > now) : e.startsAt <= now))),
   );
   if (view === "list" && when === "past") filtered.reverse();
   // The calendar shows names and times only, so it doesn't need the answers.
@@ -92,7 +96,6 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
     const s = u.toString();
     return s ? `${base}?${s}` : base;
   };
-  const editing = typeof sp.edit === "string" ? sp.edit : undefined;
   const kinds = FILTERS.filter((f) => f.key === "all" || f.key === kind || events.some((e) => e.kind === f.key));
   const locationSelect = { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] };
   const activeFilters = [kind !== "all", !!location].filter(Boolean).length;
@@ -346,39 +349,28 @@ function EventRow({
       </div>
       {editing && (
         <div className="group-box mb-4 py-4">
-          <ActionForm action={updateMatchAction} className="@container space-y-3">
-            <input type="hidden" name="teamId" value={teamId} />
-            <input type="hidden" name="matchId" value={e.id} />
-            <EventFields
-              idPrefix={e.id}
-              timezone={tz}
-              d={{
-                kind: e.kind,
-                stage: e.stage,
-                title: e.title,
-                opponent: e.opponent,
-                homeAway: e.homeAway,
-                venue: e.venue,
-                startsAt: toLocalInput(e.startsAt, tz),
-                endsAt: e.endsAt ? toLocalInput(e.endsAt, tz) : null,
-                price: e.priceCents != null ? String(e.priceCents / 100) : "",
-                priceNote: e.priceNote,
-                capacity: e.capacity,
-                leader: e.leader,
-                notes: e.notes,
-              }}
-            />
-            <div className="max-w-xs">
-              <label className="label" htmlFor={`${e.id}-status`}>Status</label>
-              <select id={`${e.id}-status`} name="status" defaultValue={e.status} className="input">
-                <option value="scheduled">Scheduled</option>
-                <option value="played">Played</option>
-                <option value="cancelled">Cancelled</option>
-              </select>
-            </div>
-            <p className="muted">Changing the time or location, or cancelling an upcoming event, notifies affected players</p>
-            <SubmitButton>Save changes</SubmitButton>
-          </ActionForm>
+          <EventEditForm
+            teamId={teamId}
+            matchId={e.id}
+            timezone={tz}
+            status={e.status}
+            version={eventVersion(e)}
+            defaults={{
+              kind: e.kind,
+              stage: e.stage,
+              title: e.title,
+              opponent: e.opponent,
+              homeAway: e.homeAway,
+              venue: e.venue,
+              startsAt: toLocalInput(e.startsAt, tz),
+              endsAt: e.endsAt ? toLocalInput(e.endsAt, tz) : null,
+              price: e.priceCents != null ? String(e.priceCents / 100) : "",
+              priceNote: e.priceNote,
+              capacity: e.capacity,
+              leader: e.leader,
+              notes: e.notes,
+            }}
+          />
           {hasHistory ? (
             e.status !== "cancelled" && (
               <p className="muted mt-3 text-xs">
@@ -389,6 +381,7 @@ function EventRow({
             <ActionForm action={deleteMatchAction} className="mt-3">
               <input type="hidden" name="teamId" value={teamId} />
               <input type="hidden" name="matchId" value={e.id} />
+              <input type="hidden" name="eventVersion" value={eventVersion(e)} />
               <SubmitButton className="btn btn-sm text-no">Delete event</SubmitButton>
             </ActionForm>
           )}
