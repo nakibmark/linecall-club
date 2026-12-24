@@ -11,7 +11,7 @@ import { ELIGIBILITY_STATUS_LABEL } from "@/lib/championship-rules";
 import { type StageEligibility, teamChampionshipEligibility } from "@/lib/eligibility";
 import { rosterFlags, rosterRow } from "@/lib/roster";
 import { emailOptedOut } from "@/lib/messaging/channels";
-import { formatNtrp } from "@/lib/usta";
+import { formatNtrp, NTRP_TYPES, PLAYER_NTRP_LEVELS } from "@/lib/usta";
 import { eventName } from "@/lib/events";
 import { handLabel, sideLabel } from "@/lib/play-style";
 import { inTz, shortWhen, ymd } from "@/lib/time";
@@ -158,12 +158,12 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
 
       {showAdd && (
         <section id="add-players" className="group-box grid gap-6 py-5 lg:grid-cols-2" aria-label="Add players">
-          <ActionForm action={addPlayerAction} className="space-y-3" resetOnSuccess>
+          <ActionForm action={addPlayerAction} className="@container space-y-3" resetOnSuccess>
             <h2 className="h2">Add one player</h2>
             <input type="hidden" name="teamId" value={teamId} />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 @min-[24rem]:grid-cols-2">
               <div><label className="label" htmlFor="np-name">Name</label><input id="np-name" name="name" required className="input" /></div>
-              <div><label className="label" htmlFor="np-ntrp">NTRP</label><input id="np-ntrp" name="ntrp" placeholder="3.0C" className="input" /></div>
+              <RatingField id="np-ntrp" rating={t.level} />
               <div><label className="label" htmlFor="np-phone">Mobile</label><input id="np-phone" name="phone" type="tel" className="input" /></div>
               <div><label className="label" htmlFor="np-email">Email</label><input id="np-email" name="email" type="email" className="input" /></div>
             </div>
@@ -172,7 +172,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
           <ActionForm action={addRosterAction} className="space-y-3" resetOnSuccess>
             <h2 className="h2">Paste a roster</h2>
             <input type="hidden" name="teamId" value={teamId} />
-            <p className="muted">Paste one player per line from TeamReach or a spreadsheet (name, mobile, email, and NTRP in any order)</p>
+            <p className="muted">Paste one player per line with name, mobile, email and NTRP in any order. New players without a rating start at {t.level.toFixed(1)}</p>
             <textarea name="roster" rows={5} className="input font-mono text-xs pointer-coarse:text-base" aria-label="Roster to paste" placeholder={"Dan Reyes, 860-555-0101, dan@example.com, 3.0C\nKevin Liu, 860-555-0104, 2.5C"} required />
             <SubmitButton>Add players</SubmitButton>
           </ActionForm>
@@ -316,14 +316,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                   )}
                   <Field id="f-phone" label="Mobile"><input id="f-phone" disabled={contactLocked} name="phone" defaultValue={selected.p.phone ?? ""} className="input" /></Field>
                   <Field id="f-email" label="Email"><input id="f-email" disabled={contactLocked} name="email" defaultValue={selected.p.email ?? ""} className="input" /></Field>
-                  <Field id="f-ntrp" label="NTRP">
-                    <div className="flex gap-2">
-                      <input id="f-ntrp" name="ntrp" defaultValue={selected.p.ntrp ?? ""} className="input" inputMode="decimal" />
-                      <select name="ratingType" defaultValue={selected.p.ratingType ?? ""} className="input" aria-label="NTRP rating type">
-                        <option value="">–</option><option value="C">C</option><option value="S">S</option><option value="A">A</option><option value="M">M</option><option value="T">T</option><option value="D">D</option>
-                      </select>
-                    </div>
-                  </Field>
+                  <RatingField id="f-ntrp" rating={selected.p.ntrp} type={selected.p.ratingType} />
                   <Field id="f-utr" label="UTR"><input id="f-utr" name="utr" defaultValue={selected.p.utr ?? ""} className="input" inputMode="decimal" placeholder="e.g. 6.85" /></Field>
                   <Field id="f-elig" label="Eligibility standing">
                     <select id="f-elig" name="eligibilityStatus" defaultValue={selected.ms.eligibilityStatus} className="input">
@@ -479,6 +472,30 @@ function Field({ id, label, children }: { id: string; label: string; children: R
     <div>
       <label className="label" htmlFor={id}>{label}</label>
       {children}
+    </div>
+  );
+}
+
+function RatingField({ id, rating, type }: { id: string; rating: number | null; type?: string | null }) {
+  const selected = PLAYER_NTRP_LEVELS.find((level) => level === rating);
+  return (
+    <div className="flex flex-wrap gap-2">
+      <div className="min-w-0 flex-[1_1_6rem]">
+        <label className="label" htmlFor={id}>NTRP</label>
+        <select id={id} name="ntrp" defaultValue={selected?.toFixed(1) ?? ""} className="input" required>
+          {selected == null && <option value="" disabled>Choose rating</option>}
+          {PLAYER_NTRP_LEVELS.map((level) => (
+            <option key={level} value={level.toFixed(1)}>{level.toFixed(1)}</option>
+          ))}
+        </select>
+      </div>
+      <div className="w-20 max-w-full">
+        <label className="label" htmlFor={`${id}-type`}>Type</label>
+        <select id={`${id}-type`} name="ratingType" defaultValue={type ?? ""} className="input" aria-label="NTRP rating type">
+          <option value="">–</option>
+          {NTRP_TYPES.map((code) => <option key={code} value={code}>{code}</option>)}
+        </select>
+      </div>
     </div>
   );
 }

@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import { seedNct } from "@/db/seed-data";
-import { loginToken, membership, person, session } from "@/db/schema";
+import { loginToken, match, membership, person, session, team } from "@/db/schema";
 import { captainOrRedirect, confirmSupabaseLogin, consumeLoginToken, getCurrentUser, requireCaptain } from "@/lib/auth";
 import { hashToken } from "@/lib/tokens";
 import { canEditContact, hasPlaceholderName, importRoster } from "@/lib/people";
 import { personOnTeam } from "@/lib/guards";
-import { loadSampleTeamAction, runSchedulerAction, saveMyNameAction, simulateSmsAction, updateMemberAction } from "@/app/actions";
+import { addPlayerAction, addRosterAction, addScheduleAction, createEventAction, createTeamAction, loadSampleTeamAction, runSchedulerAction, saveMyNameAction, simulateSmsAction, updateMemberAction } from "@/app/actions";
 import { GET as exportRoster } from "@/app/teams/[teamId]/roster/export/route";
 
 const auth = vi.hoisted(() => ({
@@ -195,5 +195,90 @@ describe("own name", () => {
     const fd = new FormData();
     fd.set("name", "Someone");
     await expect(saveMyNameAction(undefined, fd)).rejects.toThrow(/sign in/);
+  });
+});
+
+function form(values: Record<string, string>) {
+  const fd = new FormData();
+  for (const [key, value] of Object.entries(values)) fd.set(key, value);
+  return fd;
+}
+
+describe("captain form defaults", () => {
+  it("sets the first team level for an unrated captain without changing a rating on later teams", async () => {
+    const [captain] = await db.insert(person).values({ name: "Pat", email: auth.email }).returning();
+    const create = (level: string) => createTeamAction(undefined, form({ name: "Ace Angels", level }));
+    expect(await create("3.24")).toMatchObject({ field: "level" });
+    await expect(create("3.5")).rejects.toThrow(/NEXT_REDIRECT/);
+    await expect(create("4.0")).rejects.toThrow(/NEXT_REDIRECT/);
+    expect((await db.select().from(person).where(eq(person.id, captain.id)))[0].ntrp).toBe(3.5);
+  });
+
+  it("requires discrete ratings for adds and edits and keeps an existing rating on a repeat add", async () => {
+    const { team: t } = await seedNct(db, { players: [] });
+    const player = { teamId: t.id, name: "Robin", email: "robin@example.com" };
+    for (const ntrp of ["", "3.24", "unrated", "7.5"]) {
+      expect(await addPlayerAction(undefined, form({ ...player, ntrp }))).toMatchObject({ field: "ntrp" });
+    }
+    expect(await db.select().from(membership)).toHaveLength(1);
+    await addPlayerAction(undefined, form({ ...player, ntrp: "2.5", ratingType: "S" }));
+    const get = async () => (await db.select().from(person).where(eq(person.email, player.email)))[0];
+    const personId = (await get()).id;
+    await addPlayerAction(undefined, form({ ...player, ntrp: "3.0" }));
+    for (const ntrp of ["", "3.24"]) {
+      expect(await updateMemberAction(undefined, form({ ...player, personId, ntrp }))).toMatchObject({ field: "ntrp" });
+    }
+    expect(await get()).toMatchObject({ ntrp: 2.5, ratingType: "S" });
+    await updateMemberAction(undefined, form({ ...player, personId, ntrp: "3.0", ratingType: "C", active: "on" }));
+    expect(await get()).toMatchObject({ ntrp: 3, ratingType: "C" });
+  });
+
+  it("uses the team's actual level for new pasted players and returns bad ratings for correction", async () => {
+    const { team: t } = await seedNct(db, { players: [] });
+    await db.update(team).set({ level: 4.5 }).where(eq(team.id, t.id));
+    const paste = (roster: string) => addRosterAction(undefined, form({ teamId: t.id, roster }));
+    const bad = "Chris, 3.24\nMorgan, unrated";
+    expect(await paste(`Pat, pat@example.com, 4.0C\nTaylor\n${bad}`)).toMatchObject({ values: { roster: bad }, field: "roster" });
+    await paste("Pat, pat@example.com");
+    const rows = await db.select().from(person);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((p) => p.name === "Pat")).toMatchObject({ ntrp: 4, ratingType: "C" });
+    expect(rows.find((p) => p.name === "Taylor")).toMatchObject({ ntrp: 4.5, ratingType: null });
+  });
+
+  it("leaves legacy demo players unrated when adding other players or repeating an add", async () => {
+    const { team: t, players: [demo] } = await seedNct(db, { demo: true });
+    await db.update(person).set({ ntrp: null, ratingType: null }).where(eq(person.id, demo.id));
+    await importRoster(db, t.id, [{ name: "New", phone: null, email: null, ntrp: null, ratingType: null }]);
+    await importRoster(db, t.id, [demo], "single");
+    const rows = await db.select().from(person);
+    expect(rows.find((p) => p.id === demo.id)?.ntrp).toBeNull();
+    expect(rows.find((p) => p.name === "New")?.ntrp).toBe(t.level);
+  });
+
+  it("does not fill another team's unrated profile or add an unrated player by matching contacts", async () => {
+    const { team: t } = await seedNct(db, { players: [] });
+    const { players: [other] } = await seedNct(db, { captainEmail: "b@example.com", captainPhone: "+18605550198" });
+    await db.update(person).set({ ntrp: null }).where(eq(person.id, other.id));
+    expect(await importRoster(db, t.id, [other])).toMatchObject({ conflicts: 1, added: 0 });
+    expect((await db.select().from(person).where(eq(person.id, other.id)))[0].ntrp).toBeNull();
+    await expect(personOnTeam(db, t.id, other.id)).rejects.toThrow(/isn't on this team/);
+  });
+
+  it("saves default durations across DST and midnight, preserves explicit ends and covers pasted matches", async () => {
+    const { team: t, matches } = await seedNct(db, { players: [] });
+    const add = (kind: string, startsAt: string, endsAt = "") =>
+      createEventAction(undefined, form({ teamId: t.id, kind, startsAt, endsAt, opponent: "Aces" }));
+    await add("match", "2027-03-14T01:30");
+    await add("clinic", "2027-11-07T00:45", "2027-11-07T01:15");
+    await add("practice", "2027-12-31T23:30");
+    await add("social", "2027-01-01T12:00");
+    await add("practice", "2027-01-02T11:00", "2027-01-02T11:45");
+    await addScheduleAction(undefined, form({ teamId: t.id, schedule: "2/1/2027 7pm vs Tigers" }));
+    const all = await db.select().from(match).where(eq(match.teamId, t.id)).orderBy(match.startsAt);
+    const rows = all.filter((r) => !matches.some((m) => m.id === r.id));
+    expect(rows.map((r) => [r.kind, r.endsAt && (+r.endsAt - +r.startsAt) / 60_000])).toEqual([
+      ["social", 60], ["practice", 45], ["match", 120], ["match", 120], ["clinic", 90], ["practice", 90],
+    ]);
   });
 });

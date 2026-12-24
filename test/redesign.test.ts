@@ -22,7 +22,7 @@ import { suggestLineup } from "@/lib/lineup";
 import { saveLineResults, validScore } from "@/lib/results";
 import { matchOutcome, teamStats } from "@/lib/stats";
 import { rosterCsv } from "@/lib/roster";
-import { captainActions } from "@/lib/dashboard";
+import { captainActions, scoreAction } from "@/lib/dashboard";
 import { getFormat } from "@/lib/usta";
 import { ymd } from "@/lib/time";
 
@@ -88,6 +88,15 @@ describe("results and stats", () => {
     expect(r.ok).toBe(true);
     return { m, slots };
   }
+
+  it("only offers score entry for started matches with a published lineup", async () => {
+    const { m } = await publishFor(a);
+    const [published, unpublished] = (await teamStats(db, a.team.id, fmt)).perMatch;
+    expect(scoreAction(published, fmt, new Date(+m.startsAt - 1))).toBeNull();
+    expect(scoreAction(published, fmt, m.startsAt)).toBe("Enter scores");
+    expect(scoreAction(unpublished, fmt, unpublished.match.startsAt)).toBeNull();
+    expect(scoreAction({ ...published, match: { ...m, status: "cancelled" } }, fmt, m.startsAt)).toBeNull();
+  });
 
   it("needs a published lineup and the team's own match", async () => {
     const after = new Date(a.matches[0].startsAt.getTime() + DAY);
@@ -212,6 +221,28 @@ describe("broadcasts", () => {
 });
 
 describe("captainActions", () => {
+  it("puts the latest unfinished scores after dropouts and before routine lineup work", () => {
+    const [older, partial, complete, cancelled, latest, next] = a.matches;
+    const empty = matchOutcome(fmt, []);
+    const actions = captainActions({
+      teamId: "t", tz: "America/New_York", now: latest.startsAt, format: fmt,
+      nextMatch: next, nextMatchCounts: { yes: 8, maybe: 0, no: 0, none: 0 }, nextMatchPublished: false,
+      nextMatchSlots: [{ line: "D1", personId: "p", confirmation: "declined" }],
+      nameOf: () => "Dan", pendingBroadcasts: [], ineligiblePlayers: 0,
+      results: [
+        { published: true, match: older, outcome: empty },
+        { published: true, match: partial, outcome: matchOutcome(fmt, [{ line: "S1", outcome: "won" }]) },
+        { published: true, match: complete, outcome: matchOutcome(fmt, fmt.lines.map(({ key }) => ({ line: key, outcome: "won" }))) },
+        { published: true, match: { ...cancelled, status: "cancelled" }, outcome: empty },
+        { published: true, match: latest, outcome: empty },
+        { published: true, match: next, outcome: empty },
+      ],
+    });
+    expect(actions.map((a) => a.cta)).toEqual(["Find a sub", "Enter scores", "Finish scores", "Build lineup"]);
+    expect(actions[1].href).toBe(`/teams/t/lineup/${latest.id}#results`);
+    expect(actions[2].href).toBe(`/teams/t/lineup/${partial.id}#results`);
+  });
+
   it("lists real problems with links", () => {
     const m = { ...a.matches[0] };
     const actions = captainActions({

@@ -2,7 +2,10 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
+import type { EventKind } from "@/db/schema";
+import { Sheet } from "@/components/sheet";
+import { AddEventForm } from "./add-event-form";
 import { cn } from "@/components/kit";
 
 export type CalendarEvent = {
@@ -23,6 +26,8 @@ export type CalendarEvent = {
 export type CalendarDay = {
   key: string;
   num: string;
+  label: string;
+  startsAt: string;
   inMonth: boolean;
 };
 
@@ -32,15 +37,49 @@ export type CalendarDay = {
  * narrow cells never truncate into single digits like "1:...".
  */
 export function ScheduleCalendar({
+  teamId,
+  timezone,
+  addKind,
+  venue,
   monthLabel,
   days,
   events,
 }: {
+  teamId: string;
+  timezone: string;
+  addKind: EventKind;
+  venue: string | null;
   monthLabel: string;
   days: CalendarDay[];
   events: CalendarEvent[];
 }) {
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+
+  const [adding, setAdding] = useState<CalendarDay | null>(null);
+  const [notice, setNotice] = useState("");
+
+  function emptyDay(d: CalendarDay, compact: boolean) {
+    return (
+      <button
+        key={d.key}
+        type="button"
+        aria-label={`Add event on ${d.label}`}
+        aria-haspopup="dialog"
+        onClick={() => {
+          setNotice("");
+          setAdding(d);
+        }}
+        className={cn(
+          "group flex cursor-pointer justify-between hover:bg-accent-soft focus-visible:-outline-offset-2",
+          compact ? "h-11 justify-center pt-1.5" : "min-h-24 p-1.5 text-xs",
+          d.inMonth ? (compact ? "font-medium" : "bg-card") : (compact ? "text-muted" : "bg-subtle text-muted"),
+        )}
+      >
+        <span className={compact ? "inline-flex size-7 items-center justify-center" : undefined}>{d.num}</span>
+        {!compact && <Plus aria-hidden className="size-4 text-accent opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" />}
+      </button>
+    );
+  }
 
   const byDay = new Map<string, CalendarEvent[]>();
   for (const e of events) {
@@ -53,6 +92,21 @@ export function ScheduleCalendar({
 
   return (
     <>
+      <p role="status" className="mb-3 text-sm text-muted">{notice || "Select an empty day to add an event"}</p>
+      <Sheet open={!!adding} onClose={() => setAdding(null)} title="Add an event" sub={adding?.label}>
+        {adding && (
+          <AddEventForm
+            teamId={teamId}
+            timezone={timezone}
+            defaults={{ kind: addKind, venue, startsAt: adding.startsAt }}
+            onAdded={(message) => {
+              setNotice(message);
+              setSelectedDay(null);
+              setAdding(null);
+            }}
+          />
+        )}
+      </Sheet>
       {/* Mobile: compact calendar with dots + agenda list */}
       <div className="space-y-4 md:hidden">
         <div className="border-y border-line py-3">
@@ -70,16 +124,7 @@ export function ScheduleCalendar({
               const hasOther = dayEvents.some((e) => !e.isMatch && !e.cancelled);
               const onlyCancelled = hasEvents && dayEvents.every((e) => e.cancelled);
 
-              if (!hasEvents) {
-                return (
-                  <div
-                    key={d.key}
-                    className={cn("flex h-11 flex-col items-center justify-start pt-1.5", d.inMonth ? "font-medium" : "text-muted")}
-                  >
-                    <span className="inline-flex size-7 items-center justify-center rounded-full">{d.num}</span>
-                  </div>
-                );
-              }
+              if (!hasEvents) return emptyDay(d, true);
 
               return (
                 <button
@@ -170,7 +215,7 @@ export function ScheduleCalendar({
         {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
           <div key={d} className="bg-card px-2 py-1.5 text-xs font-medium text-muted">{d}</div>
         ))}
-        {days.map((d) => (
+        {days.map((d) => !byDay.has(d.key) ? emptyDay(d, false) : (
           <div key={d.key} className={cn("min-h-24 p-1.5", d.inMonth ? "bg-card" : "bg-subtle text-muted")}>
             <div className="text-xs">{d.num}</div>
             <ul className="mt-1 space-y-1">

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { DB } from "@/db";
 import { membership, person, team, type EligibilityStatus, type Membership, type Person } from "@/db/schema";
 import { eligibilityStatusSchema } from "./eligibility";
-import type { RosterRow } from "./parse";
+import { playerRating, type RosterRow } from "./parse";
 import { channelsFor } from "./messaging/channels";
 import { existingOptOut } from "./messaging/email-opt-out";
 import { NotOnTeamError } from "./guards";
@@ -55,13 +55,18 @@ export async function canEditContact(db: DB, teamId: string, p: Person) {
 }
 
 /** Caller has checked the captain's team. Serialize profile edits and roster attachments on the person. */
-export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
+export async function importRoster(db: DB, teamId: string, rows: RosterRow[], source: "paste" | "single" = "paste") {
   return db.transaction(async (tx) => {
-    const [t] = await tx.select({ demo: team.demo }).from(team).where(eq(team.id, teamId));
+    const [t] = await tx.select({ demo: team.demo, level: team.level }).from(team).where(eq(team.id, teamId));
     let added = 0;
     let updated = 0;
     let conflicts = 0;
     for (const row of rows) {
+      const rating = playerRating.safeParse({ ...row, ntrp: row.ntrp ?? t.level });
+      if (!rating.success) {
+        conflicts++;
+        continue;
+      }
       const matches = await contacts(tx, row, t.demo).for("update");
       if (matches.length > 1) {
         conflicts++;
@@ -72,7 +77,7 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
         const optOut = await existingOptOut(tx, row.email, t.demo);
         const channel = channelsFor({ ...row, smsOptOut: false, optedOutEmail: optOut?.optedOutEmail ?? null, demo: t.demo })[0] ?? "email";
         const [created] = await tx.insert(person)
-          .values({ ...row, ...optOut, channel, demo: t.demo }).returning({ id: person.id });
+          .values({ ...row, ...rating.data, ...optOut, channel, demo: t.demo }).returning({ id: person.id });
         await tx.insert(membership).values({ teamId, personId: created.id });
         added++;
         continue;
@@ -82,7 +87,7 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
       const current = teams.find((m) => m.teamId === teamId);
       if (!current) {
         // A single matching field cannot disclose a different or missing second contact.
-        if (p.phone !== row.phone || (p.email?.toLowerCase() ?? null) !== row.email) {
+        if (p.phone !== row.phone || (p.email?.toLowerCase() ?? null) !== row.email || p.ntrp == null) {
           conflicts++;
           continue;
         }
@@ -95,18 +100,26 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
         continue;
       }
       const canEdit = editable(p, teams, teamId);
+      // An import cannot assign a rating to a protected profile to reactivate it.
+      if (!canEdit && !current.active && p.ntrp == null) {
+        conflicts++;
+        continue;
+      }
       if (!canEdit && current.active) {
         // Never report a protected profile as updated when no fields were written.
         if ((row.email && row.email !== p.email?.toLowerCase()) || (row.phone && row.phone !== p.phone)) conflicts++;
         continue;
       }
       if (canEdit) {
+        // The single-player form always submits its preselected level. A repeat
+        // add must not replace an existing player's rating with that default.
+        const keepRating = source === "single" && (p.ntrp != null || (p.demo && current.active));
+        const ntrp = row.ntrp ?? p.ntrp ?? (current.active ? null : t.level);
         await tx.update(person).set({
           name: p.name.includes("@") ? row.name : p.name,
           phone: p.phone ?? row.phone,
           email: p.email ?? row.email,
-          ntrp: row.ntrp ?? p.ntrp,
-          ratingType: row.ratingType ?? p.ratingType,
+          ...(!keepRating && { ntrp, ratingType: row.ratingType ?? p.ratingType }),
           ...(!p.email && (await existingOptOut(tx, row.email, t.demo))),
         }).where(eq(person.id, p.id));
       }
@@ -145,6 +158,7 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
       )).limit(1);
       if (!another) return { error: "Make another active player captain first." };
     }
+    if (!playerRating.safeParse(profile).success) return { error: "Choose a valid NTRP rating", field: "ntrp" };
     const { contact, ...other } = profile;
     const allowContact = editable(p, teams, teamId);
     const optOut = allowContact && contact && contact.email !== p.email ? await existingOptOut(tx, contact.email, p.demo) : null;

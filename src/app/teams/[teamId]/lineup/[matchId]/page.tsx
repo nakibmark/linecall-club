@@ -22,7 +22,6 @@ import type { Slots } from "@/lib/lineup";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerBadge, cn } from "@/components/kit";
 import { ParisCat } from "@/components/paris-cat";
-import { ScrollableTable } from "@/components/scrollable-table";
 import { deleteDraftAction, retryLineupNoticesAction, saveResultsAction } from "@/app/actions";
 import { LineupBuilder } from "./builder";
 import { captainOrRedirect } from "@/lib/auth";
@@ -194,6 +193,62 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         </nav>
       </header>
 
+      {m.status !== "cancelled" && m.startsAt <= now && (
+        <section id="results" className="@container card space-y-3 lg:scroll-mt-36" aria-labelledby="results-h">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="results-h" className="h2">Results <span className="font-normal text-muted lg:sr-only">vs {m.opponent} · {shortWhen(m.startsAt, tz)}</span></h2>
+            {outcome.result && <span className={cn("text-sm font-semibold", outcome.result === "L" && "text-no")}>{outcome.result === "W" ? "Won" : "Lost"} {outcome.won}–{outcome.lost}</span>}
+          </div>
+          {!ctx.lineup?.publishedAt ? (
+            <p className="muted">Publish the lineup that played before entering results so scores credit to the right players</p>
+          ) : (
+            <ActionForm action={saveResultsAction} className="space-y-3">
+              <input type="hidden" name="teamId" value={teamId} />
+              <input type="hidden" name="matchId" value={m.id} />
+              <div className="divide-y divide-line text-sm">
+                {fmt.lines.map((l, i) => {
+                  const r = myResults?.results.find((x) => x.line === l.key);
+                  const comp = r ? effectiveCompletion(r) : "completed";
+                  const names = ctx.slotRows.filter((x) => x.line === l.key).sort((a, b) => a.position - b.position).map((x) => ctx.candidates.find((c) => c.personId === x.personId)?.name ?? "?");
+                  const label = cn("label", i > 0 && "@min-[44rem]:sr-only");
+                  return (
+                    <div key={l.key} className="grid grid-cols-1 items-end gap-2 py-3 @min-[20rem]:grid-cols-2 @min-[32rem]:grid-cols-3 @min-[44rem]:grid-cols-[1fr_10rem_11rem_9rem]">
+                      <div className="col-span-full flex items-baseline gap-3 @min-[44rem]:col-span-1 @min-[44rem]:pb-2.5">
+                        <strong>{l.key}</strong>
+                        <input type="hidden" name="line" value={l.key} />
+                        {names.join(" / ") || <span className="text-muted">(no players)</span>}
+                      </div>
+                      <label>
+                        <span className={label}>Outcome</span>
+                        <select name={`outcome:${l.key}`} defaultValue={r?.outcome ?? ""} className="input" aria-label={`${l.key} outcome`}>
+                          <option value="">Not entered</option>
+                          <option value="won">Won</option>
+                          <option value="lost">Lost</option>
+                        </select>
+                      </label>
+                      <label>
+                        <span className={label}>Score</span>
+                        <input name={`score:${l.key}`} defaultValue={r?.score ?? ""} placeholder="6-3 4-6 10-8" className="input" aria-label={`${l.key} score`} />
+                      </label>
+                      <label className="@min-[20rem]:@max-[32rem]:col-span-full">
+                        <span className={label}>Finish</span>
+                        <select name={`completion:${l.key}`} defaultValue={comp} className="input" aria-label={`${l.key} finish`}>
+                          {LINE_COMPLETIONS.map((c) => (
+                            <option key={c} value={c}>{LINE_COMPLETION_LABEL[c]}</option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                  );
+                })}
+              </div>
+              <SubmitButton>Save results</SubmitButton>
+              <p className="text-xs text-muted">Retired matches count for both players, won defaults count as defaults received, and entering results locks the lineup</p>
+            </ActionForm>
+          )}
+        </section>
+      )}
+
       {notices && notices.rows.some((r) => r.status === "failed" || r.status === "unknown") && (
         <section className="group-box space-y-2 py-3 text-sm" aria-label="Lineup messages">
           <p>
@@ -290,71 +345,6 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
         </div>
         </div>
       </details>
-
-      {m.startsAt <= now && (
-      <section id="results" className="card space-y-3" aria-labelledby="results-h">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="results-h" className="h2">Results</h2>
-          {outcome.result && <span className={cn("text-sm font-semibold", outcome.result === "L" && "text-no")}>{outcome.result === "W" ? "Won" : "Lost"} {outcome.won}–{outcome.lost}</span>}
-        </div>
-        {!ctx.lineup?.publishedAt ? (
-          <p className="muted">Publish the lineup that played before entering results so scores credit to the right players</p>
-        ) : (
-          <ActionForm action={saveResultsAction} className="space-y-3">
-            <input type="hidden" name="teamId" value={teamId} />
-            <input type="hidden" name="matchId" value={m.id} />
-            <ScrollableTable>
-              <table className="w-full text-sm">
-                <thead className="table-head">
-                  <tr>
-                    <th scope="col" className="sticky-col py-2 pr-3">Line</th>
-                    <th scope="col" className="px-3 py-2">Players</th>
-                    <th scope="col" className="px-3 py-2">Outcome</th>
-                    <th scope="col" className="px-3 py-2">Score</th>
-                    <th scope="col" className="px-3 py-2">Finish</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {fmt.lines.map((l) => {
-                    const r = myResults?.results.find((x) => x.line === l.key);
-                    const comp = r ? effectiveCompletion(r) : "completed";
-                    const names = ctx.slotRows.filter((x) => x.line === l.key).sort((a, b) => a.position - b.position).map((x) => ctx.candidates.find((c) => c.personId === x.personId)?.name ?? "?");
-                    return (
-                      <tr key={l.key}>
-                        <th scope="row" className="sticky-col py-2 pr-3 text-left">
-                          {l.key}
-                          <input type="hidden" name="line" value={l.key} />
-                        </th>
-                        <td className="px-3 py-2">{names.join(" / ") || <span className="text-muted">(no players)</span>}</td>
-                        <td className="px-3 py-2">
-                          <select name={`outcome:${l.key}`} defaultValue={r?.outcome ?? ""} className="input w-auto" aria-label={`${l.key} outcome`}>
-                            <option value="">Not entered</option>
-                            <option value="won">Won</option>
-                            <option value="lost">Lost</option>
-                          </select>
-                        </td>
-                        <td className="px-3 py-2">
-                          <input name={`score:${l.key}`} defaultValue={r?.score ?? ""} placeholder="6-3 4-6 10-8" className="input w-40" aria-label={`${l.key} score`} />
-                        </td>
-                        <td className="px-3 py-2">
-                          <select name={`completion:${l.key}`} defaultValue={comp} className="input w-auto" aria-label={`${l.key} finish`}>
-                            {LINE_COMPLETIONS.map((c) => (
-                              <option key={c} value={c}>{LINE_COMPLETION_LABEL[c]}</option>
-                            ))}
-                          </select>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </ScrollableTable>
-            <SubmitButton>Save results</SubmitButton>
-            <p className="text-xs text-muted">Retired matches count for both players, won defaults count as defaults received, and entering results locks the lineup</p>
-          </ActionForm>
-        )}
-      </section>
-      )}
     </div>
   );
 }

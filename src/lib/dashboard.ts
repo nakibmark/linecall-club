@@ -6,6 +6,14 @@ import { shortWhen } from "./time";
 
 export type CaptainAction = { tone: "red" | "amber" | "blue"; text: string; href: string; cta: string };
 
+type MatchProgress = { match: Match; published: boolean; outcome: MatchOutcome };
+
+export function scoreAction({ match, published, outcome }: MatchProgress, format: Format, now: Date) {
+  if (match.kind !== "match" || match.status === "cancelled" || match.startsAt > now || !published) return null;
+  if (outcome.entered === format.lines.length) return "Results";
+  return outcome.entered ? "Finish scores" : "Enter scores";
+}
+
 export type AnswerCounts = { yes: number; maybe: number; no: number; none: number };
 
 export function countAnswers(rosterIds: string[], answers: { personId: string; response: Response }[]): AnswerCounts {
@@ -31,7 +39,7 @@ export function captainActions(input: {
   nameOf: (personId: string) => string;
   /** The player's current answer for the next match. Someone who gave up a spot may have changed their mind. */
   answerOf?: (personId: string) => Response | null;
-  results: { match: Match; outcome: MatchOutcome }[];
+  results: MatchProgress[];
   pendingBroadcasts: { title: string; pending: number }[];
   ineligiblePlayers: number;
   /** Automatic requests are off, and nobody has been asked about the next match though it's close enough. */
@@ -53,6 +61,26 @@ export function captainActions(input: {
           : { tone: "red", text: `${input.nameOf(s.personId)} dropped out of ${s.line}`, href: `${base}/lineup/${m.id}`, cta: "Find a sub" },
       );
     }
+  }
+  const needScores = input.results.filter(
+    (r) =>
+      r.match.startsAt <= now &&
+      r.match.kind === "match" &&
+      r.match.status !== "cancelled" &&
+      r.outcome.entered < input.format.lines.length &&
+      now.getTime() - r.match.startsAt.getTime() < 60 * 86400_000,
+  );
+  for (const r of needScores.slice(-2).reverse()) {
+    const action = scoreAction(r, input.format, now);
+    const match = `${shortWhen(r.match.startsAt, tz)} ${eventName(r.match)}`;
+    out.push({
+      tone: "blue",
+      text: action ? match : `${match} · Publish the lineup to enter scores`,
+      href: `${base}/lineup/${r.match.id}${action ? "#results" : ""}`,
+      cta: action ?? "Open lineup",
+    });
+  }
+  if (m && c) {
     if (!input.nextMatchPublished) {
       const days = (m.startsAt.getTime() - now.getTime()) / 86400_000;
       out.push({ tone: days <= 3 ? "red" : "blue", text: `The lineup isn't published yet`, href: `${base}/lineup/${m.id}`, cta: "Build lineup" });
@@ -64,16 +92,6 @@ export function captainActions(input: {
   if (input.optedOut?.length) {
     const [first, ...rest] = input.optedOut;
     out.push({ tone: "red", text: `${rest.length ? `${input.optedOut.length} players` : first} opted out of messages, so contact ${rest.length ? "them" : first.split(" ")[0]} yourself`, href: `${base}/roster#opted-out`, cta: "See roster" });
-  }
-  const needScores = input.results.filter(
-    (r) =>
-      r.match.startsAt < now &&
-      r.match.status !== "cancelled" &&
-      r.outcome.entered < input.format.lines.length &&
-      now.getTime() - r.match.startsAt.getTime() < 60 * 86400_000,
-  );
-  for (const r of needScores.slice(-2)) {
-    out.push({ tone: "blue", text: `Enter scores for ${shortWhen(r.match.startsAt, tz)} ${eventName(r.match)}`, href: `${base}/lineup/${r.match.id}#results`, cta: "Enter scores" });
   }
   for (const b of input.pendingBroadcasts.slice(0, 2)) {
     out.push({ tone: "blue", text: `${b.pending} haven't responded to “${b.title}”`, href: `${base}/communications`, cta: "Nudge" });
