@@ -36,6 +36,7 @@ The repo is a single Next.js app at the root, using **npm**, **Postgres on Supab
 npm install
 npm run dev        # embedded PGlite in .data/ when DATABASE_URL is unset
 npm test           # Vitest
+npm run test:runtime  # after `npm run build`: opens every page on the production and dev servers, fails on anything they log
 npm run lint
 npx tsc --noEmit   # type check
 npm run db:generate  # after editing src/db/schema.ts; commit the generated SQL

@@ -1,0 +1,55 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+const KID = "runtime-test";
+const HOUR = 3600;
+
+/**
+ * Just enough of Supabase Auth, on localhost, for the app's own client code to
+ * run unchanged: the signing keys getClaims() verifies against, and the
+ * endpoint the proxy refreshes an expired session with.
+ */
+export async function startSupabaseStub(user: { id: string; email: string }) {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = { ...publicKey.export({ format: "jwk" }), kid: KID, alg: "ES256", use: "sig", key_ops: ["verify"] };
+  let refreshes = 0;
+
+  const session = (expiresAt: number) => {
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const unsigned = `${part({ alg: "ES256", typ: "JWT", kid: KID })}.${part({
+      sub: user.id, email: user.email, role: "authenticated", aud: "authenticated", iat: expiresAt - HOUR, exp: expiresAt,
+    })}`;
+    const signature = sign("sha256", Buffer.from(unsigned), { key: privateKey, dsaEncoding: "ieee-p1363" });
+    return {
+      access_token: `${unsigned}.${signature.toString("base64url")}`,
+      refresh_token: "refresh-token",
+      token_type: "bearer",
+      expires_in: HOUR,
+      expires_at: expiresAt,
+      user: { id: user.id, email: user.email, aud: "authenticated", app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" },
+    };
+  };
+  const now = () => Math.floor(Date.now() / 1000);
+
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    const body = path === "/auth/v1/.well-known/jwks.json" ? { keys: [jwk] } : path === "/auth/v1/token" ? session(now() + HOUR) : null;
+    if (path === "/auth/v1/token") refreshes++;
+    res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(body ?? { message: "not stubbed" }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+  /** The cookie @supabase/ssr writes: named after the host's first label. */
+  const cookie = (expiresAt: number) =>
+    `sb-localhost-auth-token=base64-${Buffer.from(JSON.stringify(session(expiresAt))).toString("base64url")}`;
+
+  return {
+    url: `http://localhost:${(server.address() as AddressInfo).port}`,
+    signedIn: () => cookie(now() + HOUR),
+    expired: () => cookie(now() - HOUR),
+    refreshes: () => refreshes,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}

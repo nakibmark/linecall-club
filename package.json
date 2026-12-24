@@ -9,6 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "test:runtime": "vitest run --config vitest.runtime.config.mts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "seed": "tsx scripts/seed.ts",
@@ -51,6 +52,10 @@
     "vitest": "^5.1.2"
   },
   "overrides": {
+    "@esbuild-kit/esm-loader": "npm:tsx@^4.21.0",
+    "@vercel/cli-config": {
+      "zod": "$zod"
+    },
     "eslint-plugin-import": {
       "eslint": "$eslint"
     },

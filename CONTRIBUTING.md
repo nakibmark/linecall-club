@@ -13,6 +13,7 @@ npx next typegen
 npx tsc --noEmit
 npm test
 npm run build
+npm run test:runtime
 ```
 
 Open a pull request with the problem, the change and how you verified it. For UI changes, include a phone-sized screenshot using sample data. Report [security issues privately](SECURITY.md).

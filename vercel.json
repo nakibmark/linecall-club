@@ -1,5 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "unset npm_config_cache_dir && npm install",
+  "buildCommand": "unset npm_config_cache_dir && npm run vercel-build",
   "functions": {
     "src/app/api/cron/route.ts": {
       "experimentalTriggers": [{ "type": "schedule/v1beta" }]

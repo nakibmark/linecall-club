@@ -1,5 +1,6 @@
 /** Apply migrations in ./drizzle to the configured database (see src/db/url.ts), or the local PGlite dev DB. */
 import path from "node:path";
+import { logMigrationNotice } from "../src/db/notices";
 import { migrationDatabaseUrl } from "../src/db/url";
 
 async function main() {
@@ -10,7 +11,7 @@ async function main() {
     const { drizzle } = await import("drizzle-orm/postgres-js");
     const { migrate } = await import("drizzle-orm/postgres-js/migrator");
     // prepare: false because Supabase's transaction pooler can't hold prepared statements.
-    const client = postgres(url, { max: 1, prepare: false });
+    const client = postgres(url, { max: 1, prepare: false, onnotice: (notice) => logMigrationNotice(notice) });
     await migrate(drizzle(client), { migrationsFolder: folder });
     await client.end();
   } else if (process.env.VERCEL) {

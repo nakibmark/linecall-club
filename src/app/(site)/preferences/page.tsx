@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { ArrowLeft, Check, Monitor, Moon, Sun, type LucideIcon } from "lucide-react";
 import { saveColorModeAction, saveMyNameAction, saveThemeAction } from "@/app/actions";
 import { CourtStrip } from "@/components/court";
 import { ActionForm, SubmitButton } from "@/components/forms";
+import { Bone } from "@/components/skeleton";
 import { WhimsyToggle } from "@/components/whimsy-toggle";
 import { COLOR_MODES, THEMES, type ColorMode, type Theme } from "@/db/schema";
 import { userOrRedirect } from "@/lib/auth";
@@ -16,8 +18,7 @@ const colorModes: Record<ColorMode, { label: string; Icon: LucideIcon }> = {
   system: { label: "Follow system", Icon: Monitor },
 };
 
-export default async function Preferences() {
-  const user = await userOrRedirect();
+export default function Preferences() {
   return (
     <div className="mx-auto max-w-2xl space-y-7">
       <div>
@@ -26,6 +27,40 @@ export default async function Preferences() {
         </Link>
         <h1 className="h1">Preferences</h1>
       </div>
+      {/* The heading opens at once; the choices need the signed-in account. */}
+      <Suspense fallback={<ChoicesSkeleton />}>
+        <Choices />
+      </Suspense>
+    </div>
+  );
+}
+
+function ChoicesSkeleton() {
+  return (
+    <div className="space-y-7" role="status" aria-label="Loading">
+      {[
+        { count: 1, grid: "max-w-xs", bone: "h-10" },
+        { count: 3, grid: "grid gap-2.5 sm:grid-cols-3 sm:gap-3", bone: "h-12" },
+        { count: 6, grid: "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4", bone: "h-36" },
+      ].map(({ count, grid, bone }) => (
+        <div key={count} className="card">
+          <Bone className="h-5 w-24" />
+          <Bone className="mt-2 mb-5 h-4 w-56" />
+          <div className={grid}>
+            {Array.from({ length: count }, (_, i) => (
+              <Bone key={i} className={bone} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+async function Choices() {
+  const user = await userOrRedirect();
+  return (
+    <>
       <section className="card" aria-labelledby="name-heading">
         <h2 id="name-heading" className="h2">Name</h2>
         <p className="muted mt-1 mb-5">
@@ -99,7 +134,7 @@ export default async function Preferences() {
         </ActionForm>
         {user.theme !== "quiet" && <WhimsyToggle disabled={!user.whimsy} />}
       </section>
-    </div>
+    </>
   );
 }
 

@@ -1,6 +1,7 @@
 import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import type { SupabaseAuthConfig } from "@/lib/auth-config";
 
@@ -8,8 +9,13 @@ import type { SupabaseAuthConfig } from "@/lib/auth-config";
  * Supabase client bound to this request's cookies, for reading and changing
  * the signed-in session. Server Components can't write cookies; the proxy
  * (src/proxy.ts) refreshes expired tokens before they render.
+ *
+ * The client compares the session's expiry with the clock as soon as it is
+ * created, so who is signed in is request-time data. cookies() alone doesn't
+ * say so: it resolves while Next.js prerenders a page for prefetching.
  */
 export async function supabaseForRequest(cfg: SupabaseAuthConfig) {
+  await io();
   const jar = await cookies();
   return createServerClient(cfg.url, cfg.publishableKey, {
     cookies: {

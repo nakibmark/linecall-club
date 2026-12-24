@@ -1,0 +1,69 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createPgliteDb } from "@/db/pglite";
+import { delivery, lineup, membership, person, session } from "@/db/schema";
+import { createSubscription } from "@/lib/calendar/subscriptions";
+import { createDemoTeam, demoPlayerLink } from "@/lib/demo";
+import { hashToken } from "@/lib/tokens";
+import { startApp } from "./app-server";
+import { startSupabaseStub } from "./supabase-stub";
+
+const CAPTAIN = { id: "11111111-1111-4111-8111-111111111111", email: "captain@example.com" };
+export const CAPTAIN_NAME = "Pat Captain";
+export const DEMO_CAPTAIN_NAME = "Demo Captain";
+export const TEAM_NAME = "Ace Angels";
+
+/** The app serving a mid-season team that both a real captain and a demo captain run. */
+export async function serveSeason(mode: "start" | "dev") {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
+  const data = path.join(dir, "db");
+  const db = await createPgliteDb(data);
+  const { team, captain, players } = await createDemoTeam(db);
+  const [real] = await db.insert(person).values({ name: CAPTAIN_NAME, email: CAPTAIN.email, channel: "email" }).returning();
+  await db.insert(membership).values({ teamId: team.id, personId: real.id, role: "captain" });
+  await db.insert(session).values({
+    tokenHash: hashToken("demo-session"), personId: captain.id, expiresAt: new Date(Date.now() + 86400_000),
+  });
+  await db.insert(delivery).values({
+    channel: "email", to: "player@example.com", body: "Hello", kind: "ask", status: "outbox", provider: "outbox",
+    personId: players[0].id, teamId: team.id, unsubscribeHash: hashToken("stop-email"),
+  });
+  const player = `/r/${await demoPlayerLink(db, team.id)}`;
+  const calendar = await createSubscription(db, { captainId: real.id, teamId: team.id }, "team");
+  const [{ matchId }] = await db.select({ matchId: lineup.matchId }).from(lineup).limit(1);
+  // PGlite allows one process at a time: hand the directory over to the app.
+  await db.$client.close();
+
+  const home = `/teams/${team.id}`;
+  const supabase = await startSupabaseStub(CAPTAIN);
+  const app = await startApp(mode, {
+    PGLITE_DIR: data,
+    NEXT_PUBLIC_SUPABASE_URL: supabase.url,
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "test",
+    TRUSTED_LOGIN_EMAILS: CAPTAIN.email,
+  });
+
+  return {
+    app,
+    supabase,
+    demoCookie: "cc_session=demo-session",
+    pages: {
+      team: ["", "/availability", "/communications", "/lineup", `/lineup/${matchId}`, "/roster", "/schedule", "/settings"].map((p) => home + p),
+      account: ["/", "/preferences", "/teams/new"],
+      open: ["/", player, "/unsubscribe/stop-email", "/demo/local-season", "/auth/confirm?token_hash=x&type=email", "/auth/old-link"],
+    },
+    files: { roster: `${home}/roster/export`, calendar: `/api/calendar/${calendar}.ics`, manifest: `${player}/manifest.webmanifest` },
+    oldMatchLink: { from: `${home}/matches/${matchId}`, to: `${home}/lineup/${matchId}` },
+    /** Reads to the end: Next.js streams its follow-up prerender after the page. */
+    async open(url: string, cookie = "", headers: Record<string, string> = {}) {
+      const res = await fetch(app.url + url, { headers: { ...headers, cookie } });
+      return { status: res.status, body: await res.text() };
+    },
+    async stop() {
+      await app.stop();
+      await supabase.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
