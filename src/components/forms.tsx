@@ -1,10 +1,13 @@
 "use client";
 
-import { startTransition, useActionState, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { createContext, startTransition, useActionState, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import type { FormState } from "@/app/actions";
 
 const FIELD_ERROR = "data-field-error";
+
+/** Where an ActionForm's last save stands, for the fields in saved-field.tsx. */
+export const SaveStatus = createContext<"saving" | "saved" | undefined>(undefined);
 
 /** Take the error mark off a field, once it's fixed or the form is sent again. */
 function clearFieldErrors(form: HTMLFormElement) {
@@ -90,7 +93,7 @@ export function ActionForm({
         startTransition(() => formAction(fd));
       }}
     >
-      {children}
+      <SaveStatus value={pending ? "saving" : state?.message && !state.error ? "saved" : undefined}>{children}</SaveStatus>
       <FormStatusMessage state={dismissed === state || pending ? undefined : state} id={messageId} />
     </form>
   );

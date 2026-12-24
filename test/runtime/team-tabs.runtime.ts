@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { openBrowser, type Window } from "./browser";
 import { CAPTAIN_NAME, serveSeason, TEAM_NAME } from "./season";
 
@@ -236,6 +236,134 @@ it("shows the first rating a co-captain gave a player, not the lowest on the lis
   await heading(mine, "Roster");
   await mine.settle();
   expect(await field(mine, "#f-ntrp")).toBe("3.5");
+});
+
+/** Waits for a visible field to hold this, for changes that arrive after the page opens. */
+const holds = (w: Window, selector: string, value: string) =>
+  w.until(`${selector} to hold “${value}”`, ({ selector, value }) =>
+    [...document.querySelectorAll<HTMLInputElement>(selector)].some((e) => e.checkVisibility() && e.value === value), { selector, value });
+async function editProfile(w: Window) {
+  await w.open(`${home}/roster`);
+  await heading(w, "Roster");
+  await tap(w, "Edit profile info");
+}
+/** Fills in the open profile and taps Save, but keeps the request from leaving until `release`. */
+async function saveProfileHeld(w: Window, values: Record<string, string>) {
+  for (const [selector, value] of Object.entries(values)) await type(w, selector, value);
+  w.hold("action");
+  await tap(w, "Save profile");
+  await vi.waitFor(() => expect(w.held()).toBe(1));
+}
+
+it("follows a co-captain's change to a phone and UTR that were stored differently than typed", async () => {
+  await editProfile(mine);
+  await type(mine, "#f-phone", "860-555-0199");
+  await type(mine, "#f-utr", "6.80");
+  await type(mine, "#f-email", "  BETH@EXAMPLE.COM  ");
+  await tap(mine, "Save profile");
+  await says(mine, "Profile saved");
+  expect(await field(mine, "#f-phone")).toBe("+18605550199");
+  expect(await field(mine, "#f-utr")).toBe("6.8");
+  expect(await field(mine, "#f-email")).toBe("beth@example.com");
+
+  // Stored as what's already there, so nothing new comes back from the server.
+  await saveProfileHeld(mine, { "#f-utr": "6.80" });
+  await mine.release();
+  await says(mine, "Profile saved");
+  expect(await field(mine, "#f-utr")).toBe("6.8");
+
+  await mine.settle();
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await editProfile(theirs);
+  await type(theirs, "#f-phone", "+18605550188");
+  await type(theirs, "#f-utr", "7.2");
+  await tap(theirs, "Save profile");
+  await says(theirs, "Profile saved");
+
+  await tab(mine, "Roster");
+  await heading(mine, "Roster");
+  await holds(mine, "#f-phone", "+18605550188");
+  await holds(mine, "#f-utr", "7.2");
+  await type(mine, "#f-status", "Wrist sore");
+  await tap(mine, "Save profile");
+  await says(mine, "Profile saved");
+
+  await editProfile(theirs);
+  expect(await field(theirs, "#f-status")).toBe("Wrist sore");
+  expect(await field(theirs, "#f-phone")).toBe("+18605550188");
+  expect(await field(theirs, "#f-utr")).toBe("7.2");
+});
+
+it("keeps what was typed while a save was on its way", async () => {
+  await editProfile(mine);
+  const status = await field(mine, "#f-status");
+  await saveProfileHeld(mine, { "#f-phone": "860-555-0191", "#f-utr": "6.40", "#f-status": "Back Friday" });
+  await type(mine, "#f-phone", "860-555-0177");
+  // Putting back what was there before the save is an edit too.
+  await type(mine, "#f-status", String(status));
+  await mine.release();
+  await says(mine, "Profile saved");
+  expect(await field(mine, "#f-utr")).toBe("6.4");
+  expect(await field(mine, "#f-phone")).toBe("860-555-0177");
+  expect(await field(mine, "#f-status")).toBe(status);
+
+  await mine.settle();
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await editProfile(theirs);
+  await type(theirs, "#f-phone", "+18605550166");
+  await type(theirs, "#f-utr", "7.5");
+  await type(theirs, "#f-status", "Back Monday");
+  await tap(theirs, "Save profile");
+  await says(theirs, "Profile saved");
+
+  await tab(mine, "Roster");
+  await heading(mine, "Roster");
+  await holds(mine, "#f-utr", "7.5");
+  expect(await field(mine, "#f-phone")).toBe("860-555-0177");
+  expect(await field(mine, "#f-status")).toBe(status);
+});
+
+it("shows what was stored after leaving the tab while a save was on its way", async () => {
+  await editProfile(mine);
+  await mine.settle();
+  await saveProfileHeld(mine, { "#f-phone": "860-555-0144", "#f-utr": "5.50" });
+  await tab(mine, "Overview");
+  await mine.release();
+  await heading(mine, "Sample Team");
+  await mine.settle();
+  await tab(mine, "Roster");
+  await heading(mine, "Roster");
+  await holds(mine, "#f-phone", "+18605550144");
+  await holds(mine, "#f-utr", "5.5");
+  await mine.settle();
+  expect(await field(mine, "#f-phone")).toBe("+18605550144");
+  expect(await field(mine, "#f-utr")).toBe("5.5");
+});
+
+it("keeps scores typed before and after a save that failed", async () => {
+  const match = `${home}/lineup/${season.lastMatch.id}`;
+  await mine.open(match);
+  await type(mine, '[name="score:S1"]', "not-a-score");
+  await type(mine, '[name="score:S2"]', " 6-2 6-2 ");
+  await tap(mine, "Save results");
+  await says(mine, "S1: enter the score");
+  expect(await field(mine, '[name="score:S1"]')).toBe("not-a-score");
+  await type(mine, '[name="score:S1"]', " 6-4 6-4 ");
+
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await theySave(match, { '[name="score:S1"]': "7-5 6-3", '[name="score:S2"]': "6-1 6-0", '[name="score:D1"]': "6-3 6-4" }, "Save results", "Saved");
+  await mine.run((to) => (window as unknown as { next: { router: { push(to: string): void } } }).next.router.push(to), match);
+  await holds(mine, '[name="score:D1"]', "6-3 6-4");
+  expect(await field(mine, '[name="score:S1"]')).toBe(" 6-4 6-4 ");
+  expect(await field(mine, '[name="score:S2"]')).toBe(" 6-2 6-2 ");
+
+  await tap(mine, "Save results");
+  await says(mine, "Saved results");
+  expect(await field(mine, '[name="score:S1"]')).toBe("6-4 6-4");
+  expect(await field(mine, '[name="score:S2"]')).toBe("6-2 6-2");
 });
 
 it("keeps both removals when editing the same lineup through the tab and Overview", async () => {

@@ -85,8 +85,8 @@ export async function openBrowser() {
       const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
       const page = (method: string, params?: Json) => send(method, params, String(sessionId));
 
-      // While holding, requests that open a page wait. Prefetches and saves go through.
-      let holding = false;
+      // While holding, requests that open a page wait, or the ones that save something. The rest go through.
+      let holding: "open" | "action" | null = null;
       let held: string[] = [];
       let opened = 0;
       let prefetched: Prefetch[] = [];
@@ -95,13 +95,14 @@ export async function openBrowser() {
         const { url, headers } = params.request as { url: string; headers: Record<string, string> };
         const sent = new Set(Object.keys(headers).map((h) => h.toLowerCase()));
         const requestId = String(params.requestId);
-        const opens = sent.has("rsc") && !sent.has("next-router-prefetch") && !sent.has("next-action");
+        const isAction = sent.has("next-action");
+        const opens = sent.has("rsc") && !sent.has("next-router-prefetch") && !isAction;
         if (opens) opened++;
         else if (sent.has("rsc")) {
           // Without the cookie, so a test can ask for the same thing as someone else.
           prefetched.push({ path: new URL(url).pathname, url, headers: Object.fromEntries(Object.entries(headers).filter(([h]) => h.toLowerCase() !== "cookie")) });
         }
-        if (opens && holding) held.push(requestId);
+        if ((holding === "open" && opens) || (holding === "action" && isAction)) held.push(requestId);
         else void page("Fetch.continueRequest", { requestId }).catch(() => {});
       });
       await page("Page.enable");
@@ -149,11 +150,11 @@ export async function openBrowser() {
             await new Promise((r) => setTimeout(r, 700));
           }
         },
-        hold() {
-          holding = true;
+        hold(kind: "open" | "action" = "open") {
+          holding = kind;
         },
         async release() {
-          holding = false;
+          holding = null;
           for (const requestId of held.splice(0)) await page("Fetch.continueRequest", { requestId }).catch(() => {});
         },
         held: () => held.length,
