@@ -54,10 +54,13 @@ jobs:
         with:
           path: .next/cache
           # Turbopack's build cache. A new key whenever sources change, warmed
-          # from the latest cache for the same dependencies.
+          # from the latest cache for the same dependencies, or else from the
+          # latest of any: Turbopack rebuilds whatever a dependency change
+          # touched, and Vercel reuses its cache across them the same way.
           key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'next.config.ts') }}
           restore-keys: |
             nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+            nextjs-${{ runner.os }}-
       - run: npm ci
       - run: ${{ matrix.run }}
 
