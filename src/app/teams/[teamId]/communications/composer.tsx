@@ -100,7 +100,7 @@ export function Composer({
                     </option>
                   ))}
                 </select>
-                <p className="mt-1 text-xs text-muted">Asks “can you make it?” with one-tap answers. Players who already answered won’t get it</p>
+                <p className="mt-1 text-xs text-muted">Skips players who already answered</p>
               </div>
             )}
             <div>
@@ -145,9 +145,8 @@ export function Composer({
               </div>
             </fieldset>
             <div>
-              <label className="label" htmlFor="b-when">Send later</label>
-              <input id="b-when" type="datetime-local" name="scheduledFor" defaultValue={draft?.scheduledFor} className="input" aria-describedby="b-when-hint" />
-              <p id="b-when-hint" className="mt-1 text-xs text-muted">In the team’s time zone ({zone}). Leave it empty to send right away</p>
+              <label className="label" htmlFor="b-when">Send later ({zone})</label>
+              <input id="b-when" type="datetime-local" name="scheduledFor" defaultValue={draft?.scheduledFor} className="input" />
             </div>
             <div className="flex flex-wrap gap-2">
               {/* First in the form on purpose: Return in a field presses it. */}

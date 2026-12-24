@@ -75,10 +75,7 @@ async function Choices() {
         </ActionForm>
       </section>
       <section className="card" aria-labelledby="appearance-heading">
-        <h2 id="appearance-heading" className="h2">Appearance</h2>
-        <p className="muted mt-1 mb-5">
-          Pick light or dark, or match your device
-        </p>
+        <h2 id="appearance-heading" className="h2 mb-4">Appearance</h2>
         <ActionForm action={saveColorModeAction}>
           <div role="group" aria-labelledby="appearance-heading" className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
             {COLOR_MODES.map((mode) => {
@@ -105,10 +102,7 @@ async function Choices() {
         </ActionForm>
       </section>
       <section className="card" aria-labelledby="theme-heading">
-        <h2 id="theme-heading" className="h2">Theme</h2>
-        <p className="muted mt-1 mb-5">
-          Applies across all your teams and devices, with the big tour stops in season order
-        </p>
+        <h2 id="theme-heading" className="h2 mb-4">Theme</h2>
         <ActionForm action={saveThemeAction}>
           <div role="group" aria-labelledby="theme-heading" className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
             {THEMES.map((theme) => {

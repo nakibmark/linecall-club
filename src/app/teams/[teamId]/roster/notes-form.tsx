@@ -29,7 +29,7 @@ export function NotesForm({ teamId, personId, name, notes }: { teamId: string; p
       <input type="hidden" name="teamId" value={teamId} />
       <input type="hidden" name="personId" value={personId} />
       <label htmlFor="notes" className="block text-sm font-semibold">
-        Captain&apos;s notes <span className="font-normal text-muted">(private, never shown to players)</span>
+        Captain&apos;s notes <span className="font-normal text-muted">(captains only)</span>
       </label>
       <textarea
         id="notes"

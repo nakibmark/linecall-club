@@ -209,9 +209,10 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
           })}
         </ul>
       ) : (
-        <EmptyState title="No events match these filters" action={<Link href={href({ add: kind === "all" ? "match" : kind }) + "#add-event"} className="btn-primary">Add an event</Link>}>
-          {events.length ? "Try another type, location, or time range" : "Add your league matches, practices, and clinics to get started"}
-        </EmptyState>
+        <EmptyState
+          title={events.length ? "No events match these filters" : "No events yet"}
+          action={<Link href={href({ add: kind === "all" ? "match" : kind }) + "#add-event"} className="btn-primary">Add an event</Link>}
+        />
       )}
     </div>
   );
@@ -379,11 +380,11 @@ function EventRow({
             <SubmitButton>Save changes</SubmitButton>
           </ActionForm>
           {hasHistory ? (
-            <p className="muted mt-3 text-xs">
-              {e.status === "cancelled"
-                ? "Stays cancelled to keep its answers, lineup, or results history"
-                : "Can\u2019t delete once an event has answers, a lineup, or results (set Status to Cancelled instead)"}
-            </p>
+            e.status !== "cancelled" && (
+              <p className="muted mt-3 text-xs">
+                Has answers, a lineup, or results — set Status to Cancelled instead
+              </p>
+            )
           ) : (
             <ActionForm action={deleteMatchAction} className="mt-3">
               <input type="hidden" name="teamId" value={teamId} />

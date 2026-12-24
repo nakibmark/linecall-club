@@ -87,7 +87,7 @@ async function HomeContent({ searchParams }: Pick<PageProps<"/">, "searchParams"
       )}
       {teams.length === 0 && (
         <div className="card">
-          <p>No teams yet — create one to get started</p>
+          <p>No teams yet</p>
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">

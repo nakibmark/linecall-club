@@ -148,7 +148,7 @@ async function SeasonRecord({ teamId, plates }: { teamId: string; plates: boolea
   const total = perMatch.length;
   return (
     <div className="mt-auto px-2.5 text-sm">
-      <div className="text-muted">{plates && played ? "Season, won and lost" : "Season"}</div>
+      <div className="text-muted">Season</div>
       {played ? (
         <>
           {plates ? (

@@ -133,7 +133,6 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
       {subs.length > 0 && (
         <section>
           <h3 className="h2">Available subs</h3>
-          <p className="text-muted">Available, not in the lineup</p>
           <ul className="mt-1">{subs.map((x) => <li key={x.id}>{x.name}</li>)}</ul>
         </section>
       )}
@@ -227,7 +226,7 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
                 })}
               </div>
               <SubmitButton>Save results</SubmitButton>
-              <p className="text-xs text-muted">Retired matches count for both players, won defaults count as defaults received, and entering results locks the lineup</p>
+              <p className="text-xs text-muted">Saving results locks the lineup</p>
             </ActionForm>
           )}
         </section>

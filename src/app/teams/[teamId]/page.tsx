@@ -99,27 +99,23 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
       {
         done: teammates > 0,
         title: "Add your roster",
-        text: teammates ? `${roster.length} players on the team` : roster.length ? "Just you so far. Paste names, phones, emails, and NTRP from TeamReach or a spreadsheet" : "Paste names, phones, emails, and NTRP from TeamReach or a spreadsheet",
+        text: teammates ? `${roster.length} players` : "Paste names, phones, emails, and NTRP",
         href: `/teams/${teamId}/roster?add=1#add-players`,
         cta: teammates ? "Add more" : "Add players",
       },
       {
         done: events.length > 0,
         title: "Add your schedule",
-        text: events.length ? `${events.length} event${events.length === 1 ? "" : "s"} on the schedule` : "Paste from TennisLink, or add matches and practices one by one",
+        text: events.length ? `${events.length} event${events.length === 1 ? "" : "s"}` : "Paste from TennisLink or add one by one",
         href: `/teams/${teamId}/schedule?add=match#add-event`,
         cta: events.length ? "Add more" : "Add events",
       },
-      { done: false, title: "Ask who can play", text: "Opens once you have teammates and an event. Nothing goes to players until you’ve looked it over, and they answer with one tap", href: null, cta: null },
     ];
     const next = steps.find((x) => !x.done);
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="h1">Welcome to {t.name}</h1>
-          <p className="mt-1 text-muted">Add your players and your schedule, in whichever order suits you</p>
-        </div>
-        <ol className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <h1 className="h1">Welcome to {t.name}</h1>
+        <ol className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {steps.map((x, i) => (
             <li key={x.title} className="card space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
@@ -180,9 +176,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
       ) : (
         <header>
           <h1 className="h1">{t.name}</h1>
-          <EmptyState title="No upcoming matches" action={<Link href={`/teams/${teamId}/schedule?add=match#add-event`} className="btn-primary">Add a match</Link>}>
-            Add your league schedule to start collecting availability and building lineups
-          </EmptyState>
+          <EmptyState title="No upcoming matches" action={<Link href={`/teams/${teamId}/schedule?add=match#add-event`} className="btn-primary">Add a match</Link>} />
         </header>
       )}
 

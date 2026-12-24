@@ -51,7 +51,6 @@ export function PasskeySignIn({ config }: { config: PasskeyConfig }) {
         {pending ? "Waiting for your passkey…" : "Sign in with a passkey"}
       </button>
       {failed && <p role="status" className="mt-2 text-sm">Sign-in didn’t finish, so try again or use an email link</p>}
-      <p className="muted mt-2">No passkey yet? Sign in by email and add one from Your teams</p>
       <div className="muted mt-4 flex items-center gap-3">
         <span className="flex-1 border-t border-line" /> or use email <span className="flex-1 border-t border-line" />
       </div>
@@ -121,10 +120,7 @@ function Settings({ config, userId }: SettingsProps) {
 
   return (
     <div className="max-w-lg space-y-3">
-      <p className="muted">
-        Sign in with Face ID, Touch ID, your device PIN, or a security key instead of waiting for an email link
-        (email still works anytime as a backup)
-      </p>
+      <p className="muted">Sign in with Face ID, Touch ID, or a security key</p>
       {keys?.map((key) => {
         const name = key.friendly_name || "Passkey";
         const date = new Date(key.last_used_at || key.created_at).toLocaleDateString(undefined, { dateStyle: "medium" });
