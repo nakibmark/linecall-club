@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { availabilityRequest, delivery, lineupNotice, match, person } from "@/db/schema";
+import { availabilityRequest, delivery, lineupNotice, match, person, team } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import {
   REMIND_NOW_COOLDOWN_MS,
@@ -106,6 +106,7 @@ describe("reminders", () => {
 
   it("sends each message once when two whole scheduler runs overlap", async () => {
     const now = new Date(seed.matches[0].startsAt.getTime() - 9 * DAY);
+    await db.update(team).set({ autoAsksSince: now });
     await Promise.all([runScheduled(db, now), runScheduled(db, now)]);
     const asks = await sent("ask");
     expect(asks.length).toBeGreaterThan(0);

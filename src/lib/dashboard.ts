@@ -34,6 +34,10 @@ export function captainActions(input: {
   results: { match: Match; outcome: MatchOutcome }[];
   pendingBroadcasts: { title: string; pending: number }[];
   ineligiblePlayers: number;
+  /** Automatic requests are off, and nobody has been asked about the next match though it's close enough. */
+  nextMatchNotAsked?: boolean;
+  /** Names of active players who opted out of every message. */
+  optedOut?: string[];
 }): CaptainAction[] {
   const { teamId, tz, now, nextMatch: m, nextMatchCounts: c } = input;
   const out: CaptainAction[] = [];
@@ -53,8 +57,13 @@ export function captainActions(input: {
       const days = (m.startsAt.getTime() - now.getTime()) / 86400_000;
       out.push({ tone: days <= 3 ? "red" : "blue", text: `The lineup isn't published yet`, href: `${base}/lineup/${m.id}`, cta: "Build lineup" });
     }
-    if (c.none) out.push({ tone: "amber", text: `${c.none} player${c.none === 1 ? " hasn't" : "s haven't"} answered yet`, href: `${base}/availability?event=${m.id}`, cta: "Follow up" });
+    if (input.nextMatchNotAsked) out.push({ tone: "amber", text: "Players haven't been asked who can play", href: `${base}/availability?ask=auto`, cta: "Review requests" });
+    else if (c.none) out.push({ tone: "amber", text: `${c.none} player${c.none === 1 ? " hasn't" : "s haven't"} answered yet`, href: `${base}/availability?event=${m.id}`, cta: "Follow up" });
     if (c.maybe) out.push({ tone: "amber", text: `${c.maybe} “if needed” answer${c.maybe === 1 ? "" : "s"}`, href: `${base}/availability?event=${m.id}`, cta: "Review" });
+  }
+  if (input.optedOut?.length) {
+    const [first, ...rest] = input.optedOut;
+    out.push({ tone: "red", text: `${rest.length ? `${input.optedOut.length} players` : first} opted out of messages, so contact ${rest.length ? "them" : first.split(" ")[0]} yourself`, href: `${base}/roster#opted-out`, cta: "See roster" });
   }
   const needScores = input.results.filter(
     (r) =>

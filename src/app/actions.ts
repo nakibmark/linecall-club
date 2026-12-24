@@ -40,6 +40,8 @@ import {
   recordResponse,
   runScheduled,
   seasonEventIds,
+  startAutoAsks,
+  stopAutoAsks,
   undoCaptainAnswer,
   type UndoAnswerResult,
 } from "@/lib/availability";
@@ -477,6 +479,24 @@ export async function askNowAction(_: FormState, fd: FormData): Promise<FormStat
   revalidatePath(`/teams/${teamId}`, "layout");
   if (r.stale) return { error: "The events or players changed. Check the updated list before sending" };
   return { message: sendSummary(r) || "Nobody new to ask. Everyone has been asked already or has answered" };
+}
+
+/** Approve automatic requests and reminders, sending the first ones the captain just looked over. */
+export async function startAutoAsksAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const r = await startAutoAsks(await getDb(), teamId, { review: str(fd, "review") });
+  revalidatePath(`/teams/${teamId}`, "layout");
+  if (r.stale) return { error: "The events or players changed. Check the updated list before turning this on" };
+  return { message: sendSummary(r) || "Turned on" };
+}
+
+export async function stopAutoAsksAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  await stopAutoAsks(await getDb(), teamId);
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return { message: "Turned off" };
 }
 
 export type SetAnswerResult = {

@@ -14,6 +14,8 @@ import { evaluateRatingForStage } from "@/lib/championship-rules";
 import { resolveChampionshipRules } from "@/lib/eligibility";
 import { pendingBroadcasts } from "@/lib/broadcast";
 import { captainActions, countAnswers } from "@/lib/dashboard";
+import { settingsOf } from "@/lib/availability";
+import { optedOutOf } from "@/lib/messaging/channels";
 import { AnswerMark, CONFIRMATION, ConfirmationIcon, EmptyState } from "@/components/kit";
 import { CourtScene } from "@/components/court";
 import { HeroBall } from "@/components/court-ball";
@@ -73,6 +75,9 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
     answerOf: (id) => data.answers.find((a) => a.matchId === nextMatch?.id && a.personId === id)?.response ?? null,
     results: stats.perMatch,
     pendingBroadcasts: waiting,
+    nextMatchNotAsked:
+      !t.autoAsksSince && !!nextMatch && !!nm?.none && daysTo! <= settingsOf(t).askDaysAhead && !data.asks.some((a) => a.matchId === nextMatch.id),
+    optedOut: roster.filter((r) => optedOutOf(r.person)).map((r) => r.person.name),
     ineligiblePlayers: roster.filter(
       (r) =>
         !evaluateRatingForStage({
@@ -104,7 +109,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
         href: `/teams/${teamId}/schedule?add=match#add-event`,
         cta: events.length ? "Add more" : "Add events",
       },
-      { done: false, title: "Ask who can play", text: "Opens once you have teammates and an event. They answer with one tap, no app or password needed", href: null, cta: null },
+      { done: false, title: "Ask who can play", text: "Opens once you have teammates and an event. Nothing goes to players until you’ve looked it over, and they answer with one tap", href: null, cta: null },
     ];
     const next = steps.find((x) => !x.done);
     return (

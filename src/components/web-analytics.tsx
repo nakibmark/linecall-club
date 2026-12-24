@@ -7,6 +7,7 @@ export function redactAnalyticsUrl(event: BeforeSendEvent) {
   const { origin, pathname } = new URL(event.url);
   const path = pathname
     .replace(/^\/r\/.+/, "/r/[token]")
+    .replace(/^\/unsubscribe\/.+/, "/unsubscribe/[token]")
     .replace(/^\/auth\/(?!confirm$).+/, "/auth/[token]")
     .replace(/^\/demo\/.+/, "/demo/[code]")
     .replace(/^\/teams\/(?!new$)[^/]+/, "/teams/[teamId]")

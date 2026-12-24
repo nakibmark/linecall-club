@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe("channel choice", () => {
-  const both = { phone: "+18605550101", email: "pat@example.com", smsOptOut: false, channel: "sms" as const };
+  const both = { phone: "+18605550101", email: "pat@example.com", smsOptOut: false, optedOutEmail: null, channel: "sms" as const };
 
   it("uses email when texting isn't connected, even for players who prefer texts", () => {
     emailOnlyProduction();
@@ -67,7 +67,7 @@ describe("channel choice", () => {
     const ctx = { today: "2027-01-01", seasonEnd: null, played: 0, required: 0, upcoming: 0 };
     const ms = { ustaExpires: null, onTennisLink: true };
     const t = { level: 3 };
-    const p = { ntrp: 3, phone: "+18605550101", email: null, smsOptOut: false, demo: false };
+    const p = { ntrp: 3, phone: "+18605550101", email: null, smsOptOut: false, optedOutEmail: null, demo: false };
     expect(rosterFlags(t, p, ms, ctx).map((f) => f.text)).toContain("Needs a valid email address");
     expect(rosterFlags(t, { ...p, email: "pat@example.com" }, ms, ctx).map((f) => f.text)).not.toContain("Needs a valid email address");
   });

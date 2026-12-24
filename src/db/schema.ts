@@ -74,6 +74,13 @@ export const person = pgTable(
     ratingType: text("rating_type"),
     channel: text("channel", { enum: ["sms", "email"] }).notNull().default("sms"),
     smsOptOut: boolean("sms_opt_out").notNull().default(false),
+    /**
+     * The address (lowercase) this person stopped email to, from the link in
+     * an email. It belongs to the address, so a different one works again; see
+     * emailOptedOut. Only that link clears it.
+     */
+    optedOutEmail: text("opted_out_email"),
+    emailOptOutAt: timestamp("email_opt_out_at", { withTimezone: true }),
     /** UTR rating, entered by hand for now (e.g. 6.85). */
     utr: numeric("utr", { precision: 4, scale: 2, mode: "number" }),
     /** Dominant hand. Null means not known yet, not "right". */
@@ -105,6 +112,7 @@ export const person = pgTable(
     uniqueIndex("person_auth_user_id_key").on(t.authUserId),
     check("person_theme_valid", sql`${t.theme} in ('quiet', 'hardcourt', 'wisteria', 'lagoon', 'montecarlo', 'madrid', 'rome', 'clay', 'grass', 'toronto', 'cincinnati', 'newyork', 'shanghai', 'ladefense')`),
     check("person_color_mode_valid", sql`${t.colorMode} in ('light', 'dark', 'system')`),
+    check("person_email_opt_out_dated", sql`(${t.optedOutEmail} is null) = (${t.emailOptOutAt} is null)`),
     check("person_hand_valid", sql`${t.hand} is null or ${t.hand} in ('right', 'left')`),
     check("person_court_side_valid", sql`${t.courtSide} is null or ${t.courtSide} in ('deuce', 'ad', 'both')`),
   ],
@@ -153,6 +161,11 @@ export const team = pgTable("team", {
   timezone: text("timezone").notNull().default("America/New_York"),
   homeVenue: text("home_venue"),
   settings: jsonb("settings").$type<TeamSettings>().notNull().default(DEFAULT_TEAM_SETTINGS),
+  /**
+   * When a captain approved automatic availability requests and reminders.
+   * Null means players only hear from the team when a captain sends something.
+   */
+  autoAsksSince: timestamp("auto_asks_since", { withTimezone: true }),
   /**
    * Sandbox team created by the demo. Its messages always stay in the Outbox
    * (never reach a provider), and `npm run demo:wipe` deletes it.
@@ -525,6 +538,8 @@ export const delivery = pgTable(
     provider: text("provider").notNull(),
     providerId: text("provider_id"),
     error: text("error"),
+    /** For email: hash of the token in its "stop email" link. */
+    unsubscribeHash: text("unsubscribe_hash").unique(),
     createdAt: createdAt(),
   },
   (t) => [index("delivery_to_idx").on(t.to, t.createdAt), index("delivery_team_idx").on(t.teamId, t.createdAt)],

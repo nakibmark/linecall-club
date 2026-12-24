@@ -8,7 +8,7 @@ it.each([0, 1])("links every roster cell to its player section with %i eligibili
   const html = renderToStaticMarkup(createElement(RosterTable, {
     teamId: "team", levels: [],
     rows: [{
-      id: "pat", name: "Pat", role: "player", active: true, flags,
+      id: "pat", name: "Pat", role: "player", active: true, flags, optedOut: null,
       status: flags ? "Check eligibility" : "Active", statusTone: flags ? "red" : "neutral",
       ntrp: "3.5", ntrpValue: 3.5, utr: null, prefers: "either", hand: null, courtSide: null, plays: "",
       singles: "0-0", doubles: "0-0", total: "0-0", winPct: null, form: "",
@@ -20,6 +20,18 @@ it.each([0, 1])("links every roster cell to its player section with %i eligibili
     [overview, overview, history, history, history, flags ? overview : overview + "&amp;tab=contact"]
       .map(url => url + "#player-detail"),
   );
+});
+
+it("marks a player who opted out beside their name, whatever their status says", () => {
+  const row = {
+    id: "pat", name: "Pat", role: "player" as const, active: true, flags: 1, optedOut: "email", status: "Injured (wrist)", statusTone: "amber" as const,
+    ntrp: "3.5", ntrpValue: 3.5, utr: null, prefers: "either" as const, hand: null, courtSide: null, plays: "",
+    singles: "0-0", doubles: "0-0", total: "0-0", winPct: null, form: "",
+  };
+  const html = (r: typeof row | (Omit<typeof row, "optedOut"> & { optedOut: null })) => renderToStaticMarkup(createElement(RosterTable, { teamId: "team", levels: [], rows: [r] }));
+  expect(html(row)).toMatch(/Opted out of (<!-- -->)?email/);
+  expect(html(row)).toContain("Injured (wrist)");
+  expect(html({ ...row, optedOut: null })).not.toContain("Opted out");
 });
 
 it("marks only the current profile section and keeps links scoped to the player", () => {

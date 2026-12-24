@@ -44,7 +44,14 @@ export async function sendSms(to: string, body: string): Promise<SendResult> {
   return { status: "unknown", provider: "twilio", error: "No provider receipt" };
 }
 
-export async function sendEmail(to: string, subject: string, text: string, html?: string): Promise<SendResult> {
+export type EmailOptions = {
+  /** Who an answer to the email reaches. Nobody reads the sending address. */
+  replyTo?: string[];
+  /** A POST here stops email to this address (RFC 8058), for the mail app's own unsubscribe button. */
+  unsubscribeUrl?: string;
+};
+
+export async function sendEmail(to: string, subject: string, text: string, html?: string, opts: EmailOptions = {}): Promise<SendResult> {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;
   if (!key || !from) return { status: "outbox", provider: "outbox" };
@@ -52,7 +59,13 @@ export async function sendEmail(to: string, subject: string, text: string, html?
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from, to, subject, text, html }),
+      body: JSON.stringify({
+        from, to, subject, text, html,
+        ...(opts.replyTo?.length && { reply_to: opts.replyTo }),
+        ...(opts.unsubscribeUrl && {
+          headers: { "List-Unsubscribe": `<${opts.unsubscribeUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+        }),
+      }),
     });
     if (!res.ok) return rejected("resend", res.status);
     const receipt = emailReceipt.safeParse(await res.json());

@@ -24,6 +24,7 @@ import {
 } from "@/db/schema";
 import { appUrl, notifyPerson } from "./messaging/notify";
 import { channelsFor, deliveryMode } from "./messaging/channels";
+import { escapeHtml } from "./messaging/email";
 import type { Outcome } from "./messaging/outcomes";
 import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
@@ -492,10 +493,6 @@ export function composeAsk(opts: {
   return { sms, subject, email, html };
 }
 
-function escapeHtml(s: string) {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-}
-
 async function activeMembers(db: DB, teamId: string) {
   const rows = await db
     .select({ person, membership })
@@ -589,7 +586,8 @@ export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: stri
   const now = opts.now ?? new Date();
   const { team: t, targets } = await openAsks(db, teamId, { ...opts, now });
   const report: SendReport = { outcomes: [], unreachable: [] };
-  if (opts.review !== undefined && opts.review !== askReview(t, targets)) {
+  // A plan with nobody left to ask has no review key.
+  if (opts.review !== undefined && opts.review !== (targets.length ? askReview(t, targets) : "")) {
     return { asked: 0, messages: 0, ...report, stale: true };
   }
   let asked = 0;
@@ -639,6 +637,25 @@ export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: stri
 export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
   const { asked, messages } = await askPlayers(db, teamId, opts);
   return { asked, messages };
+}
+
+/**
+ * A captain approves automatic requests and reminders for the team. It sends
+ * the requests they just looked over, and the scheduler keeps going from
+ * there. Nothing goes out, and it stays off, if the list has changed.
+ */
+export async function startAutoAsks(db: DB, teamId: string, opts: { review: string; now?: Date }) {
+  const now = opts.now ?? new Date();
+  const report = await askPlayers(db, teamId, { review: opts.review, now });
+  if (!report.stale) {
+    await db.update(team).set({ autoAsksSince: now }).where(and(eq(team.id, teamId), isNull(team.autoAsksSince)));
+  }
+  return report;
+}
+
+/** Players hear nothing more unless a captain sends it. Captains still get their own alerts. */
+export async function stopAutoAsks(db: DB, teamId: string) {
+  await db.update(team).set({ autoAsksSince: null }).where(eq(team.id, teamId));
 }
 
 type ReminderState = { id: string; remindersSent: number; lastRemindedAt: Date | null };
@@ -714,7 +731,7 @@ export async function sendReminders(db: DB, teamId: string, now = new Date()) {
     )
     .orderBy(asc(match.startsAt));
 
-  const due = rows.filter((r) => reminderDue(r.req, r.match.startsAt, s, now));
+  const due = rows.filter((r) => canReach(t, r.person) && reminderDue(r.req, r.match.startsAt, s, now));
   const byPerson = new Map<string, typeof due>();
   for (const r of due) byPerson.set(r.person.id, [...(byPerson.get(r.person.id) ?? []), r]);
 
@@ -840,24 +857,27 @@ export function inSendWindow(now: Date, timezone: string) {
 }
 
 /**
- * Everything the scheduler does, for every team. Called by the scheduled
+ * Everything the scheduler does, for every team. Players hear from it only
+ * once a captain has approved that (startAutoAsks). Called by the scheduled
  * route every 15 minutes; overlapping runs are safe because every send is
  * claimed first. `ignoreSendWindow` is for the local Outbox tool only.
  */
 export async function runScheduled(db: DB, now = new Date(), opts: { ignoreSendWindow?: boolean } = {}) {
-  const teams = await db.select({ id: team.id, timezone: team.timezone }).from(team);
+  const teams = await db.select({ id: team.id, timezone: team.timezone, autoAsksSince: team.autoAsksSince }).from(team);
   const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0 };
   for (const t of teams) {
     if (!opts.ignoreSendWindow && !inSendWindow(now, t.timezone)) {
       out.outsideWindow++;
       continue;
     }
-    const a = await sendAsks(db, t.id, { now });
-    const r = await sendReminders(db, t.id, now);
+    if (t.autoAsksSince) {
+      const a = await sendAsks(db, t.id, { now });
+      const r = await sendReminders(db, t.id, now);
+      out.asked += a.asked;
+      out.askMessages += a.messages;
+      out.reminders += r.messages;
+    }
     const c = await sendCaptainAlerts(db, t.id, now);
-    out.asked += a.asked;
-    out.askMessages += a.messages;
-    out.reminders += r.messages;
     out.captainAlerts += c.alerts;
   }
   return out;

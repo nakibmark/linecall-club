@@ -238,12 +238,24 @@ describe("captainActions", () => {
     expect(actions[0]).toMatchObject({ tone: "red", cta: "Find a sub" });
     expect(actions[1].tone).toBe("red");
   });
+
+  it("points out a match nobody was asked about, and players the captain has to contact", () => {
+    const m = a.matches[0];
+    const actions = (over: Partial<Parameters<typeof captainActions>[0]>) => captainActions({
+      teamId: "t", tz: "America/New_York", now: new Date(m.startsAt.getTime() - 5 * DAY), format: fmt,
+      nextMatch: m, nextMatchCounts: { yes: 0, maybe: 0, no: 0, none: 14 }, nextMatchPublished: true, nextMatchSlots: [],
+      nameOf: () => "", results: [], pendingBroadcasts: [], ineligiblePlayers: 0, ...over,
+    }).map((x) => [x.text, x.href]);
+    expect(actions({ nextMatchNotAsked: true })).toEqual([["Players haven't been asked who can play", "/teams/t/availability?ask=auto"]]);
+    expect(actions({ optedOut: ["Dan Reyes"] })[1]).toEqual(["Dan Reyes opted out of messages, so contact Dan yourself", "/teams/t/roster#opted-out"]);
+    expect(actions({ optedOut: ["Dan Reyes", "Tom Becker"] })[1][0]).toBe("2 players opted out of messages, so contact them yourself");
+  });
 });
 
 describe("rosterCsv", () => {
   it("neutralizes spreadsheet formulas", () => {
     const csv = rosterCsv([
-      { id: "1", name: "=HYPERLINK(\"x\")", role: "player", ntrp: "3.0C", ntrpValue: 3, utr: null, prefers: "either", hand: null, courtSide: null, plays: "", singles: "0-0", doubles: "0-0", total: "0-0", winPct: null, form: "", active: true, status: "Active", statusTone: "green", flags: 0, phone: "+18605550101", email: null },
+      { id: "1", name: "=HYPERLINK(\"x\")", role: "player", ntrp: "3.0C", ntrpValue: 3, utr: null, prefers: "either", hand: null, courtSide: null, plays: "", singles: "0-0", doubles: "0-0", total: "0-0", winPct: null, form: "", active: true, status: "Active", statusTone: "green", flags: 0, optedOut: null, phone: "+18605550101", email: null },
     ]);
     expect(csv.split("\n")[1]).toMatch(/^"'=HYPERLINK\(""x""\)",/);
     expect(csv).toContain("'+18605550101");

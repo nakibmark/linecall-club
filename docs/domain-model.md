@@ -102,6 +102,8 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 
 **Communications**
 - A message is sent at most once per (recipient, purpose, subject, revision), enforced by a unique key. Opted-out channels are never used. Consent and opt-out are recorded with timestamp and source.
+- Automatic requests and reminders go to players only after a captain has approved them for that team (`team.auto_asks_since`). Captain alerts don't need it.
+- An email opt-out belongs to the address, on every team, and only the link in an email lifts it. See [ADR 0012](decisions/0012-player-outreach.md).
 
 **External data**
 - Raw provider records are immutable and carry source, URL or file, and retrieval time. Normalized records point to the raw record they came from. Statistics are recomputable from normalized records.

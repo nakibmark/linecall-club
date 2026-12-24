@@ -6,6 +6,7 @@ it.each([
   ["/auth/confirm?token_hash=secret&type=email", "/auth/confirm"],
   ["/auth/secret", "/auth/[token]"],
   ["/r/secret?match=m1&answer=yes", "/r/[token]"],
+  ["/unsubscribe/secret", "/unsubscribe/[token]"],
   ["/demo/secret", "/demo/[code]"],
   ["/teams/new", "/teams/new"],
   ["/teams/t1/roster?q=player", "/teams/[teamId]/roster"],

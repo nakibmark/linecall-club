@@ -1,5 +1,5 @@
 import type { Membership, Person, Team } from "@/db/schema";
-import { channelsFor, deliveryMode } from "./messaging/channels";
+import { channelsFor, deliveryMode, emailOptedOut, optedOutOf } from "./messaging/channels";
 import { formatNtrp, isRatingEligible } from "./usta";
 import { type PlayerRecord, emptyRecord, totals } from "./stats";
 import { handLabel, playStyleShort, sideLabel } from "./play-style";
@@ -18,7 +18,7 @@ function stageFlag(e: StageEligibility, name: string): Flag | null {
 /** Eligibility and contact problems for one roster entry, shown on the roster and profile. */
 export function rosterFlags(
   t: Pick<Team, "level">,
-  p: Pick<Person, "ntrp" | "phone" | "email" | "smsOptOut" | "demo">,
+  p: Pick<Person, "ntrp" | "phone" | "email" | "smsOptOut" | "optedOutEmail" | "demo">,
   ms: Pick<Membership, "ustaExpires" | "onTennisLink">,
   ctx: {
     today: string;
@@ -43,12 +43,14 @@ export function rosterFlags(
   else if (ms.ustaExpires && ctx.seasonEnd && ms.ustaExpires < ctx.seasonEnd)
     flags.push({ text: `USTA expires ${ms.ustaExpires}, before the season ends`, tone: "amber" });
   if (!ms.onTennisLink) flags.push({ text: "Not on the league roster", tone: "red" });
+  const optedOut = optedOutOf(p);
   if (!p.phone && !p.email) flags.push({ text: "No phone or email", tone: "red" });
-  else if (!channelsFor(p).length) flags.push({
+  else if (!channelsFor(p).length && !optedOut) flags.push({
     text: deliveryMode(p.demo).email ? "Needs a valid email address" : "No available message channel",
     tone: "red",
   });
-  if (p.smsOptOut) flags.push({ text: "Opted out of texts", tone: "amber" });
+  if (p.smsOptOut) flags.push({ text: "Opted out of texts", tone: optedOut ? "red" : "amber" });
+  if (emailOptedOut(p)) flags.push({ text: "Opted out of email", tone: optedOut ? "red" : "amber" });
 
   if (ctx.eligibility) {
     const { districts: d, sectionals: s, localRating } = ctx.eligibility;
@@ -88,6 +90,8 @@ export type RosterRow = {
   status: string;
   statusTone: "green" | "amber" | "red" | "neutral";
   flags: number;
+  /** "email", "texts" or both, when opting out left no way to message them. */
+  optedOut: string | null;
   districts?: string;
   sectionals?: string;
   nationals?: string;
@@ -102,6 +106,7 @@ export function rosterRow(
 ): RosterRow {
   const r = rec ?? emptyRecord();
   const tot = totals(r);
+  const optedOut = optedOutOf(p);
   const stageCell = (e?: PlayerEligibility["districts"]) =>
     e ? `${e.label} (${e.counts.qualifying}/${e.counts.required})` : undefined;
   return {
@@ -121,9 +126,10 @@ export function rosterRow(
     winPct: tot.pct,
     form: r.form.slice(-5).join(""),
     active: ms.active,
-    status: !ms.active ? "Inactive" : ms.statusNote ? ms.statusNote : flags.some((f) => f.tone === "red") ? "Check eligibility" : "Active",
+    status: !ms.active ? "Inactive" : ms.statusNote ? ms.statusNote : optedOut ? "Opted out" : flags.some((f) => f.tone === "red") ? "Check eligibility" : "Active",
     statusTone: !ms.active ? "neutral" : ms.statusNote ? "amber" : flags.some((f) => f.tone === "red") ? "red" : "green",
     flags: flags.length,
+    optedOut,
     districts: stageCell(eligibility?.districts),
     sectionals: stageCell(eligibility?.sectionals),
     nationals: stageCell(eligibility?.nationals),
