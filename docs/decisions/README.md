@@ -16,3 +16,4 @@ One file per consequential decision, numbered, never deleted (superseded ones ar
 | [0010](0010-pilot-access.md) | Access during the invite-only pilot | Accepted |
 | [0011](0011-captain-passkeys.md) | Optional passkeys for captain sign-in | Proposed |
 | [0012](0012-player-outreach.md) | Player outreach: approval, replies and email opt-out | Proposed |
+| [0013](0013-batched-team-email.md) | Team email in one request | Proposed |

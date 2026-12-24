@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -22,7 +22,8 @@ import {
   type TeamSettings,
   DEFAULT_TEAM_SETTINGS,
 } from "@/db/schema";
-import { appUrl, notifyPerson } from "./messaging/notify";
+import { claimable } from "./messaging/claim";
+import { appUrl, notifyAll } from "./messaging/notify";
 import { channelsFor, deliveryMode } from "./messaging/channels";
 import { escapeHtml } from "./messaging/email";
 import type { Outcome } from "./messaging/outcomes";
@@ -49,26 +50,31 @@ const ANSWER_LABEL: Record<Response, string> = { yes: "Yes", maybe: "If needed",
 // Tokens
 // ---------------------------------------------------------------------------
 
-export async function issueToken(
-  db: DB,
-  t: {
-    kind: "availability" | "lineup" | "broadcast";
-    personId: string;
-    teamId: string;
-    matchId?: string;
-    broadcastId?: string;
-    expiresAt: Date;
-  },
-) {
-  const token = newToken();
-  // An availability invitation also carries an independent calendar management
-  // secret. The RSVP credential alone still works, but cannot manage feeds.
-  const link = t.kind === "availability" && !t.broadcastId ? `${token}.${newToken()}` : token;
-  await db.insert(responseToken).values({
-    ...t,
-    tokenHash: hashToken(token),
-    calendarAccessHash: link === token ? null : hashToken(link),
+type NewToken = {
+  kind: "availability" | "lineup" | "broadcast";
+  personId: string;
+  teamId: string;
+  matchId?: string;
+  broadcastId?: string;
+  expiresAt: Date;
+};
+
+/** A new link for each person given, in order. */
+export async function issueTokens(db: DB, tokens: NewToken[]) {
+  if (!tokens.length) return [];
+  const issued = tokens.map((t) => {
+    const token = newToken();
+    // An availability invitation also carries an independent calendar management
+    // secret. The RSVP credential alone still works, but cannot manage feeds.
+    const link = t.kind === "availability" && !t.broadcastId ? `${token}.${newToken()}` : token;
+    return { link, row: { ...t, tokenHash: hashToken(token), calendarAccessHash: link === token ? null : hashToken(link) } };
   });
+  await db.insert(responseToken).values(issued.map((i) => i.row));
+  return issued.map((i) => i.link);
+}
+
+export async function issueToken(db: DB, t: NewToken) {
+  const [link] = await issueTokens(db, [t]);
   return link;
 }
 
@@ -350,15 +356,11 @@ export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: 
   const when = shortWhen(m.startsAt, t.timezone);
   const subText = subs.length ? `Available subs: ${subs.map((s) => s.name).join(", ")}.` : "No eligible unused players have said yes.";
   const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
-  for (const c of await captainsOf(db, t.id)) {
-    await notifyPerson(db, c, {
-      kind: "captain-alert",
-      teamId: t.id,
-      sms: `Line Call Club: ${p.name} can't make ${line} on ${when} vs ${m.opponent}. ${subText} ${link}`,
-      subject: `${p.name} dropped out of ${line} (${when})`,
-      email: `${p.name} can't make ${line} on ${when} vs ${m.opponent}.\n\n${subText}\n\nOpen the lineup: ${link}`,
-    });
-  }
+  await alertCaptains(db, t.id, {
+    sms: `Line Call Club: ${p.name} can't make ${line} on ${when} vs ${m.opponent}. ${subText} ${link}`,
+    subject: `${p.name} dropped out of ${line} (${when})`,
+    email: `${p.name} can't make ${line} on ${when} vs ${m.opponent}.\n\n${subText}\n\nOpen the lineup: ${link}`,
+  });
 }
 
 export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId: string, line: string) {
@@ -369,15 +371,16 @@ export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId
   if (!t || !p) return;
   const when = shortWhen(m.startsAt, t.timezone);
   const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
-  for (const c of await captainsOf(db, t.id)) {
-    await notifyPerson(db, c, {
-      kind: "captain-alert",
-      teamId: t.id,
-      sms: `Line Call Club: ${p.name} can play ${line} on ${when} vs ${m.opponent} after all and re-confirmed. ${link}`,
-      subject: `${p.name} re-confirmed for ${line} (${when})`,
-      email: `${p.name} previously dropped out of ${line} on ${when} vs ${m.opponent}, and has now re-confirmed their spot.\n\nOpen the lineup: ${link}`,
-    });
-  }
+  await alertCaptains(db, t.id, {
+    sms: `Line Call Club: ${p.name} can play ${line} on ${when} vs ${m.opponent} after all and re-confirmed. ${link}`,
+    subject: `${p.name} re-confirmed for ${line} (${when})`,
+    email: `${p.name} previously dropped out of ${line} on ${when} vs ${m.opponent}, and has now re-confirmed their spot.\n\nOpen the lineup: ${link}`,
+  });
+}
+
+async function alertCaptains(db: DB, teamId: string, msg: { sms: string; subject: string; email: string }) {
+  const captains = await captainsOf(db, teamId);
+  await notifyAll(db, teamId, captains.map((person) => ({ person, msg: { kind: "captain-alert", ...msg } })));
 }
 
 /** Players who said yes/maybe, aren't in this match's lineup and could be put in it under its eligibility rules. */
@@ -493,6 +496,47 @@ export function composeAsk(opts: {
   return { sms, subject, email, html };
 }
 
+type Question = { person: Person; matches: Match[]; reminder: boolean };
+
+/** Send each player one question covering their matches. A null means nothing went out to that player. */
+async function sendQuestions(db: DB, t: Team, questions: Question[], now: Date) {
+  const links = await issueTokens(db, questions.map(({ person: p, matches }) => ({
+    kind: "availability",
+    personId: p.id,
+    teamId: t.id,
+    expiresAt: new Date(matches[matches.length - 1].startsAt.getTime() + 2 * DAY),
+  })));
+  return notifyAll(db, t.id, questions.map((q, i) => ({
+    person: q.person,
+    msg: {
+      kind: q.reminder ? "reminder" : "ask",
+      at: now,
+      ...composeAsk({ team: t, ...q, url: responseUrl(links[i]) }),
+      context: { type: "availability", matchIds: q.matches.map((m) => m.id) },
+    },
+  })));
+}
+
+/**
+ * Claim first asks before sending them: the unique (match, person) row lets
+ * only one overlapping run or duplicate submission ask about each match.
+ * Returns the rows this call won.
+ */
+export async function claimAsks(db: DB, asks: { matchId: string; personId: string }[], now: Date) {
+  if (!asks.length) return [];
+  // Overlapping claims insert in the same order, so they can't deadlock.
+  const order = (a: (typeof asks)[number]) => `${a.personId}:${a.matchId}`;
+  return db
+    .insert(availabilityRequest)
+    .values(asks.map((a) => ({ ...a, sentAt: now })).sort((a, b) => (order(a) < order(b) ? -1 : 1)))
+    .onConflictDoNothing()
+    .returning({ id: availabilityRequest.id, matchId: availabilityRequest.matchId, personId: availabilityRequest.personId });
+}
+
+async function releaseAsks(db: DB, ids: string[]) {
+  if (ids.length) await db.delete(availabilityRequest).where(inArray(availabilityRequest.id, ids));
+}
+
 async function activeMembers(db: DB, teamId: string) {
   const rows = await db
     .select({ person, membership })
@@ -590,47 +634,22 @@ export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: stri
   if (opts.review !== undefined && opts.review !== (targets.length ? askReview(t, targets) : "")) {
     return { asked: 0, messages: 0, ...report, stale: true };
   }
-  let asked = 0;
-  let messages = 0;
-  for (const { person: p, matches: unasked } of targets) {
-    if (!canReach(t, p)) {
-      report.unreachable.push(p.name);
-      continue;
-    }
-    // Claim before sending: the unique (match, person) row lets only one
-    // overlapping run or duplicate submission ask about each match.
-    const claimed = await db
-      .insert(availabilityRequest)
-      .values(unasked.map((m) => ({ matchId: m.id, personId: p.id, sentAt: now })))
-      .onConflictDoNothing()
-      .returning({ id: availabilityRequest.id, matchId: availabilityRequest.matchId });
-    if (!claimed.length) continue;
-    const claimedIds = new Set(claimed.map((c) => c.matchId));
-    const mine = unasked.filter((m) => claimedIds.has(m.id));
-    const token = await issueToken(db, {
-      kind: "availability",
-      personId: p.id,
-      teamId,
-      expiresAt: new Date(mine[mine.length - 1].startsAt.getTime() + 2 * DAY),
-    });
-    const msg = composeAsk({ team: t, person: p, matches: mine, url: responseUrl(token), reminder: false });
-    const sent = await notifyPerson(db, p, {
-      kind: "ask",
-      teamId,
-      at: now,
-      ...msg,
-      context: { type: "availability", matchIds: mine.map((m) => m.id) },
-    });
-    report.outcomes.push(sent?.status ?? "failed");
-    if (!sent) {
-      // Nothing went out, so let the next run ask again.
-      await db.delete(availabilityRequest).where(inArray(availabilityRequest.id, claimed.map((c) => c.id)));
-      continue;
-    }
-    asked += mine.length;
-    messages += 1;
-  }
-  return { asked, messages, ...report, stale: false };
+  const reachable = targets.filter((x) => canReach(t, x.person));
+  report.unreachable = targets.filter((x) => !canReach(t, x.person)).map((x) => x.person.name);
+
+  const claimed = await claimAsks(db, reachable.flatMap((x) => x.matches.map((m) => ({ matchId: m.id, personId: x.person.id }))), now);
+  const mine = new Set(claimed.map((c) => `${c.matchId}:${c.personId}`));
+  const questions = reachable
+    .map((x) => ({ person: x.person, matches: x.matches.filter((m) => mine.has(`${m.id}:${x.person.id}`)), reminder: false }))
+    .filter((q) => q.matches.length);
+  const sent = await sendQuestions(db, t, questions, now);
+  report.outcomes = sent.map((r) => r?.status ?? "failed");
+  // Where nothing went out, let the next run ask again.
+  const failed = new Set(questions.filter((_, i) => !sent[i]).map((q) => q.person.id));
+  await releaseAsks(db, claimed.filter((c) => failed.has(c.personId)).map((c) => c.id));
+
+  const told = questions.filter((_, i) => sent[i]);
+  return { asked: told.reduce((n, q) => n + q.matches.length, 0), messages: told.length, ...report, stale: false };
 }
 
 /** askPlayers for the scheduler, which only counts what it sent. */
@@ -732,46 +751,21 @@ export async function sendReminders(db: DB, teamId: string, now = new Date()) {
     .orderBy(asc(match.startsAt));
 
   const due = rows.filter((r) => canReach(t, r.person) && reminderDue(r.req, r.match.startsAt, s, now));
-  const byPerson = new Map<string, typeof due>();
-  for (const r of due) byPerson.set(r.person.id, [...(byPerson.get(r.person.id) ?? []), r]);
-
-  let messages = 0;
-  for (const due of byPerson.values()) {
-    // Claim each ask row by compare-and-set, so an overlapping run (or a
-    // captain's Remind now) that already reminded about it skips it.
-    const group: typeof due = [];
-    for (const g of due) {
-      const [claim] = await db
-        .update(availabilityRequest)
-        .set({ remindersSent: g.req.remindersSent + 1, lastRemindedAt: now })
-        .where(unchangedSince(g.req))
-        .returning({ id: availabilityRequest.id });
-      if (claim) group.push(g);
-    }
-    if (!group.length) continue;
-    const p = group[0].person;
-    const matches = group.map((g) => g.match);
-    const token = await issueToken(db, {
-      kind: "availability",
-      personId: p.id,
-      teamId,
-      expiresAt: new Date(matches[matches.length - 1].startsAt.getTime() + 2 * DAY),
-    });
-    const msg = composeAsk({ team: t, person: p, matches, url: responseUrl(token), reminder: true });
-    const sent = await notifyPerson(db, p, {
-      kind: "reminder",
-      teamId,
-      at: now,
-      ...msg,
-      context: { type: "availability", matchIds: matches.map((m) => m.id) },
-    });
-    if (!sent) {
-      for (const g of group) await releaseReminder(db, g.req, { remindersSent: g.req.remindersSent + 1, at: now });
-      continue;
-    }
-    messages++;
+  if (!due.length) return { messages: 0 };
+  // Claim each ask row by compare-and-set, so an overlapping run (or a
+  // captain's Remind now) that already reminded about it skips it.
+  const claimed = await db
+    .update(availabilityRequest)
+    .set({ remindersSent: sql`${availabilityRequest.remindersSent} + 1`, lastRemindedAt: now })
+    .where(claimable(db, availabilityRequest, due.map((r) => unchangedSince(r.req))))
+    .returning({ id: availabilityRequest.id });
+  const mine = new Set(claimed.map((c) => c.id));
+  const groups = [...Map.groupBy(due.filter((r) => mine.has(r.req.id)), (r) => r.person.id).values()];
+  const sent = await sendQuestions(db, t, groups.map((g) => ({ person: g[0].person, matches: g.map((r) => r.match), reminder: true })), now);
+  for (const { req } of groups.filter((_, i) => !sent[i]).flat()) {
+    await releaseReminder(db, req, { remindersSent: req.remindersSent + 1, at: now });
   }
-  return { messages };
+  return { messages: sent.filter(Boolean).length };
 }
 
 /**
@@ -813,15 +807,11 @@ export async function sendCaptainAlerts(db: DB, teamId: string, now = new Date()
     if (!claim) continue;
     const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
     const status = !l?.publishedAt ? "the lineup isn't published yet" : `only ${filled} of ${needed} spots are filled`;
-    for (const c of await captainsOf(db, t.id)) {
-      await notifyPerson(db, c, {
-        kind: "captain-alert",
-        teamId: t.id,
-        sms: `Line Call Club: ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}: ${status}. ${counts.yes} yes, ${counts.maybe} if needed, ${counts.none} no answer. ${link}`,
-        subject: `Lineup needs attention: ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}`,
-        email: `For ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}, ${status}.\n\n${counts.yes} yes, ${counts.maybe} if needed, ${counts.no} no, ${counts.none} no answer.\n\nA full default 48+ hours ahead avoids court fees (NCT 5.1.5).\n\n${link}`,
-      });
-    }
+    await alertCaptains(db, t.id, {
+      sms: `Line Call Club: ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}: ${status}. ${counts.yes} yes, ${counts.maybe} if needed, ${counts.none} no answer. ${link}`,
+      subject: `Lineup needs attention: ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}`,
+      email: `For ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}, ${status}.\n\n${counts.yes} yes, ${counts.maybe} if needed, ${counts.no} no, ${counts.none} no answer.\n\nA full default 48+ hours ahead avoids court fees (NCT 5.1.5).\n\n${link}`,
+    });
     alerts++;
   }
   return { alerts };
@@ -1123,70 +1113,51 @@ export async function nudgePlayers(
   if (opts.reviewedStart !== undefined && opts.reviewedStart !== m.startsAt.toISOString()) return { messages: 0, ...report, stale: true };
   const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
   const asks = await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id));
-  let messages = 0;
+  const targets: { person: Person; req?: (typeof asks)[number] }[] = [];
   for (const { person: p } of await activeMembers(db, teamId)) {
     if (opts.personIds && !opts.personIds.includes(p.id)) continue;
     const a = answers.find((x) => x.personId === p.id);
     if (a && !(opts.includeMaybe && a.response === "maybe")) continue;
-    if (!canReach(t, p)) {
-      report.unreachable.push(p.name);
-      continue;
-    }
-    const req = asks.find((x) => x.personId === p.id);
-    // Claim before sending. An ask row is claimed only if this player wasn't
-    // asked or nudged within the cooldown; a missing one is claimed by
-    // inserting it. Either way a double-tap or resubmission sends once.
-    const cutoff = new Date(now.getTime() - REMIND_NOW_COOLDOWN_MS);
-    const [claim] = req
-      ? await db
-          .update(availabilityRequest)
-          .set({ lastRemindedAt: now })
-          .where(
-            and(
-              eq(availabilityRequest.id, req.id),
-              or(
-                and(isNull(availabilityRequest.lastRemindedAt), lte(availabilityRequest.sentAt, cutoff)),
-                lte(availabilityRequest.lastRemindedAt, cutoff),
-              ),
-            ),
-          )
-          .returning({ id: availabilityRequest.id })
-      : await db
-          .insert(availabilityRequest)
-          .values({ matchId: m.id, personId: p.id, sentAt: now })
-          .onConflictDoNothing()
-          .returning({ id: availabilityRequest.id });
-    if (!claim) continue;
-    const token = await issueToken(db, {
-      kind: "availability",
-      personId: p.id,
-      teamId,
-      expiresAt: new Date(m.startsAt.getTime() + 2 * DAY),
-    });
-    const msg = composeAsk({ team: t, person: p, matches: [m], url: responseUrl(token), reminder: !!req });
-    const sent = await notifyPerson(db, p, {
-      kind: req ? "reminder" : "ask",
-      teamId,
-      at: now,
-      ...msg,
-      context: { type: "availability", matchIds: [m.id] },
-    });
-    report.outcomes.push(sent?.status ?? "failed");
-    if (!sent) {
-      // Nothing went out: put the row back so the captain can try again.
-      if (req) {
-        await db
-          .update(availabilityRequest)
-          .set({ lastRemindedAt: req.lastRemindedAt })
-          .where(and(eq(availabilityRequest.id, req.id), eq(availabilityRequest.lastRemindedAt, now)));
-      } else {
-        await db.delete(availabilityRequest).where(eq(availabilityRequest.id, claim.id));
-      }
-      continue;
-    }
-    messages++;
+    if (!canReach(t, p)) report.unreachable.push(p.name);
+    else targets.push({ person: p, req: asks.find((x) => x.personId === p.id) });
   }
-  return { messages, ...report };
+
+  // Claim before sending. An ask row is claimed only if this player wasn't
+  // asked or nudged within the cooldown; a missing one is claimed by
+  // inserting it. Either way a double-tap or resubmission sends once.
+  const cutoff = new Date(now.getTime() - REMIND_NOW_COOLDOWN_MS);
+  const asked = targets.flatMap((x) => (x.req ? [x.req.id] : []));
+  const again = asked.length
+    ? await db
+        .update(availabilityRequest)
+        .set({ lastRemindedAt: now })
+        .where(claimable(db, availabilityRequest, [and(
+          inArray(availabilityRequest.id, asked),
+          or(
+            and(isNull(availabilityRequest.lastRemindedAt), lte(availabilityRequest.sentAt, cutoff)),
+            lte(availabilityRequest.lastRemindedAt, cutoff),
+          ),
+        )]))
+        .returning({ id: availabilityRequest.id, personId: availabilityRequest.personId })
+    : [];
+  const first = await claimAsks(db, targets.filter((x) => !x.req).map((x) => ({ matchId: m.id, personId: x.person.id })), now);
+  const mine = new Set([...again, ...first].map((c) => c.personId));
+  const claimed = targets.filter((x) => mine.has(x.person.id));
+
+  const sent = await sendQuestions(db, t, claimed.map((x) => ({ person: x.person, matches: [m], reminder: !!x.req })), now);
+  report.outcomes = sent.map((r) => r?.status ?? "failed");
+  // Where nothing went out, put the row back so the captain can try again.
+  const failed = claimed.filter((_, i) => !sent[i]);
+  for (const { req } of failed) {
+    if (!req) continue;
+    await db
+      .update(availabilityRequest)
+      .set({ lastRemindedAt: req.lastRemindedAt })
+      .where(and(eq(availabilityRequest.id, req.id), eq(availabilityRequest.lastRemindedAt, now)));
+  }
+  const failedIds = new Set(failed.map((x) => x.person.id));
+  await releaseAsks(db, first.filter((c) => failedIds.has(c.personId)).map((c) => c.id));
+  return { messages: sent.filter(Boolean).length, ...report };
 }
 
 /** nudgePlayers, returning only how many messages went out. */

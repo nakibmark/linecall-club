@@ -25,7 +25,7 @@ Each visitor gets their own team, so friends don't step on each other.
 - **No real data.** The visitor is a new person who captains only their new
   team. Every team page and action checks team membership, so real teams 404.
   Demo people and teams carry `demo = true`.
-- **Nothing is sent.** `notifyPerson` puts every message for a demo team (or to
+- **Nothing is sent.** `notifyAll` puts every message for a demo team (or to
   a demo person) in the Outbox with provider `demo`, even once Twilio and
   Resend are configured. Made-up phones are 555-01xx, emails `@example.com`.
 - **No crossover with real people.** Roster entry on a demo team only matches
