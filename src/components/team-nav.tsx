@@ -16,7 +16,7 @@ const ROOM = {
   first: { inBar: "hidden @min-[19rem]:flex", inMenu: "@min-[19rem]:hidden", label: "@min-[19rem]:hidden", more: "hidden @min-[19rem]:inline" },
   lineup: { inBar: "hidden @min-[27rem]:flex", inMenu: "@min-[27rem]:hidden", label: "@min-[27rem]:hidden", more: "hidden @min-[27rem]:inline" },
   roster: { inBar: "hidden @min-[32rem]:flex", inMenu: "@min-[32rem]:hidden", label: "@min-[32rem]:hidden", more: "hidden @min-[32rem]:inline" },
-  messages: { inBar: "hidden @min-[39rem]:flex", inMenu: "@min-[39rem]:hidden", label: "@min-[39rem]:hidden", more: "hidden @min-[39rem]:inline" },
+  messages: { inBar: "hidden @min-[41rem]:flex", inMenu: "@min-[41rem]:hidden", label: "@min-[41rem]:hidden", more: "hidden @min-[41rem]:inline" },
   settings: { inBar: "hidden @min-[46rem]:flex", inMenu: "@min-[46rem]:hidden", label: "@min-[46rem]:hidden", more: "hidden @min-[46rem]:inline" },
 };
 
@@ -82,7 +82,8 @@ function useRoll(nav: RefObject<HTMLElement | null>, at: number) {
   }, [nav, at]);
 }
 
-const TAB = "items-center rounded-full px-1.5 py-1.5 text-[0.8125rem] whitespace-nowrap @min-[22rem]:px-2.5 @min-[22rem]:text-sm @min-[39rem]:px-3 pointer-coarse:min-h-11";
+/** Its focus ring is inside, because the toolbar covers what's just above the tabs. */
+const TAB = "items-center rounded-full px-1.5 py-1.5 text-[0.8125rem] whitespace-nowrap -outline-offset-2 @min-[23.25rem]:px-2 @min-[23.25rem]:text-sm @min-[25rem]:px-2.5 @min-[39rem]:px-3 pointer-coarse:min-h-11";
 
 /** Sidebar navigation (desktop) and a one-line bar with a More menu (phones and tablets). */
 export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "sidebar" | "bar"; /** Mark the current page in the sidebar with a tennis ball. */ ball?: boolean }) {
@@ -116,7 +117,7 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
   const current = more.find((i) => i.active);
   return (
     <nav aria-label="Team" className="@container">
-      <div className="flex flex-wrap items-center px-1.5 @min-[22rem]:gap-0.5 @min-[22rem]:px-2 @min-[39rem]:gap-1">
+      <div className="flex flex-wrap items-center px-1.5 @min-[25rem]:gap-0.5 @min-[25rem]:px-2 @min-[39rem]:gap-1">
         {items.map(({ href, label, active, room, fresh }) => (
           <Link key={href} href={href} prefetch={!fresh || null} aria-current={active ? "page" : undefined} className={cn(TAB, room ? room.inBar : "flex", active ? CURRENT : PENDING)}>
             {label}
