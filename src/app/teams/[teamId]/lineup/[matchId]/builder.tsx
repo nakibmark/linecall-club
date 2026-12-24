@@ -233,7 +233,7 @@ export function LineupBuilder(p: Props) {
   const live = !!p.published;
 
   return (
-    <div className="@container flex flex-col gap-5">
+    <div id="lineup" className="@container flex flex-col gap-5">
       <p aria-live="polite" className="sr-only">{announce}</p>
 
       {/* Above the courts on a wide screen, within thumb's reach on a phone. */}

@@ -1,3 +1,5 @@
+import { addDays, format } from "date-fns";
+import { inTz } from "@/lib/time";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CAPTAIN_NAME, DEMO_CAPTAIN_NAME, serveSeason, TEAM_NAME } from "./season";
 
@@ -92,4 +94,41 @@ it("sends old match links to the lineup", async () => {
   const res = await fetch(`${app.url}${oldMatchLink.from}?from=email`, { redirect: "manual" });
   expect(res.status).toBe(307);
   expect(res.headers.get("location")).toBe(`${oldMatchLink.to}?from=email`);
+});
+
+it("links the latest past match to scores above the lineup from both schedule views", async () => {
+  const { lastMatch, timezone, demoCookie, open } = season;
+  const team = `/teams/${lastMatch.teamId}`;
+  const match = `${team}/lineup/${lastMatch.id}`;
+  const { body: list } = await open(`${team}/schedule?when=past`, demoCookie);
+  expect(list).toContain(`href="${match}#results"`);
+  expect(list).toContain(`href="${match}#lineup"`);
+  const { body: page } = await open(match, demoCookie);
+  expect(page).toContain('aria-label="S1 score"');
+  // Next streams the form inputs separately from their section.
+  expect(page).toContain('id="results"');
+  expect(page.indexOf('id="results"')).toBeLessThan(page.indexOf('id="lineup"'));
+
+  const day = inTz(lastMatch.startsAt, timezone);
+  const month = format(day, "yyyy-MM");
+  const { body: calendar } = await open(`${team}/schedule?view=calendar&month=${month}`, demoCookie);
+  expect(calendar).toContain(`href="${match}#results"`);
+  const add = (d: Date) => `aria-label="Add event on ${format(d, "EEEE, MMMM d, yyyy")}"`;
+  expect(calendar).not.toContain(add(day));
+  // Both the phone grid and the desktop month offer the same empty day.
+  const empty = addDays(day, day.getDate() === 1 ? 1 : -1);
+  expect(calendar.split(add(empty))).toHaveLength(3);
+});
+
+it("requires a player rating on both roster forms and starts a new player at the team level", async () => {
+  const { demoCookie, lastMatch, open } = season;
+  const { body } = await open(`/teams/${lastMatch.teamId}/roster?add=1`, demoCookie);
+  for (const id of ["np-ntrp", "f-ntrp"]) {
+    const select = body.match(new RegExp(`<select id="${id}"[^>]*>[\\s\\S]*?</select>`))?.[0];
+    expect(select).toContain('name="ntrp"');
+    expect(select).toContain("required");
+    expect(select).not.toContain('value=""');
+    expect(select).toContain('>3.5</option>');
+    if (id === "np-ntrp") expect(select).toMatch(/<option[^>]*selected=""[^>]*>3\.0<\/option>/);
+  }
 });

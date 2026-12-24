@@ -101,7 +101,7 @@ export function Raccoon(view: CourtView) {
       <g transform="translate(-53 1)">
         <circle cx="3" cy="6" r="11" fill="none" stroke="#000" strokeWidth="10" opacity=".3" />
         <circle r="10.6" fill="none" stroke="#d99a55" strokeWidth="11.4" />
-        <circle r="10.6" fill="none" stroke="#ff8fb4" strokeWidth="8" />
+        <circle r="10.6" fill="none" stroke="#c8102e" strokeWidth="8" />
         <path d="M-10-5l2-3M-4-11l3 1M7-9l1 3M11 1l-1 3M5 10l-3 1M-7 8l-2-2M-12 2l1 3" stroke="#fff6df" strokeWidth="2" strokeLinecap="round" />
       </g>
     </g>

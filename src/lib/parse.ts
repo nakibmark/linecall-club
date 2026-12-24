@@ -1,4 +1,11 @@
 import { TZDate } from "@date-fns/tz";
+import { z } from "zod";
+import { NTRP_TYPES, PLAYER_NTRP_LEVELS } from "./usta";
+
+export const playerRating = z.object({
+  ntrp: z.literal(PLAYER_NTRP_LEVELS),
+  ratingType: z.enum(NTRP_TYPES).nullable(),
+});
 
 export type Reply = "yes" | "no" | "maybe";
 
@@ -95,20 +102,29 @@ export function parseRoster(text: string): { rows: RosterRow[]; skipped: string[
     let email: string | null = null;
     let ntrp: number | null = null;
     let ratingType: string | null = null;
+    let invalidRating = false;
     const nameParts: string[] = [];
     for (const p of parts) {
-      const rating = p.match(/^(?:ntrp\s*)?([1-7]\.[05])\s*([csamtd])?$/i);
+      const rating = p.match(/^(?:ntrp\s*)?(\d(?:\.\d+)?)\s*([a-z])?$/i);
       if (!email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(p)) email = p.toLowerCase();
       else if (!phone && normalizePhone(p) && /\d{3}.*\d{4}/.test(p)) phone = normalizePhone(p);
-      else if (ntrp == null && rating) {
-        ntrp = Number(rating[1]);
-        ratingType = rating[2]?.toUpperCase() ?? null;
+      else if (rating) {
+        const parsed = playerRating.safeParse({ ntrp: Number(rating[1]), ratingType: rating[2]?.toUpperCase() ?? null });
+        if (ntrp != null || !parsed.success) {
+          invalidRating = true;
+          break;
+        }
+        ntrp = parsed.data.ntrp;
+        ratingType = parsed.data.ratingType;
+      } else if (/^(?:ntrp\b|unrated$|[+-]?\d+\.\d)/i.test(p)) {
+        invalidRating = true;
+        break;
       } else nameParts.push(p);
     }
     const name = nameParts.join(" ").replace(/\s+/g, " ").trim();
-    if (!name || /^name$/i.test(name)) {
+    if (invalidRating || !name || /^name$/i.test(name)) {
       skipped.push(line);
-      if (!name) unread.push(line);
+      if (invalidRating || !name) unread.push(line);
       continue;
     }
     rows.push({ name, phone, email, ntrp, ratingType });

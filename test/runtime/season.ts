@@ -19,7 +19,7 @@ export async function serveSeason(mode: "start" | "dev") {
   const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
   const data = path.join(dir, "db");
   const db = await createPgliteDb(data);
-  const { team, captain, players } = await createDemoTeam(db);
+  const { team, captain, players, matches } = await createDemoTeam(db);
   const [real] = await db.insert(person).values({ name: CAPTAIN_NAME, email: CAPTAIN.email, channel: "email" }).returning();
   await db.insert(membership).values({ teamId: team.id, personId: real.id, role: "captain" });
   await db.insert(session).values({
@@ -48,6 +48,8 @@ export async function serveSeason(mode: "start" | "dev") {
     app,
     supabase,
     demoCookie: "cc_session=demo-session",
+    lastMatch: matches[2],
+    timezone: team.timezone,
     pages: {
       team: ["", "/availability", "/communications", "/lineup", `/lineup/${matchId}`, "/roster", "/schedule", "/settings"].map((p) => home + p),
       account: ["/", "/preferences", "/teams/new"],

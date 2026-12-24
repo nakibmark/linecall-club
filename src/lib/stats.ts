@@ -48,11 +48,12 @@ export function totals(r: PlayerRecord) {
 /** Every match result for the team plus each player's line record, from published lineups. */
 export async function teamStats(db: DB, teamId: string, format: Format) {
   const matches = await db
-    .select()
+    .select({ match, publishedAt: lineup.publishedAt })
     .from(match)
+    .leftJoin(lineup, eq(lineup.matchId, match.id))
     .where(and(eq(match.teamId, teamId), eq(match.kind, "match"), ne(match.status, "cancelled")))
     .orderBy(asc(match.startsAt));
-  const ids = matches.map((m) => m.id);
+  const ids = matches.map((m) => m.match.id);
   const [results, slots] = ids.length
     ? await Promise.all([
         db.select().from(lineResult).where(inArray(lineResult.matchId, ids)),
@@ -64,9 +65,9 @@ export async function teamStats(db: DB, teamId: string, format: Format) {
       ])
     : [[], []];
 
-  const perMatch = matches.map((m) => {
+  const perMatch = matches.map(({ match: m, publishedAt }) => {
     const res = results.filter((r) => r.matchId === m.id);
-    return { match: m, results: res, outcome: matchOutcome(format, res) };
+    return { match: m, published: !!publishedAt, results: res, outcome: matchOutcome(format, res) };
   });
   const record = { w: 0, l: 0, linesWon: 0, linesLost: 0 };
   for (const pm of perMatch) {

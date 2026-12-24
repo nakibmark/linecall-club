@@ -1,5 +1,7 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { defaultEventEnd } from "@/lib/events";
+import { fromLocalInput, toLocalInput } from "@/lib/time";
 import type { EventKind, MatchStage } from "@/db/schema";
 
 const KINDS: { value: EventKind; label: string }[] = [
@@ -14,7 +16,8 @@ export type EventDefaults = {
   stage?: MatchStage;
   title?: string | null;
   startsAt?: string;
-  endsAt?: string;
+  /** Null keeps a legacy event without an end unchanged on unrelated edits. */
+  endsAt?: string | null;
   opponent?: string;
   homeAway?: "home" | "away";
   venue?: string | null;
@@ -26,17 +29,35 @@ export type EventDefaults = {
 };
 
 /** Add/edit event fields. Shows opponent fields for matches, title/spots/coach for everything else. */
-export function EventFields({ d, idPrefix }: { d: EventDefaults; idPrefix: string }) {
+export function EventFields({ d, idPrefix, timezone }: { d: EventDefaults; idPrefix: string; timezone: string }) {
   const [kind, setKind] = useState<EventKind>(d.kind);
+  const start = useRef<HTMLInputElement>(null);
+  const end = useRef<HTMLInputElement>(null);
+
+  function suggestedEnd(type: EventKind, value: string) {
+    const instant = fromLocalInput(value, timezone);
+    return instant ? toLocalInput(defaultEventEnd(type, instant), timezone) : "";
+  }
+
+  const initialEnd = suggestedEnd(d.kind, d.startsAt ?? "");
+  const customEnd = useRef(!!d.endsAt && d.endsAt !== initialEnd);
+
+  // Keep native date inputs uncontrolled so partially typed dates survive.
+  function updateEnd(type: EventKind) {
+    if (start.current && end.current && !customEnd.current) {
+      end.current.value = suggestedEnd(type, start.current.value);
+    }
+  }
+
   const id = (k: string) => `${idPrefix}-${k}`;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      <fieldset className="sm:col-span-2 lg:col-span-3">
+    <div className="grid grid-cols-1 gap-3 @min-[29rem]:grid-cols-2 @min-[48rem]:grid-cols-3">
+      <fieldset className="col-span-full">
         <legend className="label">Type</legend>
         <div className="flex flex-wrap gap-2">
           {KINDS.map((k) => (
             <label key={k.value} className={`btn cursor-pointer has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent ${kind === k.value ? "border-accent bg-accent-soft text-accent" : ""}`}>
-              <input type="radio" name="kind" value={k.value} checked={kind === k.value} onChange={() => setKind(k.value)} className="sr-only" />
+              <input type="radio" name="kind" value={k.value} checked={kind === k.value} onChange={() => { setKind(k.value); updateEnd(k.value); }} className="sr-only" />
               {k.label}
             </label>
           ))}
@@ -83,11 +104,19 @@ export function EventFields({ d, idPrefix }: { d: EventDefaults; idPrefix: strin
       </div>
       <div>
         <label className="label" htmlFor={id("startsAt")}>Starts</label>
-        <input id={id("startsAt")} type="datetime-local" name="startsAt" defaultValue={d.startsAt} className="input" required />
+        <input ref={start} id={id("startsAt")} type="datetime-local" name="startsAt" defaultValue={d.startsAt} onChange={() => updateEnd(kind)} className="input" required />
       </div>
       <div>
-        <label className="label" htmlFor={id("endsAt")}>Ends <span className="font-normal text-muted">(optional)</span></label>
-        <input id={id("endsAt")} type="datetime-local" name="endsAt" defaultValue={d.endsAt} className="input" />
+        <label className="label" htmlFor={id("endsAt")}>Ends</label>
+        <input
+          ref={end}
+          id={id("endsAt")}
+          type="datetime-local"
+          name="endsAt"
+          defaultValue={d.endsAt === undefined ? initialEnd : d.endsAt ?? ""}
+          onChange={(e) => { customEnd.current = !!e.target.value; }}
+          className="input"
+        />
       </div>
       {kind !== "match" && (
         <div>
@@ -103,7 +132,7 @@ export function EventFields({ d, idPrefix }: { d: EventDefaults; idPrefix: strin
         <label className="label" htmlFor={id("priceNote")}>Price note</label>
         <input id={id("priceNote")} name="priceNote" defaultValue={d.priceNote ?? ""} className="input" placeholder={kind === "clinic" ? "Coaching & court fee" : "Court fee"} />
       </div>
-      <div className="sm:col-span-2 lg:col-span-3">
+      <div className="col-span-full">
         <label className="label" htmlFor={id("notes")}>Notes</label>
         <input id={id("notes")} name="notes" defaultValue={d.notes ?? ""} className="input" />
       </div>

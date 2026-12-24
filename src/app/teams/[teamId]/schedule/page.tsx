@@ -9,20 +9,21 @@ import { addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, st
 import { TZDate } from "@date-fns/tz";
 import { CalendarDays, ChevronLeft, ChevronRight, List, SlidersHorizontal } from "lucide-react";
 import type { EventKind, Match } from "@/db/schema";
-import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
 import { STAGE_LABEL } from "@/lib/championship-rules";
-import { countAnswers } from "@/lib/dashboard";
+import { countAnswers, scoreAction } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { EmptyState, PageHeader, Segmented, Tabs, cn } from "@/components/kit";
 import { EventFields } from "@/components/event-fields";
 import { FilterForm } from "@/components/filter-form";
 import { Menu } from "@/components/menu";
-import { addScheduleAction, createEventAction, deleteMatchAction, updateMatchAction } from "@/app/actions";
+import { addScheduleAction, deleteMatchAction, updateMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
+import { AddEventForm } from "./add-event-form";
 import { ScheduleCalendar, type CalendarDay, type CalendarEvent } from "./schedule-calendar";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
@@ -49,17 +50,22 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const captain = await captainOrRedirect(teamId);
   const sp = await searchParams;
   const now = new Date();
-  const [t, members, events, links] = await Promise.all([
-    getTeam(teamId), getRoster(teamId), getEvents(teamId),
+  const [t, members, events, stats, links] = await Promise.all([
+    getTeam(teamId), getRoster(teamId), getEvents(teamId), getTeamStats(teamId),
     subscriptions(await getDb(), { captainId: captain.id, teamId }),
   ]);
   if (!t) notFound();
   const tz = t.timezone;
   const fmt = getFormat(t.formatKey);
   const rosterIds = members.filter((m) => m.membership.active).map((m) => m.person.id);
-  const kind = (FILTERS.find((f) => f.key === sp.kind)?.key ?? "all") as "all" | EventKind;
+  const kind = FILTERS.find((f) => f.key === sp.kind)?.key ?? "all";
   const view = sp.view === "calendar" ? "calendar" : "list";
-  const when = sp.when === "past" || sp.when === "all" ? sp.when : "upcoming";
+  // A calendar month includes past matches, even when there are upcoming ones.
+  const defaultWhen = view === "calendar" ? "all" : "upcoming";
+  const when = sp.when === "past" || sp.when === "all" || sp.when === "upcoming" ? sp.when : defaultWhen;
+  const month = view === "calendar" && typeof sp.month === "string" ? sp.month : undefined;
+  const keep = { view: view === "list" ? undefined : view, month, when: when === defaultWhen ? undefined : when };
+  const scores = new Map(stats.perMatch.map((r) => [r.match.id, scoreAction(r, fmt, now)]));
   const location = typeof sp.location === "string" ? sp.location : "";
   const addKind = (["match", "practice", "clinic", "social"] as const).find((k) => k === sp.add);
 
@@ -70,7 +76,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
       (!location || e.venue === location) &&
       (when === "all" || (when === "upcoming" ? e.startsAt > now || (e.endsAt && e.endsAt > now) : e.startsAt <= now)),
   );
-  if (when === "past") filtered.reverse();
+  if (view === "list" && when === "past") filtered.reverse();
   // The calendar shows names and times only, so it doesn't need the answers.
   const data = await getEventData(view === "calendar" ? [] : filtered.map((e) => e.id));
   const answers = Map.groupBy(data.answers, (a) => a.matchId);
@@ -80,7 +86,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const base = `/teams/${teamId}/schedule`;
   const href = (o: Record<string, string | undefined>) => {
     const u = new URLSearchParams();
-    const merged: Record<string, string | undefined> = { kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view, when: when === "upcoming" ? undefined : when, location: location || undefined, ...o };
+    const merged: Record<string, string | undefined> = { kind: kind === "all" ? undefined : kind, ...keep, location: location || undefined, ...o };
     for (const [k, v] of Object.entries(merged)) if (v) u.set(k, v);
     const s = u.toString();
     return s ? `${base}?${s}` : base;
@@ -88,8 +94,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const editing = typeof sp.edit === "string" ? sp.edit : undefined;
   const kinds = FILTERS.filter((f) => f.key === "all" || f.key === kind || events.some((e) => e.kind === f.key));
   const locationSelect = { name: "location", label: "Location", value: location, options: [{ value: "", label: "All locations" }, ...locations.map((l) => ({ value: l, label: l }))] };
-  const whenSelect = { name: "when", label: "Upcoming or past", value: when, options: [{ value: "upcoming", label: "Upcoming" }, { value: "past", label: "Past" }, { value: "all", label: "Upcoming and past" }] };
-  const activeFilters = [kind !== "all", !!location, when !== "upcoming"].filter(Boolean).length;
+  const activeFilters = [kind !== "all", !!location].filter(Boolean).length;
 
   return (
     <div className="space-y-8">
@@ -112,14 +117,14 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
               active: kind === f.key,
             }))}
           />
-          <FilterForm action={base} keep={{ kind: kind === "all" ? undefined : kind, view: view === "list" ? undefined : view }} selects={[locationSelect, whenSelect]} className="flex min-w-0 flex-wrap items-center gap-2" />
+          <FilterForm action={base} keep={{ ...keep, kind: kind === "all" ? undefined : kind }} selects={[locationSelect]} className="flex min-w-0 flex-wrap items-center gap-2" />
         </div>
         <Menu
           className="relative lg:hidden"
-          triggerClassName="btn list-none"
+          triggerClassName="btn list-none max-[23rem]:px-3"
           trigger={
             <>
-              <SlidersHorizontal aria-hidden className="h-4 w-4" /> Filters
+              <SlidersHorizontal aria-hidden className="h-4 w-4" /> <span className="max-[23rem]:sr-only">Filters</span>
               {activeFilters > 0 && (
                 <span className="rounded-full bg-accent px-1.5 text-xs text-background">
                   {activeFilters}
@@ -132,21 +137,31 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         >
           <FilterForm
             action={base}
-            keep={{ view: view === "list" ? undefined : view }}
-            selects={[{ name: "kind", label: "Event type", value: kind === "all" ? "" : kind, options: kinds.map((f) => ({ value: f.key === "all" ? "" : f.key, label: f.label })) }, locationSelect, whenSelect]}
+            keep={keep}
+            selects={[{ name: "kind", label: "Event type", value: kind === "all" ? "" : kind, options: kinds.map((f) => ({ value: f.key === "all" ? "" : f.key, label: f.label })) }, locationSelect]}
             className="grid gap-2 *:w-full"
           />
           {activeFilters > 0 && (
-            <Link href={view === "calendar" ? `${base}?view=calendar` : base} className="btn btn-sm mt-3">
+            <Link href={href({ kind: undefined, location: undefined })} className="btn btn-sm mt-3">
               Clear filters
             </Link>
           )}
         </Menu>
-        <div className="ml-auto">
+        <div className="max-w-full max-sm:order-last max-sm:w-full">
+          <Segmented
+            label="Date range"
+            items={[
+              { href: href({ when: view === "list" ? undefined : "upcoming" }), label: "Upcoming", active: when === "upcoming" },
+              { href: href({ when: "past" }), label: "Past", active: when === "past" },
+              { href: href({ when: view === "calendar" ? undefined : "all" }), label: "All", active: when === "all" },
+            ]}
+          />
+        </div>
+        <div className="ml-auto max-w-full">
           <Segmented
             label="View"
             items={[
-              { href: href({ view: undefined }), label: <><List aria-hidden className="h-4 w-4" />List</>, active: view === "list" },
+              { href: href({ view: undefined, month: undefined }), label: <><List aria-hidden className="h-4 w-4" />List</>, active: view === "list" },
               { href: href({ view: "calendar" }), label: <><CalendarDays aria-hidden className="h-4 w-4" />Calendar</>, active: view === "calendar" },
             ]}
           />
@@ -159,11 +174,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
             <h2 id="add-title" className="h2">Add an event</h2>
             <Link href={href({})} className="btn btn-sm">Close</Link>
           </div>
-          <ActionForm action={createEventAction} className="space-y-4" resetOnSuccess>
-            <input type="hidden" name="teamId" value={teamId} />
-            <EventFields idPrefix="new" d={{ kind: addKind, venue: addKind === "match" ? null : t.homeVenue }} />
-            <SubmitButton>Add event</SubmitButton>
-          </ActionForm>
+          <AddEventForm teamId={teamId} timezone={tz} defaults={{ kind: addKind, venue: addKind === "match" ? null : t.homeVenue }} />
           <details className="rounded-lg border border-line p-3">
             <summary className="cursor-pointer text-sm font-medium">Paste a whole schedule instead</summary>
             <ActionForm action={addScheduleAction} className="mt-3 space-y-3" resetOnSuccess>
@@ -177,13 +188,22 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
       )}
 
       {view === "calendar" ? (
-        <Calendar events={filtered.length || when !== "upcoming" ? filtered : events} tz={tz} month={typeof sp.month === "string" ? sp.month : undefined} teamId={teamId} href={href} />
+        <Calendar
+          events={filtered}
+          scores={scores}
+          tz={tz}
+          month={month}
+          addKind={kind === "all" ? "match" : kind}
+          venue={location || (kind === "all" || kind === "match" ? null : t.homeVenue)}
+          teamId={teamId}
+          href={href}
+        />
       ) : filtered.length ? (
         <ul className="@container border-t border-line">
           {filtered.map((e) => {
             const lineup = lineups.get(e.id);
             return (
-              <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={countAnswers(rosterIds, answers.get(e.id) ?? [])} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={lineup} filled={(lineup && filled.get(lineup.id)?.length) ?? 0} now={now} asked={asked.has(e.id)} hasAnswers={answers.has(e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
+              <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={countAnswers(rosterIds, answers.get(e.id) ?? [])} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={lineup} scoreLabel={scores.get(e.id)} filled={(lineup && filled.get(lineup.id)?.length) ?? 0} now={now} asked={asked.has(e.id)} hasAnswers={answers.has(e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
             );
           })}
         </ul>
@@ -204,6 +224,7 @@ function EventRow({
   rosterSize,
   needed,
   lineup,
+  scoreLabel,
   filled,
   now,
   asked,
@@ -219,6 +240,7 @@ function EventRow({
   rosterSize: number;
   needed: number;
   lineup?: { id: string; publishedAt: Date | null };
+  scoreLabel?: string | null;
   /** Lineup spots with a player in them. */
   filled: number;
   now: Date;
@@ -299,8 +321,13 @@ function EventRow({
           </div>
           <div className={cn("hidden text-sm @min-[56rem]:block", lineupText === "Lineup set" ? "" : "text-muted")}>{lineupText}</div>
           <div className="mt-3 flex flex-wrap items-center gap-2 @min-[56rem]:mt-0 @min-[56rem]:justify-end">
+            {scoreLabel && (
+              <Link href={`/teams/${teamId}/lineup/${e.id}#results`} className="btn btn-sm">
+                {scoreLabel}
+              </Link>
+            )}
             {e.kind === "match" && (
-              <Link href={`/teams/${teamId}/lineup/${e.id}`} className="btn btn-sm">
+              <Link href={`/teams/${teamId}/lineup/${e.id}${scoreLabel ? "#lineup" : ""}`} className="btn btn-sm">
                 {past || lineup?.publishedAt || filled ? "Lineup" : "Build lineup"}
               </Link>
             )}
@@ -317,11 +344,12 @@ function EventRow({
       </div>
       {editing && (
         <div className="group-box mb-4 py-4">
-          <ActionForm action={updateMatchAction} className="space-y-3">
+          <ActionForm action={updateMatchAction} className="@container space-y-3">
             <input type="hidden" name="teamId" value={teamId} />
             <input type="hidden" name="matchId" value={e.id} />
             <EventFields
               idPrefix={e.id}
+              timezone={tz}
               d={{
                 kind: e.kind,
                 stage: e.stage,
@@ -330,7 +358,7 @@ function EventRow({
                 homeAway: e.homeAway,
                 venue: e.venue,
                 startsAt: toLocalInput(e.startsAt, tz),
-                endsAt: e.endsAt ? toLocalInput(e.endsAt, tz) : undefined,
+                endsAt: e.endsAt ? toLocalInput(e.endsAt, tz) : null,
                 price: e.priceCents != null ? String(e.priceCents / 100) : "",
                 priceNote: e.priceNote,
                 capacity: e.capacity,
@@ -370,14 +398,20 @@ function EventRow({
 
 function Calendar({
   events,
+  scores,
   tz,
   month,
+  addKind,
+  venue,
   teamId,
   href,
 }: {
   events: Match[];
+  scores: Map<string, string | null>;
   tz: string;
   month?: string;
+  addKind: EventKind;
+  venue: string | null;
   teamId: string;
   href: (o: Record<string, string | undefined>) => string;
 }) {
@@ -387,9 +421,12 @@ function Calendar({
   const gridEnd = endOfWeek(endOfMonth(first));
   const days: CalendarDay[] = [];
   for (let d = gridStart; d <= gridEnd; d = addDays(d, 1)) {
+    const key = format(d, "yyyy-MM-dd");
     days.push({
-      key: format(d, "yyyy-MM-dd"),
+      key,
       num: format(d, "d"),
+      label: format(d, "EEEE, MMMM d, yyyy"),
+      startsAt: key + (d.getDay() === 0 || d.getDay() === 6 ? "T10:00" : "T18:00"),
       inMonth: isSameMonth(d, first),
     });
   }
@@ -415,7 +452,7 @@ function Calendar({
         chipTime: format(start, "h:mma").toLowerCase(),
         name: eventName(e),
         meta,
-        href: e.kind === "match" ? `/teams/${teamId}/lineup/${e.id}` : `/teams/${teamId}/availability?event=${e.id}`,
+        href: e.kind === "match" ? `/teams/${teamId}/lineup/${e.id}${scores.get(e.id) ? "#results" : ""}` : `/teams/${teamId}/availability?event=${e.id}`,
         isMatch: e.kind === "match",
         cancelled: e.status === "cancelled",
       };
@@ -433,7 +470,7 @@ function Calendar({
           <ChevronRight aria-hidden className="h-4 w-4" />
         </Link>
       </div>
-      <ScheduleCalendar key={monthLabel} monthLabel={monthLabel} days={days} events={calendarEvents} />
+      <ScheduleCalendar key={monthLabel} timezone={tz} teamId={teamId} addKind={addKind} venue={venue} monthLabel={monthLabel} days={days} events={calendarEvents} />
     </section>
   );
 }

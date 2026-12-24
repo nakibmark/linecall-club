@@ -46,6 +46,10 @@ export function totalSlots(format: Format) {
 
 export const NTRP_LEVELS = [2.5, 3.0, 3.5, 4.0, 4.5, 5.0] as const;
 
+// An individual's rating can be outside the divisions the app currently offers.
+export const PLAYER_NTRP_LEVELS = [1.5, 2.0, ...NTRP_LEVELS, 5.5, 6.0, 6.5, 7.0] as const;
+export const NTRP_TYPES = ["C", "S", "A", "M", "T", "D"] as const;
+
 /**
  * NCT 2.2: a player may play at their NTRP level or 0.5 above it.
  * So on a 3.0 team, 2.5 and 3.0 players are eligible.

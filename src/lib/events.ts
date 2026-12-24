@@ -1,5 +1,17 @@
 import type { EventKind, Match } from "@/db/schema";
 
+const DURATION_MINUTES: Record<EventKind, number> = {
+  match: 120,
+  practice: 90,
+  clinic: 90,
+  social: 60,
+};
+
+/** Elapsed minutes, even across midnight or a daylight saving transition. */
+export function defaultEventEnd(kind: EventKind, start: Date) {
+  return new Date(start.getTime() + DURATION_MINUTES[kind] * 60_000);
+}
+
 export const KIND_LABEL: Record<EventKind, string> = {
   match: "Match",
   practice: "Practice",

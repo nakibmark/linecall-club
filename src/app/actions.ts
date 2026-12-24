@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { refresh, revalidatePath } from "next/cache";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
 import {
@@ -13,6 +13,7 @@ import {
   lineupDraft,
   match,
   membership,
+  person,
   team,
   type BroadcastKind,
   type EventKind,
@@ -71,13 +72,14 @@ import {
   BroadcastChangedError,
   type BroadcastPreview,
 } from "@/lib/broadcast";
-import { normalizePhone, parseRoster, parseSchedule } from "@/lib/parse";
-import { fromLocalInput, sendWhen, shortWhen, ymd } from "@/lib/time";
-import { eventName, eventTimesError } from "@/lib/events";
+import { normalizePhone, parseRoster, parseSchedule, playerRating } from "@/lib/parse";
+import { fromLocalInput, sendWhen, shortWhen, toLocalInput, ymd } from "@/lib/time";
+import { defaultEventEnd, eventName, eventTimesError } from "@/lib/events";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
 import { deleteEvent, updateEvent } from "@/lib/schedule";
 import { hasPlaceholderName, importRoster, saveMember, setOwnName } from "@/lib/people";
+import { NTRP_LEVELS } from "@/lib/usta";
 import { playStyleInput } from "@/lib/play-style";
 import { setAccountColorMode, setAccountTheme, setAccountWhimsy } from "@/lib/preferences";
 import {
@@ -194,36 +196,43 @@ export async function createTeamAction(_: FormState, fd: FormData): Promise<Form
   const level = Number(str(fd, "level"));
   const gender = str(fd, "gender") === "women" ? "women" : "men";
   if (!name) return { error: "Give the team a name", field: "name" };
-  if (!(level >= 2.5 && level <= 5)) return { error: "Pick an NTRP level" };
+  if (!z.literal(NTRP_LEVELS).safeParse(level).success) return { error: "Pick an NTRP level", field: "level" };
   const db = await getDb();
   const section = str(fd, "section") || null;
   const district = str(fd, "district") || null;
   const playoffMinMatches = Number(str(fd, "playoffMinMatches") || DEFAULT_TEAM_SETTINGS.playoffMinMatches);
   const championshipRules = withDistrictMinimum(presetChampionshipRules(section, district), playoffMinMatches);
   if (!championshipRules) return { error: "Matches for playoffs must be a whole number from 0 to 20." };
-  const [t] = await db
-    .insert(team)
-    .values({
-      name,
-      gender,
-      level,
-      section,
-      district,
-      league: str(fd, "league") || null,
-      flight: str(fd, "flight") || null,
-      homeVenue: str(fd, "homeVenue") || null,
-      timezone: str(fd, "timezone") || "America/New_York",
-      // A demo captain's teams are sandboxes too, so they're wiped with the demo.
-      demo: user.demo,
-      settings: {
-        ...DEFAULT_TEAM_SETTINGS,
-        playoffMinMatches,
-        championshipRules,
-        matchFee: Number(str(fd, "matchFee")) || undefined,
-      },
-    })
-    .returning();
-  await db.insert(membership).values({ teamId: t.id, personId: user.id, role: "captain" });
+  const t = await db.transaction(async (tx) => {
+    const [t] = await tx
+      .insert(team)
+      .values({
+        name,
+        gender,
+        level,
+        section,
+        district,
+        league: str(fd, "league") || null,
+        flight: str(fd, "flight") || null,
+        homeVenue: str(fd, "homeVenue") || null,
+        timezone: str(fd, "timezone") || "America/New_York",
+        // A demo captain's teams are sandboxes too, so they're wiped with the demo.
+        demo: user.demo,
+        settings: {
+          ...DEFAULT_TEAM_SETTINGS,
+          playoffMinMatches,
+          championshipRules,
+          matchFee: Number(str(fd, "matchFee")) || undefined,
+        },
+      })
+      .returning();
+    await tx.insert(membership).values({ teamId: t.id, personId: user.id, role: "captain" });
+    // A new account joins its first roster as captain. Never replace a saved rating.
+    if (!user.demo && user.ntrp == null) {
+      await tx.update(person).set({ ntrp: level }).where(and(eq(person.id, user.id), isNull(person.ntrp)));
+    }
+    return t;
+  });
   redirect(`/teams/${t.id}/roster`);
 }
 
@@ -275,28 +284,46 @@ export async function addRosterAction(_: FormState, fd: FormData): Promise<FormS
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
   const { rows, unread } = parseRoster(str(fd, "roster"));
-  if (!rows.length) return { error: "No players found (put one player per line)", field: "roster" };
+  if (!rows.length) return {
+    error: unread.length ? "Check each player’s name and NTRP rating (for example, 3.5 or 3.5C)" : "No players found (put one player per line)",
+    field: "roster",
+  };
   const { added, updated, conflicts } = await importRoster(await getDb(), teamId, rows);
   revalidatePath(`/teams/${teamId}`, "layout");
   const done = `Added ${added} player${added === 1 ? "" : "s"}${updated ? `, updated ${updated}` : ""}.${
-    conflicts ? ` Skipped ${conflicts} requiring contact or role review.` : ""
+    conflicts ? ` Skipped ${conflicts} requiring contact, rating or role review.` : ""
   }`;
   if (!unread.length) return { message: done };
   return {
     message: done,
-    error: `${unread.length === 1 ? "1 line has" : `${unread.length} lines have`} no name. Fix what's left in the box and add again.`,
+    error: "Check the names and NTRP ratings left in the box and add again.",
     field: "roster",
     values: { roster: unread.join("\n") },
   };
 }
 
+function ratingFields(fd: FormData) {
+  return playerRating.safeParse({
+    ntrp: Number(str(fd, "ntrp")),
+    ratingType: str(fd, "ratingType") || null,
+  });
+}
+
 export async function addPlayerAction(_: FormState, fd: FormData): Promise<FormState> {
-  const row = [str(fd, "name"), str(fd, "phone"), str(fd, "email"), str(fd, "ntrp")].filter(Boolean).join(", ");
-  if (!str(fd, "name")) return { error: "Enter the player's name", field: "name" };
-  const next = new FormData();
-  next.set("teamId", str(fd, "teamId"));
-  next.set("roster", row);
-  return addRosterAction(undefined, next);
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const name = str(fd, "name");
+  if (!name) return { error: "Enter the player's name", field: "name" };
+  const rating = ratingFields(fd);
+  if (!rating.success) return { error: "Choose a valid NTRP rating", field: "ntrp" };
+  const phone = normalizePhone(str(fd, "phone"));
+  if (str(fd, "phone") && !phone) return { error: "Enter a valid mobile number", field: "phone" };
+  const email = str(fd, "email").toLowerCase() || null;
+  if (email && !z.email().safeParse(email).success) return { error: "Enter a valid email address", field: "email" };
+  const result = await importRoster(await getDb(), teamId, [{ name, phone, email, ...rating.data }], "single");
+  if (result.conflicts) return { error: "Check the player’s contact details, rating and team role before adding them" };
+  revalidatePath(`/teams/${teamId}`, "layout");
+  return { message: result.added ? "Added 1 player" : result.updated ? "Updated 1 player" : "Already on the roster" };
 }
 
 export async function saveNotesAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -314,7 +341,8 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
   await requireCaptain(teamId);
   const style = playStyleInput.safeParse({ hand: str(fd, "hand"), courtSide: str(fd, "courtSide") });
   if (!style.success) return { error: "Choose a valid hand and doubles side." };
-  const ntrp = Number(str(fd, "ntrp"));
+  const rating = ratingFields(fd);
+  if (!rating.success) return { error: "Choose a valid NTRP rating", field: "ntrp" };
   const utr = Number(str(fd, "utr"));
   const phoneRaw = str(fd, "phone");
   const role = str(fd, "role");
@@ -330,8 +358,7 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
       email: str(fd, "email").toLowerCase() || null,
       channel: str(fd, "channel") === "email" ? "email" : "sms",
     } : undefined,
-    ntrp: Number.isFinite(ntrp) && ntrp > 0 ? ntrp : null,
-    ratingType: str(fd, "ratingType") || null,
+    ...rating.data,
     utr: str(fd, "utr") && Number.isFinite(utr) && utr > 0 && utr <= 16.5 ? utr : null,
   }, {
     role: role === "captain" || role === "co-captain" ? role : "player",
@@ -360,7 +387,7 @@ export async function addScheduleAction(_: FormState, fd: FormData): Promise<For
     homeVenue: t.homeVenue,
   });
   if (!rows.length) return { error: errors.join(" ") || "No matches found", field: "schedule" };
-  await db.insert(match).values(rows.map((r) => ({ teamId, ...r })));
+  await db.insert(match).values(rows.map((r) => ({ teamId, ...r, endsAt: defaultEventEnd("match", r.startsAt) })));
   revalidatePath(`/teams/${teamId}`, "layout");
   const done = `Added ${rows.length} match${rows.length === 1 ? "" : "es"}: ${rows.map((r) => `${shortWhen(r.startsAt, t.timezone)} vs ${r.opponent}`).join(", ")}.`;
   if (!errors.length) return { message: done };
@@ -381,7 +408,7 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
   if (!startsAt) return { error: "Pick a date and time", field: "startsAt" };
   const status = str(fd, "status");
-  const fields = eventFields(fd, t.timezone);
+  const fields = eventFields(fd, t.timezone, startsAt);
   if ("error" in fields) return fields;
   const times = eventTimesError(startsAt, fields.endsAt);
   if (times) return { error: times, field: "endsAt" };
@@ -404,7 +431,7 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
 }
 
 /** Shared fields of the add/edit event forms. */
-function eventFields(fd: FormData, tz: string) {
+function eventFields(fd: FormData, tz: string, startsAt: Date) {
   const kindRaw = str(fd, "kind");
   const kind: EventKind = (EVENT_KINDS as readonly string[]).includes(kindRaw) ? (kindRaw as EventKind) : "match";
   const stageRaw = str(fd, "stage");
@@ -416,7 +443,9 @@ function eventFields(fd: FormData, tz: string) {
   const priceNum = Number(price);
   const capacity = Number(str(fd, "capacity"));
   const endsRaw = str(fd, "endsAt");
-  const endsAt = endsRaw ? fromLocalInput(endsRaw, tz) : null;
+  // A fall-back hour can occur twice. Prefer the instant that gives the suggested duration.
+  const suggested = defaultEventEnd(kind, startsAt);
+  const endsAt = endsRaw === toLocalInput(suggested, tz) ? suggested : endsRaw ? fromLocalInput(endsRaw, tz) : null;
   if (endsRaw && !endsAt) return { error: "Choose a valid end time in the team’s time zone", field: "endsAt" };
   if (price && (!/^\d*(?:\.\d{1,2})?$/.test(price) || !Number.isFinite(priceNum) || priceNum > 21474836.47)) {
     return { error: "Enter a price in dollars and cents", field: "price" };
@@ -445,11 +474,11 @@ export async function createEventAction(_: FormState, fd: FormData): Promise<For
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   const startsAt = fromLocalInput(str(fd, "startsAt"), t.timezone);
   if (!startsAt) return { error: "Pick a date and time", field: "startsAt" };
-  const fields = eventFields(fd, t.timezone);
+  const fields = eventFields(fd, t.timezone, startsAt);
   if ("error" in fields) return fields;
   const times = eventTimesError(startsAt, fields.endsAt);
   if (times) return { error: times, field: "endsAt" };
-  await db.insert(match).values({ teamId, startsAt, ...fields });
+  await db.insert(match).values({ teamId, startsAt, ...fields, endsAt: fields.endsAt ?? defaultEventEnd(fields.kind, startsAt) });
   revalidatePath(`/teams/${teamId}`, "layout");
   return { message: `Added ${fields.kind === "match" ? `the match vs ${fields.opponent}` : `the ${fields.kind}`}.` };
 }
