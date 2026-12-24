@@ -97,7 +97,9 @@ describe.each([
     captain.hold();
     await tab(captain, name);
     await heading(captain, title);
-    expect(captain.held()).toBeGreaterThan(0);
+    // The prefetched heading can appear before the refresh reaches the proxy.
+    // Keep the response blocked until we've seen both.
+    await vi.waitFor(() => expect(captain.held()).toBeGreaterThan(0));
     await captain.release();
     await captain.settle();
     await heading(captain, title);
@@ -140,7 +142,7 @@ it("shows a captain's own change on the next tab, never the page from before it"
   await heading(mine, "Availability");
   // In a menu, so not in the text on screen.
   await mine.until("the new number of days", () => document.querySelector("#main")?.textContent?.includes("Next 17 days"), undefined);
-  expect(mine.held()).toBeGreaterThan(0);
+  await vi.waitFor(() => expect(mine.held()).toBeGreaterThan(0));
 });
 
 it("updates scores a co-captain entered, but not one being typed", async () => {
@@ -800,7 +802,7 @@ describe("a message two captains are writing", () => {
     mine.hold();
     await goTo(mine, review);
     await composerSays(mine, "Court change v1");
-    expect(mine.held()).toBeGreaterThan(0);
+    await vi.waitFor(() => expect(mine.held()).toBeGreaterThan(0));
     await mine.release();
     await composerSays(mine, "Court change v2");
     expect(await composer(mine)).toContain("Play on court 7");
