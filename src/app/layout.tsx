@@ -56,6 +56,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${publicSans.variable} ${fraunces.variable} ${frauncesLatinExt.variable} ${frauncesVietnamese.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-sans">
+        {/*
+         * Safari holds back a new page's first frame, and requestAnimationFrame with it, until
+         * the page has enough on it or has loaded to the last script and font. The outline we
+         * send first is too bare to count. A picture over 32 by 32 does, and nobody sees this one.
+         */}
+        <svg aria-hidden width={33} height={33} className="pointer-events-none absolute" />
         <a href="#main" className="sr-only z-50 rounded-md bg-card px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
           Skip to content
         </a>
