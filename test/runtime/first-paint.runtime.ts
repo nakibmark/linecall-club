@@ -3,8 +3,9 @@ import { openBrowser } from "./browser";
 import { serveSeason } from "./season";
 
 /**
- * A page opened from nothing shows as soon as it's here. Safari waited for the
- * last script and font, until src/app/layout.tsx gave it a picture to count.
+ * A page opened from nothing shows as soon as it's here. Two things held it
+ * back, and src/app/layout.tsx deals with both: Safari waited for the last
+ * script, and React for 300ms after the outline.
  */
 
 let season: Awaited<ReturnType<typeof serveSeason>>;
@@ -38,4 +39,12 @@ it("shows a player's page while its scripts are still loading", async () => {
   }, undefined);
   expect(shown).toBeLessThan(scripts);
   await player.close();
+});
+
+it("turns off a wait that React still has", async () => {
+  const { body } = await season.open(season.pages.open[1]);
+  // If the first of these is gone, so is the reason for the second.
+  expect(body).toContain("$RT+300");
+  expect(body.indexOf('Object.defineProperty(window,"$RT"')).toBeGreaterThan(-1);
+  expect(body.indexOf('Object.defineProperty(window,"$RT"')).toBeLessThan(body.indexOf("$RT=performance.now()"));
 });

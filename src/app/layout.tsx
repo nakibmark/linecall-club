@@ -62,6 +62,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
          * send first is too bare to count. A picture over 32 by 32 does, and nobody sees this one.
          */}
         <svg aria-hidden width={33} height={33} className="pointer-events-none absolute" />
+        {/*
+         * React keeps a page back until 300ms after its outline, even when it's already here.
+         * It counts from the time it puts in $RT, so don't let it keep one. That's a variable of
+         * React's own: test/runtime/first-paint.runtime.ts fails if a new version stops using it.
+         */}
+        <script dangerouslySetInnerHTML={{ __html: `Object.defineProperty(window,"$RT",{set(){}})` }} />
         <a href="#main" className="sr-only z-50 rounded-md bg-card px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2">
           Skip to content
         </a>
