@@ -368,82 +368,85 @@ export function LineupBuilder(p: Props) {
           </ul>
         </section>
 
-        <section aria-labelledby="courts-h" className="@container space-y-2 [@media(min-height:50rem)]:sticky [@media(min-height:50rem)]:top-28 [@media(min-height:50rem)]:lg:top-20">
-          <h2 id="courts-h" className="h2">Courts</h2>
-          <span id="slot-hint" className="sr-only">
-            {pickedPlayer ? `Puts ${pickedPlayer.name} here` : "Opens the list of players"}
-          </span>
-          {pickedPlayer && (
-            <p className="flex items-center justify-between gap-2 rounded-lg bg-subtle py-1 pr-1 pl-3 text-sm">
-              <span>
-                Where should <b className="font-semibold">{pickedPlayer.name}</b> play?
-              </span>
-              <button type="button" className="btn btn-sm" onClick={() => setPicked(null)}>
-                Cancel
-              </button>
-            </p>
-          )}
-          <div className="border-t border-line">
-            {p.format.lines.map((line, i) => {
-              const n = playersPerLine(line);
-              const lineKeys = Array.from({ length: n }, (_, j) => `${line.key}-${j + 1}`);
-              const ps = lineKeys.map((k) => (slots[k] ? byId.get(slots[k]!) : undefined));
-              const combined = n === 2 && ps.every((x) => x?.ntrp != null) ? ps.reduce((s, x) => s + (x!.ntrp ?? 0), 0) : null;
-              const sideNote = n === 2 && ps[0] && ps[1] ? pairSideNote(ps[0], ps[1]) : null;
-              const mine = issues.filter((x) => x.slot && lineOf(x.slot) === line.key);
-              return (
-                <div key={line.key} data-court={line.key} className="grid grid-cols-1 @min-[15rem]:grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2 border-b border-line py-3">
-                  <div className="pt-2.5 leading-tight">
-                    <span className="block font-semibold">{line.key}</span>
-                    <span className="block text-xs text-muted">Court {i + 1}</span>
-                  </div>
-                  <div>
-                    <div className={cn("grid grid-cols-1 gap-2", n === 2 && "@min-[24rem]:grid-cols-2")}>
-                      {lineKeys.map((k) => (
-                        <Slot
-                          key={k}
-                          k={k}
-                          label={`${line.key}${n === 2 ? ` partner ${k.slice(-1)}` : ""}`}
-                          player={slots[k] ? byId.get(slots[k]!) : undefined}
-                          conf={slots[k] ? p.confirmations[`${k}:${slots[k]}`] : undefined}
-                          picked={pickedPlayer}
-                          readOnly={frozen}
-                          onDrop={(pid) => assign(pid, k)}
-                          onClear={() => {
-                            clear(k);
-                            focusSlot(k);
-                          }}
-                          onPress={() => {
-                            if (picked && picked !== slots[k]) {
-                              assign(picked, k);
+        {/* Follows a long list of players, but stops above the notes below it. */}
+        <div className="self-stretch">
+          <section aria-labelledby="courts-h" className="@container space-y-2 [@media(min-height:50rem)]:sticky [@media(min-height:50rem)]:top-28 [@media(min-height:50rem)]:lg:top-20">
+            <h2 id="courts-h" className="h2">Courts</h2>
+            <span id="slot-hint" className="sr-only">
+              {pickedPlayer ? `Puts ${pickedPlayer.name} here` : "Opens the list of players"}
+            </span>
+            {pickedPlayer && (
+              <p className="flex items-center justify-between gap-2 rounded-lg bg-subtle py-1 pr-1 pl-3 text-sm">
+                <span>
+                  Where should <b className="font-semibold">{pickedPlayer.name}</b> play?
+                </span>
+                <button type="button" className="btn btn-sm" onClick={() => setPicked(null)}>
+                  Cancel
+                </button>
+              </p>
+            )}
+            <div className="border-t border-line">
+              {p.format.lines.map((line, i) => {
+                const n = playersPerLine(line);
+                const lineKeys = Array.from({ length: n }, (_, j) => `${line.key}-${j + 1}`);
+                const ps = lineKeys.map((k) => (slots[k] ? byId.get(slots[k]!) : undefined));
+                const combined = n === 2 && ps.every((x) => x?.ntrp != null) ? ps.reduce((s, x) => s + (x!.ntrp ?? 0), 0) : null;
+                const sideNote = n === 2 && ps[0] && ps[1] ? pairSideNote(ps[0], ps[1]) : null;
+                const mine = issues.filter((x) => x.slot && lineOf(x.slot) === line.key);
+                return (
+                  <div key={line.key} data-court={line.key} className="grid grid-cols-1 @min-[15rem]:grid-cols-[2.75rem_minmax(0,1fr)] items-start gap-2 border-b border-line py-3">
+                    <div className="pt-2.5 leading-tight">
+                      <span className="block font-semibold">{line.key}</span>
+                      <span className="block text-xs text-muted">Court {i + 1}</span>
+                    </div>
+                    <div>
+                      <div className={cn("grid grid-cols-1 gap-2", n === 2 && "@min-[24rem]:grid-cols-2")}>
+                        {lineKeys.map((k) => (
+                          <Slot
+                            key={k}
+                            k={k}
+                            label={`${line.key}${n === 2 ? ` partner ${k.slice(-1)}` : ""}`}
+                            player={slots[k] ? byId.get(slots[k]!) : undefined}
+                            conf={slots[k] ? p.confirmations[`${k}:${slots[k]}`] : undefined}
+                            picked={pickedPlayer}
+                            readOnly={frozen}
+                            onDrop={(pid) => assign(pid, k)}
+                            onClear={() => {
+                              clear(k);
                               focusSlot(k);
-                            } else setChoosing(k);
-                          }}
-                        />
+                            }}
+                            onPress={() => {
+                              if (picked && picked !== slots[k]) {
+                                assign(picked, k);
+                                focusSlot(k);
+                              } else setChoosing(k);
+                            }}
+                          />
+                        ))}
+                      </div>
+                      {(combined != null || sideNote) && (
+                        <p className="mt-1.5 text-xs text-muted">{[combined != null ? `Combined NTRP ${combined.toFixed(1)}` : null, sideNote].filter(Boolean).join(" · ")}</p>
+                      )}
+                      {mine.map((x, j) => (
+                        <p key={j} className={cn("mt-1.5 text-xs", x.level === "error" ? "text-no" : "text-muted")}>
+                          {x.message}
+                        </p>
                       ))}
                     </div>
-                    {(combined != null || sideNote) && (
-                      <p className="mt-1.5 text-xs text-muted">{[combined != null ? `Combined NTRP ${combined.toFixed(1)}` : null, sideNote].filter(Boolean).join(" · ")}</p>
-                    )}
-                    {mine.map((x, j) => (
-                      <p key={j} className={cn("mt-1.5 text-xs", x.level === "error" ? "text-no" : "text-muted")}>
-                        {x.message}
-                      </p>
-                    ))}
                   </div>
-                </div>
-              );
-            })}
-            {filled > 0 &&
-              issues
-                .filter((i) => !i.slot)
-                .map((i, n) => (
-                  <p key={n} className={cn("pt-3 text-sm", i.level === "error" ? "text-no" : "text-muted")}>
-                    {i.message}
-                  </p>
-                ))}
-          </div>
-        </section>
+                );
+              })}
+              {filled > 0 &&
+                issues
+                  .filter((i) => !i.slot)
+                  .map((i, n) => (
+                    <p key={n} className={cn("pt-3 text-sm", i.level === "error" ? "text-no" : "text-muted")}>
+                      {i.message}
+                    </p>
+                  ))}
+            </div>
+          </section>
+        </div>
 
         {/* Scouting (server-rendered) */}
         <section aria-labelledby="scout-h" className="@min-[40rem]:col-span-2 @min-[64rem]:col-span-1">
