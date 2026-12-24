@@ -9,6 +9,7 @@ import type { DB } from "@/db";
  * can't deadlock.
  */
 export function claimable(db: DB, table: PgTable & { id: PgColumn }, states: (SQL | undefined)[]) {
-  if (!states.length) return sql`false`;
-  return inArray(table.id, db.select({ id: table.id }).from(table as PgTable).where(or(...states)).for("update", { skipLocked: true }));
+  const where = or(...states);
+  if (!where) return sql`false`;
+  return inArray(table.id, db.select({ id: table.id }).from(table as PgTable).where(where).for("update", { skipLocked: true }));
 }

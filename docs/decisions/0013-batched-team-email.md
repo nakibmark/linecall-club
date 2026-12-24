@@ -11,7 +11,7 @@ Team sends made one Resend request per player, one after another, while the capt
 3. **The job table from [ADR 0003](0003-background-jobs.md).** Still the plan for sends that must survive a crash, but it doesn't reduce the number of requests.
 
 ## Decision
-Option 2, through one function (`notifyAll` in `src/lib/messaging/notify.ts`) that every team send uses. A single recipient still uses the single-email endpoint. Texts still go out one by one.
+Option 2, through one shared delivery path (`notifyAll` and `notifyOnChannels` in `src/lib/messaging/notify.ts`) that every team send uses. A single recipient still uses the single-email endpoint. Texts still go out one by one.
 
 - **Claim the whole group, then send.** Each caller claims all its recipients in one statement. Rows another run is claiming at that moment are skipped, not waited for, so overlapping groups can't deadlock. A claim is given back only for a recipient whose message was definitely refused on every channel.
 - **One bad address doesn't stop the others.** We ask for `x-batch-validation: permissive`, so Resend sends the valid emails and lists the refused ones by position. Resend's SDK and CLI document this header; its REST reference doesn't. If it were ignored, one bad address would block the whole team's email until a captain fixed it, but nobody would get a message twice.

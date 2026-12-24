@@ -4,7 +4,7 @@ const smsReceipt = z.object({ sid: z.string().trim().min(1) });
 const emailReceipt = z.object({ id: z.string().trim().min(1) });
 const batchReceipt = z.object({
   data: z.array(z.unknown()),
-  errors: z.array(z.object({ index: z.number().int(), message: z.string() })).default([]),
+  errors: z.array(z.object({ index: z.number().int(), message: z.string() })).nullish().transform((e) => e ?? []),
 });
 const resendError = z.object({ name: z.string() });
 
@@ -84,9 +84,13 @@ const emailPayload = (from: string, { to, subject, text, html, replyTo, unsubscr
 
 /** Seconds Resend wants us to wait before asking again. */
 function retryAfter(headers: Headers) {
-  const asked = headers.get("retry-after") ?? headers.get("ratelimit-reset");
-  const seconds = asked === null ? NaN : Number(asked);
-  return seconds >= 0 ? seconds : 1;
+  for (const name of ["retry-after", "ratelimit-reset"]) {
+    const raw = headers.get(name)?.trim();
+    if (!raw) continue;
+    const seconds = Number(raw);
+    if (seconds >= 0) return seconds;
+  }
+  return 1;
 }
 
 /**
@@ -136,6 +140,7 @@ export async function sendEmail(to: string, subject: string, text: string, html?
 
 /** Send up to EMAIL_BATCH_LIMIT different emails in one request. One result per email, in order. */
 export async function sendEmailBatch(emails: Email[]): Promise<SendResult[]> {
+  if (!emails.length) return [];
   const config = emailConfig();
   if (!config) return emails.map(() => ({ status: "outbox", provider: "outbox" }));
   const res = await postToResend("/emails/batch", config.key, emails.map((e) => emailPayload(config.from, e)), {
@@ -148,13 +153,14 @@ export async function sendEmailBatch(emails: Email[]): Promise<SendResult[]> {
 
   // Receipts are in the order of the emails. Resend doesn't document whether a
   // refused email keeps an empty place there, so accept both. Any other count
-  // can't be matched to people, so nobody is called sent.
+  // can't be matched to people, so nobody is called sent or failed.
   const refused = new Map(receipt.errors.map((e) => [e.index, e.message]));
   const rest = receipt.data.values();
   const receipts =
     receipt.data.length === emails.length ? receipt.data
     : receipt.data.length === emails.length - refused.size ? emails.map((_, i) => (refused.has(i) ? null : rest.next().value))
-    : [];
+    : null;
+  if (!receipts) return emails.map(() => NO_RECEIPT);
   return emails.map((_, i) => {
     const result = accepted(receipts[i]);
     const error = refused.get(i);

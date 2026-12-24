@@ -9,6 +9,7 @@ import { recordResponse, remindNow, resolveToken, sendAsks, sendReminders } from
 import { pingNonResponders, saveBroadcast } from "@/lib/broadcast";
 import { loadMatchContext, publishLineup, retryLineupNotices } from "@/lib/lineup-service";
 import { suggestLineup } from "@/lib/lineup";
+import { claimable } from "@/lib/messaging/claim";
 import { notifyAll, type Notice } from "@/lib/messaging/notify";
 import { sendEmailBatch } from "@/lib/messaging/providers";
 import { updateEvent } from "@/lib/schedule";
@@ -176,6 +177,15 @@ describe("a batch where Resend refuses some emails", () => {
     expect(await statuses({ data: [{ id: "1" }], errors: [{ index: 2, message: "Bad" }] })).toEqual(["unknown", "unknown"]);
     // Refused and accepted at once.
     expect(await statuses({ data: [{ id: "1" }, { id: "2" }], errors: [{ index: 1, message: "Bad" }] })).toEqual(["sent", "unknown"]);
+    // Unmatchable count alongside errors still leaves everyone unconfirmed.
+    expect(await statuses({ data: [{ id: "1" }, { id: "2" }, { id: "3" }], errors: [{ index: 1, message: "Bad" }] })).toEqual(["unknown", "unknown"]);
+    expect(await statuses({ data: [], errors: [{ index: 1, message: "Bad" }] })).toEqual(["unknown", "unknown"]);
+    // Explicit null errors field on a clean batch.
+    expect(await statuses({ data: [{ id: "1" }, { id: "2" }], errors: null })).toEqual(["sent", "sent"]);
+    // Empty batch makes no request.
+    fetchMock.mockClear();
+    expect(await sendEmailBatch([])).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
 
@@ -207,7 +217,14 @@ describe("rate limits", () => {
   it("waits as long as Resend says", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     const one = [{ to: "a@example.com", subject: "s", text: "t" }];
-    for (const [headers, ms] of [[{ "retry-after": "2", "ratelimit-reset": "1" }, 2000], [{ "ratelimit-reset": "3" }, 3000], [{}, 1000]] as [Record<string, string>, number][]) {
+    for (const [headers, ms] of [
+      [{ "retry-after": "2", "ratelimit-reset": "1" }, 2000],
+      [{ "ratelimit-reset": "3" }, 3000],
+      [{ "retry-after": "", "ratelimit-reset": "3" }, 3000],
+      [{ "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT", "ratelimit-reset": "2" }, 2000],
+      [{ "retry-after": "   " }, 1000],
+      [{}, 1000],
+    ] as [Record<string, string>, number][]) {
       fetchMock.mockClear();
       fetchMock.mockResolvedValueOnce(limited(headers));
       const sending = sendEmailBatch(one);
@@ -310,6 +327,20 @@ describe("overlapping runs", () => {
     if (!res.ok) throw new Error("publish failed");
     expect(res.outcomes).toEqual(Array(PLAYERS).fill("failed"));
     expect(await twice(() => retryLineupNotices(db, a.team.id, m.id, res.version, asking()))).toEqual(everyone);
+  });
+
+  it("claimable matches nothing when given no defined conditions", async () => {
+    await ask();
+    expect(await claims()).toHaveLength(PLAYERS);
+    for (const states of [[], [undefined]]) {
+      const updated = await db
+        .update(availabilityRequest)
+        .set({ remindersSent: 99 })
+        .where(claimable(db, availabilityRequest, states))
+        .returning({ id: availabilityRequest.id });
+      expect(updated).toEqual([]);
+    }
+    expect((await claims()).every((c) => c.remindersSent === 0)).toBe(true);
   });
 });
 
