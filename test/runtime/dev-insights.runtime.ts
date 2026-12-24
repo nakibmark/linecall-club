@@ -2,6 +2,12 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { serveSeason } from "./season";
 
 /**
+ * Next.js times the disk as the dev server starts, and says so when it is slow.
+ * On a busy CI machine that is about the machine, not about any page.
+ */
+const SLOW_DISK = /^ ?⚠ Slow filesystem detected\. .*\n(See more: .*\n)?/gm;
+
+/**
  * Only the dev server checks that a page shows something at once when someone
  * navigates to it, instead of leaving them on the old page until its data
  * arrives. It reports what it finds in its log, after answering the request.
@@ -14,7 +20,7 @@ afterAll(() => season?.stop());
 
 it("has nothing to say about any page", async () => {
   const { app, pages, supabase, oldMatchLink, open } = season;
-  expect(app.banner).not.toMatch(/warn|error|deprecat|⚠|⨯/i);
+  expect(app.banner.replace(SLOW_DISK, "")).not.toMatch(/warn|error|deprecat|⚠|⨯/i);
   for (const page of [...pages.team, ...pages.account, oldMatchLink.from]) await open(page, supabase.signedIn());
   for (const page of pages.open) await open(page);
 
@@ -26,6 +32,6 @@ it("has nothing to say about any page", async () => {
   }
   const requests = /^ (GET \S+ (200|307) in .*)$/;
   const progress = /^ ?[○✓] Compil(ing|ed) .*$/;
-  const rest = last.split("\n").filter((line) => line.trim() && !requests.test(line) && !progress.test(line));
+  const rest = last.replace(SLOW_DISK, "").split("\n").filter((line) => line.trim() && !requests.test(line) && !progress.test(line));
   expect(rest.join("\n")).toBe("");
 });
