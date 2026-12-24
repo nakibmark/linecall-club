@@ -106,8 +106,10 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
           <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
             <Logo href="/" />
           </div>
-          <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur lg:static lg:bg-transparent lg:backdrop-blur-none">
-            <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 lg:h-auto lg:@3xl/team:px-16 lg:pt-6">
+          {/* The toolbar and tabs share one blur. Blurred one by one, each stops at its own edge,
+              which shows as a line between them. On a short screen only the toolbar is pinned. */}
+          <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur max-lg:short:contents lg:static lg:bg-transparent lg:backdrop-blur-none">
+            <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 max-lg:short:sticky max-lg:short:top-0 max-lg:short:z-20 max-lg:short:bg-background/95 max-lg:short:backdrop-blur lg:h-auto lg:@3xl/team:px-16 lg:pt-6">
               <div className="min-w-0 flex-1 lg:hidden">
                 <div className="flex">{switcher}</div>
               </div>
@@ -129,10 +131,10 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
               )}
               <AccountMenu name={user.name} role={role} outbox={outboxAllowedFor(user.email)} />
             </div>
+            <div className="border-b border-line pb-1.5 lg:hidden print:hidden">
+              <TeamNav teamId={t.id} variant="bar" />
+            </div>
           </TeamHeader>
-          <div className="sticky top-13 z-19 border-b border-line bg-background/95 pb-1.5 backdrop-blur lg:hidden print:hidden short:static short:z-auto">
-            <TeamNav teamId={t.id} variant="bar" />
-          </div>
           <main id="main" className="w-full max-w-[1240px] flex-1 space-y-10 px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
             {children}
           </main>

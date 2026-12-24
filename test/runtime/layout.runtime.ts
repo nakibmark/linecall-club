@@ -70,6 +70,30 @@ it("keeps the tabs on one line on phones, whatever the current page is called", 
   }
 });
 
+it("pins the toolbar and tabs under one blur, and only the toolbar on a short screen", async () => {
+  const short = await browser.window(season.app.url, season.demoCookie, { width: 390, height: 480 });
+  const pinned = async (w: Window) => {
+    await w.open(home);
+    return w.until("the page to scroll", () => {
+      scrollTo({ top: 300, behavior: "instant" });
+      const toolbar = document.querySelector('header a[href*="add=match"]')!;
+      const tabs = [...document.querySelectorAll('nav[aria-label="Team"]')].find((n) => n.checkVisibility())!;
+      const blurs = [toolbar, tabs].map((el) => {
+        for (let at: Element | null = el; at; at = at.parentElement) {
+          const { backdropFilter, display } = getComputedStyle(at);
+          if (backdropFilter !== "none" && display !== "contents") return at;
+        }
+      });
+      const inView = (el: Element) => el.getBoundingClientRect().top >= 0;
+      // Two blurs side by side each stop at their own edge, which shows as a line between them.
+      return scrollY >= 300 && { toolbar: inView(toolbar), tabs: inView(tabs), blurred: !!blurs[0], together: blurs[0] === blurs[1] };
+    }, undefined);
+  };
+  expect(await pinned(phone)).toEqual({ toolbar: true, tabs: true, blurred: true, together: true });
+  expect(await pinned(short)).toEqual({ toolbar: true, tabs: false, blurred: true, together: false });
+  await short.close();
+});
+
 it("leaves room for the current page in More at each tab breakpoint", async () => {
   for (const page of ["/communications", "/settings"]) {
     await phone.open(home + page);
