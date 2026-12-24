@@ -56,8 +56,14 @@ export async function openBrowser() {
   const listeners = new Map<string, (method: string, params: Json) => void>();
   socket.onmessage = (e) => {
     const m: Message = JSON.parse(String(e.data));
-    if (m.id) waiting.get(m.id)?.(m);
-    else if (m.sessionId && m.method) listeners.get(m.sessionId)?.(m.method, m.params ?? {});
+    // Chrome picks the ids, so only call what is really there.
+    if (m.id) {
+      const answer = waiting.get(m.id);
+      if (typeof answer === "function") answer(m);
+    } else if (m.sessionId && m.method) {
+      const listener = listeners.get(m.sessionId);
+      if (typeof listener === "function") listener(m.method, m.params ?? {});
+    }
   };
   function send(method: string, params: Json = {}, sessionId?: string) {
     return new Promise<Json>((resolve, reject) => {
