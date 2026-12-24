@@ -80,10 +80,14 @@ export function LineupBuilder(p: Props) {
   const [editing, setEditing] = useState(kept?.editing ?? false);
   const [seenInitial, setSeenInitial] = useState(initialKey);
   if (initialKey !== seenInitial) {
+    // A page can open on an older prefetched lineup, so the changes kept above
+    // may belong to the one that has just arrived.
+    const k = unsaved.get(memory);
+    const again = k?.base === initialKey ? k : undefined;
     setSeenInitial(initialKey);
-    setSlots(p.initial);
-    setUndo([]);
-    setEditing(false);
+    setSlots(again?.slots ?? p.initial);
+    setUndo(again?.undo ?? []);
+    setEditing(again?.editing ?? false);
   }
   const sent = !!p.published && !p.draft;
   const frozen = p.locked || (sent && !editing);
@@ -115,7 +119,7 @@ export function LineupBuilder(p: Props) {
   useUnsavedWarning(dirty);
   useEffect(() => {
     if (dirty) unsaved.set(memory, { base: initialKey, slots, undo, editing });
-    else unsaved.delete(memory);
+    else if (unsaved.get(memory)?.base === initialKey) unsaved.delete(memory);
   }, [memory, initialKey, dirty, slots, undo, editing]);
 
   const visible = p.players

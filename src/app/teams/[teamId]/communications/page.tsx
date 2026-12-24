@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
@@ -14,6 +13,7 @@ import { channelsFor, deliveryMode, providerStatus } from "@/lib/messaging/chann
 import { getCurrentUser } from "@/lib/auth";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 import { inTz, sendWhen, shortWhen, toLocalInput, zoneLabel } from "@/lib/time";
 import { eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -37,7 +37,8 @@ const TABS = ["all", "scheduled", "surveys", "newsletters", "analytics"] as cons
 type Tab = (typeof TABS)[number];
 
 export default async function CommunicationsPage({ params, searchParams }: PageProps<"/teams/[teamId]/communications">) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the

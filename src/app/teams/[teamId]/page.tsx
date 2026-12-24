@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { differenceInCalendarDays, format } from "date-fns";
@@ -7,6 +6,7 @@ import { CircleCheck } from "lucide-react";
 import { getDb } from "@/db";
 import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 import { inTz } from "@/lib/time";
 import { eventName, formatPrice } from "@/lib/events";
 import { getFormat } from "@/lib/usta";
@@ -30,7 +30,8 @@ export function generateMetadata({ params }: PageProps<"/teams/[teamId]">): Prom
 }
 
 export default async function Overview({ params }: PageProps<"/teams/[teamId]">) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the

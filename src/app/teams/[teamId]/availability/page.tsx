@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -11,6 +10,7 @@ import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { SEND_WINDOW, askPlan, requestPlan, seasonEventIds, settingsOf } from "@/lib/availability";
 import { channelsFor, optedOutOf } from "@/lib/messaging/channels";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 import { inTz, shortWhen, timeRange, zoneLabel } from "@/lib/time";
 import { eventLine, eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -36,7 +36,8 @@ const COLUMNS = 6;
 const ORDER = [null, "maybe", "yes", "no"] as const;
 
 export default async function AvailabilityPage({ params, searchParams }: PageProps<"/teams/[teamId]/availability">) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the

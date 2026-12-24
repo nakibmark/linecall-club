@@ -34,7 +34,8 @@ export function navItems(teamId: string) {
     },
     { href: `${base}/roster`, label: "Roster", room: ROOM.roster },
     { href: `${base}/communications`, label: "Messages", room: ROOM.messages },
-    { href: `${base}/settings`, label: "Settings", room: ROOM.settings },
+    // A form of saved values, so it always starts from the server (see src/lib/tab-cache.ts).
+    { href: `${base}/settings`, label: "Settings", room: ROOM.settings, fresh: true },
   ];
 }
 
@@ -64,10 +65,11 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
     return (
       <nav aria-label="Team" className={cn("relative space-y-0.5", ball && ROLL)} style={ball ? ({ "--ball-row": at, transitionDuration: rollTime(Math.abs(roll.to - roll.from)) } as CSSProperties) : undefined}>
         {ball && at >= 0 && <NavBall of={items.length} />}
-        {items.map(({ href, label, active }, row) => (
+        {items.map(({ href, label, active, fresh }, row) => (
           <Link
             key={href}
             href={href}
+            prefetch={!fresh || null}
             aria-current={active ? "page" : undefined}
             className={cn("flex items-center gap-3 rounded-lg px-2.5 py-[7px] text-[0.95rem] whitespace-nowrap pointer-coarse:min-h-11", active ? (ball ? CURRENT_BALL : CURRENT) : PENDING)}
           >
@@ -84,8 +86,8 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
   return (
     <nav aria-label="Team" className="@container">
       <div className="flex flex-wrap items-center px-1.5 @min-[22rem]:gap-0.5 @min-[22rem]:px-2 @min-[39rem]:gap-1">
-        {items.map(({ href, label, active, room }) => (
-          <Link key={href} href={href} aria-current={active ? "page" : undefined} className={cn(TAB, room ? room.inBar : "flex", active ? CURRENT : PENDING)}>
+        {items.map(({ href, label, active, room, fresh }) => (
+          <Link key={href} href={href} prefetch={!fresh || null} aria-current={active ? "page" : undefined} className={cn(TAB, room ? room.inBar : "flex", active ? CURRENT : PENDING)}>
             {label}
             <LinkPending />
           </Link>
@@ -116,10 +118,11 @@ export function TeamNav({ teamId, variant, ball }: { teamId: string; variant: "s
           }
           panelClassName="absolute right-0 z-30 mt-1 max-h-[60dvh] w-48 overflow-y-auto overscroll-contain max-w-[calc(100vw-1rem)] rounded-xl border border-line bg-card p-1 shadow-lg"
         >
-          {more.map(({ href, label, active, room }) => (
+          {more.map(({ href, label, active, room, fresh }) => (
             <Link
               key={href}
               href={href}
+              prefetch={!fresh || null}
               aria-current={active ? "page" : undefined}
               className={cn("flex min-h-11 items-center justify-between rounded-lg px-3 text-sm font-medium hover:bg-subtle", active && "bg-accent-soft text-accent", room?.inMenu)}
             >

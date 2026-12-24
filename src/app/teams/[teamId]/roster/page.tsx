@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
@@ -26,6 +25,7 @@ import { RosterTable } from "./roster-table";
 import { canEditContact } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
@@ -37,7 +37,8 @@ export function generateMetadata({ params }: PageProps<"/teams/[teamId]/roster">
 type RosterProps = PageProps<"/teams/[teamId]/roster">;
 
 export default async function RosterPage({ params, searchParams }: RosterProps) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the

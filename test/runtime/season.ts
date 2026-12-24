@@ -25,6 +25,11 @@ export async function serveSeason(mode: "start" | "dev") {
   await db.insert(session).values({
     tokenHash: hashToken("demo-session"), personId: captain.id, expiresAt: new Date(Date.now() + 86400_000),
   });
+  // Signed in, but not on this team.
+  const [outsider] = await db.insert(person).values({ name: "Other Captain", channel: "email", demo: true }).returning();
+  await db.insert(session).values({
+    tokenHash: hashToken("outsider-session"), personId: outsider.id, expiresAt: new Date(Date.now() + 86400_000),
+  });
   await db.insert(delivery).values({
     channel: "email", to: "player@example.com", body: "Hello", kind: "ask", status: "outbox", provider: "outbox",
     personId: players[0].id, teamId: team.id, unsubscribeHash: hashToken("stop-email"),
@@ -48,6 +53,8 @@ export async function serveSeason(mode: "start" | "dev") {
     app,
     supabase,
     demoCookie: "cc_session=demo-session",
+    outsiderCookie: "cc_session=outsider-session",
+    playerName: players[0].name,
     lastMatch: matches[2],
     timezone: team.timezone,
     pages: {
