@@ -101,7 +101,6 @@ export function LineupBuilder(p: Props) {
     .filter((c) => !used.has(c.personId))
     .filter((c) => (filter === "all" ? true : filter === "unanswered" ? c.answer === null : c.answer === "yes" || c.answer === "maybe"))
     .filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
-  const hidden = p.players.length - used.size - visible.length;
 
   /** Every edit goes through here, so every edit can be undone. */
   function change(next: Slots, what: string) {
@@ -298,13 +297,11 @@ export function LineupBuilder(p: Props) {
             }
             panelClassName="absolute z-20 mt-1 rounded-xl border border-line bg-card p-1 shadow-lg max-sm:inset-x-0 sm:w-72"
           >
-            <button type="button" onClick={() => suggest("rotation")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
-              <span className="font-medium">Fair rotation</span>
-              <span className="block text-xs text-muted">Available players who&apos;ve played least go first</span>
+            <button type="button" onClick={() => suggest("rotation")} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-subtle">
+              Fair rotation
             </button>
-            <button type="button" onClick={() => suggest("strongest")} className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-subtle">
-              <span className="font-medium">Strongest available</span>
-              <span className="block text-xs text-muted">Highest rated available players first</span>
+            <button type="button" onClick={() => suggest("strongest")} className="block w-full rounded-lg px-3 py-2 text-left text-sm font-medium hover:bg-subtle">
+              Strongest available
             </button>
           </Menu>
         )}
@@ -328,14 +325,10 @@ export function LineupBuilder(p: Props) {
           </form>
         </Menu>
         <div className="min-w-[min(15rem,100%)] flex-1 space-y-1 sm:pl-2">
-          {sent && !p.locked && (
-            <p className="text-sm text-muted">
-              {editing
-                ? "Nothing goes out until you publish. Moved players get their new line, and anyone who already confirmed stays confirmed"
-                : "Players can see this lineup, so it stays as it is until you choose Edit lineup"}
-            </p>
+          {sent && !p.locked && editing && (
+            <p className="text-sm text-muted">Confirmed players stay confirmed unless moved</p>
           )}
-          {p.draft && <p className="text-sm text-muted">A what-if draft only you and your co-captains see, until you publish it as the live lineup</p>}
+          {p.draft && <p className="text-sm text-muted">Captains-only draft</p>}
           {!frozen && availableCount < totalSlots(p.format) && (
             <p className={cn("text-sm", plan.valid ? "text-muted" : "text-no")}>
               {availableCount} eligible player{availableCount === 1 ? "" : "s"} available
@@ -365,7 +358,6 @@ export function LineupBuilder(p: Props) {
               <option value="all">Everyone</option>
             </select>
           </div>
-          {!frozen && <p className="text-xs text-muted">Drag a player onto a court, or choose a player and then a court</p>}
           <ul className="space-y-1">
             {visible.map((c) => (
               <li key={c.personId}>
@@ -374,11 +366,6 @@ export function LineupBuilder(p: Props) {
             ))}
             {!visible.length && <li className="py-3 text-center text-sm text-muted">No players match</li>}
           </ul>
-          {hidden > 0 && filter !== "all" && (
-            <p className="text-xs text-muted">
-              {hidden} more under “Everyone”
-            </p>
-          )}
         </section>
 
         <section aria-labelledby="courts-h" className="@container space-y-2 [@media(min-height:50rem)]:sticky [@media(min-height:50rem)]:top-28 [@media(min-height:50rem)]:lg:top-20">
@@ -662,10 +649,7 @@ function ScoreSheet(p: Props & { slots: Slots }) {
     <details className="border-t border-line pt-4">
       <summary className="h2 cursor-pointer">Score sheet and desk list</summary>
       <div className="mt-2 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <p className="muted">Copy this onto the official score sheet before the match</p>
-          <CopyButton text={text} />
-        </div>
+        <CopyButton text={text} />
         <pre className="overflow-x-auto rounded-lg bg-subtle p-3 text-xs">{text}</pre>
       </div>
     </details>

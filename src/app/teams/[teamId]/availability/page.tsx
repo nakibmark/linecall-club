@@ -57,11 +57,9 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
       <div className="space-y-6">
         <PageHeader title="Availability" />
         <EmptyState
-          title={!roster.length ? "Add your roster first" : "Nothing on the schedule"}
+          title={!roster.length ? "No players yet" : "No upcoming events"}
           action={<Link className="btn-primary" href={!roster.length ? `/teams/${teamId}/roster?add=1` : `/teams/${teamId}/schedule?add=match#add-event`}>{!roster.length ? "Add players" : "Add an event"}</Link>}
-        >
-          Availability requests and replies show up here once you have players and upcoming events
-        </EmptyState>
+        />
       </div>
     );
   }
@@ -145,7 +143,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
 
       {!t.autoAsksSince && range !== "auto" && (
         <div className="-mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          <p className="text-muted">Automatic requests are off, so players only hear from you when you send something</p>
+          <p className="text-muted">Automatic requests are off</p>
           <Link href={qs({ ask: "auto" })} className="btn btn-sm">
             Review and turn on
           </Link>
@@ -438,7 +436,6 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
               <AnswerMark answer={k} /> {answerLabel(k)}
             </span>
           ))}
-          {view === "matrix" && <span>Pick any cell to change an answer</span>}
         </p>
       </section>
       <AnswerUndo teamId={teamId} />

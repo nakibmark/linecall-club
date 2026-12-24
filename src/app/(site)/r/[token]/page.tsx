@@ -134,7 +134,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
                   <Tick />
                 </SubmitButton>
               ))}
-              <p className="text-sm text-muted">{mine?.answer ? "Saved, and you can change your answer anytime" : `Tap your answer, ${first}`}</p>
+              {mine?.answer && <p className="text-sm text-muted">Saved</p>}
             </form>
           ) : (
             <form action={broadcastAnswerAction}>

@@ -93,7 +93,7 @@ export function EventFields({ d, idPrefix, timezone }: { d: EventDefaults; idPre
             <input id={id("title")} name="title" defaultValue={d.title ?? ""} className="input" placeholder={kind === "clinic" ? "Doubles strategy clinic" : kind === "practice" ? "Weekly team practice" : "Season social"} />
           </div>
           <div>
-            <label className="label" htmlFor={id("leader")}>{kind === "clinic" ? "Coach" : "Organizer"} <span className="font-normal text-muted">(optional)</span></label>
+            <label className="label" htmlFor={id("leader")}>{kind === "clinic" ? "Coach" : "Organizer"}</label>
             <input id={id("leader")} name="leader" defaultValue={d.leader ?? ""} className="input" />
           </div>
         </>
@@ -120,8 +120,8 @@ export function EventFields({ d, idPrefix, timezone }: { d: EventDefaults; idPre
       </div>
       {kind !== "match" && (
         <div>
-          <label className="label" htmlFor={id("capacity")}>Spots <span className="font-normal text-muted">(blank = no limit)</span></label>
-          <input id={id("capacity")} type="number" min={1} name="capacity" defaultValue={d.capacity ?? ""} className="input" />
+          <label className="label" htmlFor={id("capacity")}>Spots</label>
+          <input id={id("capacity")} type="number" min={1} name="capacity" defaultValue={d.capacity ?? ""} placeholder="No limit" className="input" />
         </div>
       )}
       <div>

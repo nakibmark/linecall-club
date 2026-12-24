@@ -17,10 +17,7 @@ export default function NewTeam() {
         <RequireUser />
       </Suspense>
       <h1 className="h1">New team</h1>
-      <p className="muted">
-        USTA men&apos;s and women&apos;s 18 &amp; Over teams for now: 2 singles and 3 doubles (S1, S2, D1, D2, D3), 8 players
-        per match
-      </p>
+      <p className="muted">USTA 18 &amp; Over (2 singles, 3 doubles)</p>
       <NewTeamForm />
     </div>
   );

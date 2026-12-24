@@ -122,9 +122,7 @@ export function NewTeamForm() {
         <div className="flex items-baseline justify-between gap-2">
           <div>
             <h2 id="tennislink-import-heading" className="h2">Paste from TennisLink</h2>
-            <p className="muted">
-              Copy one or more teams from My Teams or Team Summary to fill the form below
-            </p>
+            <p className="muted">From My Teams or Team Summary</p>
           </div>
           {pasteText && (
             <button
@@ -191,7 +189,7 @@ export function NewTeamForm() {
 
         {importedLabel && (
           <div className="space-y-1 text-sm" role="status">
-            <p className="text-muted">Filled from {importedLabel}, give the fields below a quick check before creating</p>
+            <p className="text-muted">Filled from {importedLabel}</p>
             {importNotes.map((note) => (
               <p key={note} className="text-no">{note}</p>
             ))}
