@@ -8,9 +8,11 @@ import { getFormat } from "@/lib/usta";
 import { resolveChampionshipRules } from "@/lib/eligibility";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { PageHeader } from "@/components/kit";
+import { ParisCat } from "@/components/paris-cat";
 import { stopAutoAsksAction, updateTeamSettingsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
+import { courtOf } from "@/lib/preferences";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
@@ -27,7 +29,7 @@ export default async function Settings({
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
   // page's data from streaming.
-  await captainOrRedirect(teamId);
+  const user = await captainOrRedirect(teamId);
   const t = await getTeam(teamId);
   if (!t) notFound();
   const s = settingsOf(t);
@@ -236,7 +238,10 @@ export default async function Settings({
           </fieldset>
         </section>
 
-        <SubmitButton>Save settings</SubmitButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <SubmitButton>Save settings</SubmitButton>
+          <ParisCat court={courtOf(user)} pose="sleep" />
+        </div>
       </ActionForm>
     </div>
   );

@@ -3,9 +3,30 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CourtScene, CourtStrip } from "@/components/court";
 import { Scenery } from "@/components/court-scenery";
+import { ParisCat } from "@/components/paris-cat";
 import { THEMES } from "@/db/schema";
+import { courtOf } from "@/lib/preferences";
 
 const courts = THEMES.filter((theme) => theme !== "quiet");
+
+it("keeps both hidden cats decorative and exclusive to Paris after dark with whimsy on", () => {
+  for (const theme of THEMES) {
+    for (const whimsy of [true, false]) {
+      const court = courtOf({ theme, whimsy });
+      const cats = (["peek", "sleep"] as const).map((pose) => renderToStaticMarkup(createElement(ParisCat, { court, pose })));
+      if (theme !== "clay" || !whimsy) {
+        expect(cats).toEqual(["", ""]);
+        continue;
+      }
+      expect(cats[0]).not.toBe(cats[1]);
+      for (const cat of cats) {
+        expect(cat).toContain('aria-hidden="true"');
+        const classes = cat.match(/^<svg [^>]*class="([^"]+)"/)?.[1].split(" ");
+        expect(classes).toEqual(expect.arrayContaining(["pointer-events-none", "hidden", "dark:block"]));
+      }
+    }
+  }
+});
 
 describe("court scenery", () => {
   it.each(courts)("%s includes its night details in every view without interactive artwork", (court) => {
