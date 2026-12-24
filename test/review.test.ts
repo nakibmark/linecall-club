@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { availability, broadcast, broadcastRecipient, delivery, match, membership } from "@/db/schema";
@@ -152,7 +153,30 @@ describe("sending a message", () => {
     await expect(save({ ...rsvp, reviewed: "1" })).rejects.toThrow();
     const [theirs] = await db.insert(broadcast).values({ teamId: b.team.id, kind: "announcement", title: "Theirs", body: "", channels: ["email"] }).returning();
     await expect(save({ broadcastId: theirs.id, intent: "send", reviewed: "1" })).rejects.toThrow("can't be edited");
+    expect(await save({ broadcastId: theirs.id, intent: "draft", title: "Hijacked", updatedAt: theirs.updatedAt.toISOString() }))
+      .toMatchObject({ error: expect.stringContaining("changed or was already sent") });
+    expect((await db.select().from(broadcast).where(eq(broadcast.id, theirs.id)))[0].title).toBe("Theirs");
     expect(await sent()).toHaveLength(0);
+  });
+
+  it("refuses to save or send over a newer draft, and says when there's one to look at", async () => {
+    await expect(save({ intent: "draft", title: "Draft v1" })).rejects.toThrow("done=draft");
+    const [v1] = await saved();
+    const old = { broadcastId: v1.id, updatedAt: v1.updatedAt.toISOString() };
+    const button = await reviewed({ ...old, title: "Mine" });
+    await db.update(broadcast).set({ title: "Draft v2", updatedAt: new Date(v1.updatedAt.getTime() + 1) });
+
+    vi.mocked(revalidatePath).mockClear();
+    const refused = { error: "Nothing was saved or sent because the message changed first" };
+    expect(await save({ ...old, intent: "draft", title: "Mine" })).toEqual(refused);
+    expect(await save(button)).toEqual(refused);
+    expect(revalidatePath).toHaveBeenCalledTimes(2);
+    expect(await saved()).toMatchObject([{ title: "Draft v2", status: "draft" }]);
+    expect(await sent()).toHaveLength(0);
+
+    await db.update(broadcast).set({ status: "sent" });
+    expect(await save({ ...old, intent: "draft", title: "Mine" })).toMatchObject({ error: expect.stringContaining("already sent") });
+    expect(revalidatePath).toHaveBeenCalledTimes(2);
   });
 
   it("won't silently choose the next event if the RSVP draft's event is gone", () => {

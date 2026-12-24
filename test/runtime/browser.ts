@@ -164,6 +164,11 @@ export async function openBrowser() {
           holding = null;
           for (const requestId of held.splice(0)) await page("Fetch.continueRequest", { requestId }).catch(() => {});
         },
+        /** Lets only the request held longest through, and keeps holding. */
+        async releaseOldest() {
+          const requestId = held.shift();
+          if (requestId) await page("Fetch.continueRequest", { requestId });
+        },
         held: () => held.length,
         /** What was prefetched since the last call. */
         takePrefetched: () => prefetched.splice(0),

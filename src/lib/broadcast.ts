@@ -61,7 +61,12 @@ export function validateBroadcast(input: BroadcastInput): string | null {
   return broadcastProblem(input)?.error ?? null;
 }
 
-export class BroadcastChangedError extends Error {}
+export class BroadcastChangedError extends Error {
+  /** `newer`: someone saved another version, which can still be edited. */
+  constructor(message: string, readonly newer = false) {
+    super(message);
+  }
+}
 
 /** Save a draft, schedule it, or send it immediately. All IDs are checked against the team. */
 export async function saveBroadcast(
@@ -99,7 +104,12 @@ export async function saveBroadcast(
         opts.expectedUpdate && eq(broadcast.updatedAt, opts.expectedUpdate),
       ))
       .returning();
-    if (!updated) throw new BroadcastChangedError("This message changed or was already sent. Reload to check its status before trying again");
+    if (!updated) {
+      const [newer] = await db.select({ id: broadcast.id }).from(broadcast)
+        .where(and(eq(broadcast.id, opts.id), eq(broadcast.teamId, teamId), inArray(broadcast.status, ["draft", "scheduled"])));
+      if (newer) throw new BroadcastChangedError("Nothing was saved or sent because the message changed first", true);
+      throw new BroadcastChangedError("This message changed or was already sent. Reload to check its status before trying again");
+    }
     row = updated;
   } else {
     // The same review posted twice must not create two independent broadcasts.
