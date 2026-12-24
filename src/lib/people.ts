@@ -5,6 +5,7 @@ import { membership, person, team, type EligibilityStatus, type Membership, type
 import { eligibilityStatusSchema } from "./eligibility";
 import type { RosterRow } from "./parse";
 import { channelsFor } from "./messaging/channels";
+import { existingOptOut } from "./messaging/email-opt-out";
 import { NotOnTeamError } from "./guards";
 
 type Contact = { phone?: string | null; email?: string | null };
@@ -68,8 +69,10 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
       }
       const p = matches[0];
       if (!p) {
+        const optOut = await existingOptOut(tx, row.email, t.demo);
+        const channel = channelsFor({ ...row, smsOptOut: false, optedOutEmail: optOut?.optedOutEmail ?? null, demo: t.demo })[0] ?? "email";
         const [created] = await tx.insert(person)
-          .values({ ...row, channel: channelsFor({ ...row, smsOptOut: false, demo: t.demo })[0] ?? "email", demo: t.demo }).returning({ id: person.id });
+          .values({ ...row, ...optOut, channel, demo: t.demo }).returning({ id: person.id });
         await tx.insert(membership).values({ teamId, personId: created.id });
         added++;
         continue;
@@ -104,6 +107,7 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[]) {
           email: p.email ?? row.email,
           ntrp: row.ntrp ?? p.ntrp,
           ratingType: row.ratingType ?? p.ratingType,
+          ...(!p.email && (await existingOptOut(tx, row.email, t.demo))),
         }).where(eq(person.id, p.id));
       }
       if (!current.active) {
@@ -143,11 +147,12 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
     }
     const { contact, ...other } = profile;
     const allowContact = editable(p, teams, teamId);
+    const optOut = allowContact && contact && contact.email !== p.email ? await existingOptOut(tx, contact.email, p.demo) : null;
     if (fields.eligibilityStatus !== undefined && !eligibilityStatusSchema.safeParse(fields.eligibilityStatus).success) {
       return { error: "Choose a valid eligibility status." };
     }
     // Drizzle skips undefined fields, so leaving out eligibilityStatus keeps the current one.
-    await tx.update(person).set({ ...other, ...(allowContact ? contact : {}) }).where(eq(person.id, personId));
+    await tx.update(person).set({ ...other, ...(allowContact ? contact : {}), ...optOut }).where(eq(person.id, personId));
     await tx.update(membership).set(fields).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
     return { message: contact && !allowContact ? "Profile saved. Protected contact details stayed unchanged." : "Profile saved." };
   });

@@ -3,7 +3,7 @@ import type { Person } from "@/db/schema";
 import { outboxEnabled } from "../outbox-access";
 
 export type Channel = "sms" | "email";
-type Contact = Pick<Person, "phone" | "email" | "smsOptOut"> & Partial<Pick<Person, "channel" | "demo">>;
+type Contact = Pick<Person, "phone" | "email" | "smsOptOut" | "optedOutEmail"> & Partial<Pick<Person, "channel" | "demo">>;
 
 export function providerStatus() {
   return {
@@ -20,10 +20,22 @@ export function deliveryMode(demo = false) {
   return { simulated, sms: simulated || providers.sms, email: simulated || providers.email };
 }
 
-const address = z.email();
+export const address = z.email();
+
+/** The opt-out belongs to the address, so correcting or replacing it makes email work again. */
+export function emailOptedOut(p: Pick<Person, "email" | "optedOutEmail">) {
+  return !!p.email && p.email.toLowerCase() === p.optedOutEmail;
+}
+
 export function channelsFor(p: Contact, mode = deliveryMode(p.demo)): Channel[] {
   const order: Channel[] = p.channel === "email" ? ["email", "sms"] : ["sms", "email"];
   return order.filter(channel => channel === "sms"
     ? mode.sms && !!p.phone && !p.smsOptOut
-    : mode.email && address.safeParse(p.email).success);
+    : mode.email && address.safeParse(p.email).success && !emailOptedOut(p));
+}
+
+/** What someone opted out of, when that leaves no way to message them. Their captain has to contact them. */
+export function optedOutOf(p: Contact) {
+  if (channelsFor(p).length) return null;
+  return [p.phone && p.smsOptOut && "texts", emailOptedOut(p) && "email"].filter(Boolean).join(" and ") || null;
 }

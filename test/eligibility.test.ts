@@ -266,7 +266,7 @@ describe("Early Start, Clearly Above, and Dynamic DQ (USTA 2.04B, 2.05B(3))", ()
 
   it("flags a stage a player can no longer reach, and doesn't repeat an Early Start bump per stage", () => {
     const flagsFor = (opts: { ratingType: string; ntrp?: number; status?: "normal" | "early_start_bumped"; apps: MatchAppearance[]; left: number }) => {
-      const p = { id: "p1", ntrp: opts.ntrp ?? 3.0, ratingType: opts.ratingType, phone: "+18605550101", email: "p@example.com", smsOptOut: false, demo: false };
+      const p = { id: "p1", ntrp: opts.ntrp ?? 3.0, ratingType: opts.ratingType, phone: "+18605550101", email: "p@example.com", smsOptOut: false, optedOutEmail: null, demo: false };
       const ms = { ustaExpires: "2027-12-31", onTennisLink: true, eligibilityStatus: opts.status ?? ("normal" as const) };
       const eligibility = evaluatePlayerEligibility({
         person: p,

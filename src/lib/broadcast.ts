@@ -15,7 +15,7 @@ import {
   type Team,
 } from "@/db/schema";
 import { composeAsk, issueToken, resolveToken, responseUrl } from "./availability";
-import { channelsFor, deliveryMode } from "./messaging/channels";
+import { channelsFor, deliveryMode, emailOptedOut } from "./messaging/channels";
 import { notifyOnChannels } from "./messaging/notify";
 import { eventOnTeam } from "./guards";
 import { hashToken } from "./tokens";
@@ -206,7 +206,8 @@ export async function previewBroadcast(db: DB, teamId: string, input: Pick<Broad
 
 function unreachableReason(p: Person, chosen: ("sms" | "email")[], reachable: ("sms" | "email")[]) {
   if (reachable.length) return reachable.includes("email") ? "only reachable by email" : "only reachable by text";
-  if (p.smsOptOut && chosen.includes("sms")) return "opted out of texts";
+  const optedOut = [p.smsOptOut && chosen.includes("sms") && "texts", emailOptedOut(p) && chosen.includes("email") && "email"].filter(Boolean);
+  if (optedOut.length) return `opted out of ${optedOut.join(" and ")}`;
   if (!p.phone && !p.email) return "no phone or email";
   return "no working phone or email";
 }

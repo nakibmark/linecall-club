@@ -8,10 +8,10 @@ import { MoreHorizontal, Send } from "lucide-react";
 import { getDb } from "@/db";
 import { delivery } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
-import { askPlan, requestPlan, seasonEventIds, settingsOf } from "@/lib/availability";
-import { channelsFor } from "@/lib/messaging/channels";
+import { SEND_WINDOW, askPlan, requestPlan, seasonEventIds, settingsOf } from "@/lib/availability";
+import { channelsFor, optedOutOf } from "@/lib/messaging/channels";
 import { teamPageTitle } from "@/lib/page-title";
-import { inTz, shortWhen, timeRange } from "@/lib/time";
+import { inTz, shortWhen, timeRange, zoneLabel } from "@/lib/time";
 import { eventLine, eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerDot, AnswerMark, EmptyState, PageHeader, Tabs, answerLabel, cn, pct } from "@/components/kit";
@@ -22,7 +22,7 @@ import { FilterForm } from "@/components/filter-form";
 import { Menu } from "@/components/menu";
 import { RequestReview, ReviewLine, SingleRequest } from "@/components/request-review";
 import { ScrollableTable } from "@/components/scrollable-table";
-import { askNowAction } from "@/app/actions";
+import { askNowAction, startAutoAsksAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
@@ -73,7 +73,8 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   const from = Math.max(0, Math.min(upcoming.indexOf(selected) - 2, upcoming.length - COLUMNS));
   const matrixEvents = upcoming.slice(from, from + COLUMNS);
   const next = upcoming.slice(0, COLUMNS);
-  const range = sp.ask === "window" || sp.ask === "season" ? sp.ask : null;
+  // "auto" is the review before turning on automatic requests.
+  const range = sp.ask === "window" || sp.ask === "season" || sp.ask === "auto" ? sp.ask : null;
   const db = await getDb();
   const [data, log, plan, bulk] = await Promise.all([
     getEventData([...new Set([...matrixEvents, ...next, ...past].map((e) => e.id))]),
@@ -112,6 +113,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   const lastContact = (personId: string) => log.find((l) => l.personId === personId); // newest first
   const start = inTz(selected.startsAt, tz);
   const window = `the next ${settingsOf(t).askDaysAhead} days`;
+  const hour = (h: number) => format(new Date(2000, 0, 1, h), "h a");
 
   return (
     <div className="space-y-10">
@@ -140,7 +142,61 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
         }
       />
 
-      {bulk && (
+      {!t.autoAsksSince && range !== "auto" && (
+        <div className="-mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <p className="text-muted">Automatic requests are off, so players only hear from you when you send something</p>
+          <Link href={qs({ ask: "auto" })} className="btn btn-sm">
+            Review and turn on
+          </Link>
+        </div>
+      )}
+
+      {bulk && range === "auto" && (
+        <section aria-labelledby="ask-auto">
+          <div className="group-box space-y-4 py-4 text-sm">
+            <h2 id="ask-auto" className="h2">
+              {t.autoAsksSince ? "Automatic requests are on" : "Turn on automatic requests?"}
+            </h2>
+            <ActionForm action={startAutoAsksAction} className="space-y-4">
+              <input type="hidden" name="teamId" value={teamId} />
+              <input type="hidden" name="review" value={bulk.review ?? ""} />
+              <dl className="space-y-3">
+                {!t.autoAsksSince && (
+                  <ReviewLine
+                    title={bulk.ask.length ? `Right now, one message each to ${bulk.ask.length} player${bulk.ask.length === 1 ? "" : "s"}` : "Right now, nothing goes out"}
+                    names={bulk.ask.map((p) => `${p.name} (${p.events} event${p.events === 1 ? "" : "s"})`)}
+                  >
+                    {bulk.ask.length ? undefined : bulk.events ? `There’s nobody left to ask about ${window}` : `There are no events in ${window}`}
+                  </ReviewLine>
+                )}
+                {!t.autoAsksSince && bulk.unreachable.length > 0 && <ReviewLine title="No way to reach" names={bulk.unreachable} />}
+                <ReviewLine title={t.autoAsksSince ? "What goes out" : "After that"}>
+                  Players are asked about each event {settingsOf(t).askDaysAhead} days ahead, between {hour(SEND_WINDOW.startHour)} and {hour(SEND_WINDOW.endHour)}{" "}
+                  {zoneLabel(now, tz)}. Anyone who hasn’t answered gets up to two reminders, including players you’ve already asked. Change the timing or turn this
+                  off in{" "}
+                  <Link href={`/teams/${teamId}/settings#automatic`} className="underline underline-offset-4">
+                    Settings
+                  </Link>
+                  .
+                </ReviewLine>
+              </dl>
+              <div className="flex flex-wrap gap-2">
+                {!t.autoAsksSince && (
+                  <SubmitButton>
+                    {bulk.ask.length > 0 && <Send aria-hidden className="h-4 w-4" />}
+                    {bulk.ask.length ? `Send to ${bulk.ask.length} player${bulk.ask.length === 1 ? "" : "s"} and turn on` : "Turn on"}
+                  </SubmitButton>
+                )}
+                <Link href={qs({})} className="btn">
+                  {t.autoAsksSince ? "Close" : "Cancel"}
+                </Link>
+              </div>
+            </ActionForm>
+          </div>
+        </section>
+      )}
+
+      {bulk && range !== "auto" && (
         <section aria-labelledby="ask-many" key={range}>
           <div className="group-box space-y-4 py-4 text-sm">
             <h2 id="ask-many" className="h2">
@@ -233,7 +289,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
                           />
                         ) : (
                           <Link href={`/teams/${teamId}/roster?player=${p.id}&tab=contact`} className="text-xs whitespace-nowrap text-no underline underline-offset-4">
-                            Add email
+                            {optedOutOf(p) ? "Opted out, contact them" : "Add email"}
                             <span className="sr-only"> for {p.name}</span>
                           </Link>
                         ))}

@@ -12,7 +12,7 @@ import {
   tableFeatures,
   useTable,
 } from "@tanstack/react-table";
-import { ArrowDown, ArrowUp, ArrowUpDown, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, MailX, Search } from "lucide-react";
 import type { RosterRow } from "@/lib/roster";
 import { Badge, cn } from "@/components/kit";
 import { LinkPending } from "@/components/link-pending";
@@ -62,6 +62,11 @@ export function RosterTable({ rows, selectedId, teamId, levels }: { rows: Roster
           cell: ({ row: { original: r } }) => (
             <span className="font-medium sm:whitespace-nowrap">
               {r.name}
+              {r.active && r.optedOut && (
+                <span className="flex items-center gap-1 text-xs font-semibold text-no">
+                  <MailX aria-hidden className="h-3.5 w-3.5 shrink-0" /> Opted out of {r.optedOut}
+                </span>
+              )}
               {(r.role !== "player" || r.plays) && (
                 <span className="block text-xs font-normal text-muted">
                   {[r.role !== "player" ? r.role[0].toUpperCase() + r.role.slice(1) : null, r.plays || null].filter(Boolean).join(" · ")}

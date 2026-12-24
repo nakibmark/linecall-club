@@ -2,17 +2,19 @@ import type { Metadata } from "next";
 import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Download, Mail, MessageSquare, MoreHorizontal, Phone, Plus } from "lucide-react";
+import { format } from "date-fns";
+import { Download, Mail, MailX, MessageSquare, MoreHorizontal, Phone, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { ELIGIBILITY_STATUSES } from "@/db/schema";
 import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
 import { ELIGIBILITY_STATUS_LABEL } from "@/lib/championship-rules";
 import { type StageEligibility, teamChampionshipEligibility } from "@/lib/eligibility";
 import { rosterFlags, rosterRow } from "@/lib/roster";
+import { emailOptedOut } from "@/lib/messaging/channels";
 import { formatNtrp } from "@/lib/usta";
 import { eventName } from "@/lib/events";
 import { handLabel, sideLabel } from "@/lib/play-style";
-import { shortWhen, ymd } from "@/lib/time";
+import { inTz, shortWhen, ymd } from "@/lib/time";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, cn } from "@/components/kit";
 import { addPlayerAction, addRosterAction, updateMemberAction } from "@/app/actions";
@@ -69,6 +71,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
     return { p, ms, eligibility, flags, row: rosterRow(p, ms, stats.players.get(p.id), flags, eligibility) };
   });
   const active = enriched.filter((e) => e.ms.active);
+  const optedOut = active.filter((e) => e.row.optedOut);
   const levels = [...new Set(members.map((m) => (m.person.ntrp != null ? m.person.ntrp.toFixed(1) : null)).filter((x): x is string => !!x))].sort();
   const selected = enriched.find((e) => e.p.id === shown?.id);
   const contactLocked = !contactEditable;
@@ -119,6 +122,39 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
           .filter(Boolean)
           .join(" · ")}
       </p>
+
+      {optedOut.length > 0 && (
+        <section id="opted-out" className="scroll-mt-32 space-y-3 rounded-2xl border-2 border-no bg-no-soft px-5 py-4" aria-labelledby="opted-out-h">
+          <div>
+            <h2 id="opted-out-h" className="flex items-start gap-2 text-lg font-semibold text-no">
+              <MailX aria-hidden className="mt-1 h-5 w-5 shrink-0" />
+              {optedOut.length === 1 ? `${optedOut[0].p.name} opted out, so you’ll have to contact them yourself` : `${optedOut.length} players opted out, so you’ll have to contact them yourself`}
+            </h2>
+            <p className="mt-1 text-sm">
+              They won’t hear about requests, lineups or cancellations. When they tell you whether they can play, enter it in{" "}
+              <Link href={`/teams/${teamId}/availability`} className="underline underline-offset-4">Availability</Link>.
+            </p>
+          </div>
+          <ul className="divide-y divide-no/25">
+            {optedOut.map(({ p, row }) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2">
+                <span className="min-w-[min(8rem,100%)] flex-1">
+                  <span className="font-medium">{p.name}</span>
+                  <span className="block text-sm">Opted out of {row.optedOut}</span>
+                </span>
+                {p.phone ? (
+                  <span className="flex flex-wrap gap-2">
+                    <a className="btn btn-sm" href={`tel:${p.phone}`}><Phone aria-hidden className="h-4 w-4" /> Call<span className="sr-only"> {p.name}</span></a>
+                    <a className="btn btn-sm" href={`sms:${p.phone}`}><MessageSquare aria-hidden className="h-4 w-4" /> Text<span className="sr-only"> {p.name}</span></a>
+                  </span>
+                ) : (
+                  <Link className="btn btn-sm" href={`/teams/${teamId}/roster?player=${p.id}&tab=contact#player-detail`}>Add phone number<span className="sr-only"> for {p.name}</span></Link>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {showAdd && (
         <section id="add-players" className="group-box grid gap-6 py-5 lg:grid-cols-2" aria-label="Add players">
@@ -255,8 +291,13 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                     )}
                     {selected.p.email && <a className="btn" href={`mailto:${selected.p.email}`}><Mail aria-hidden className="h-4 w-4" /> {selected.p.email}</a>}
                   </div>
+                  {emailOptedOut(selected.p) && selected.p.emailOptOutAt && (
+                    <p className="font-medium text-no">
+                      Opted out of email on {format(inTz(selected.p.emailOptOutAt, t.timezone), "MMMM d, yyyy")}. Only they can turn it back on, from the link at the end of any email they got
+                    </p>
+                  )}
                   <p className="text-muted">
-                    Team messages go by {selected.p.channel === "sms" ? "text" : "email"}
+                    {selected.row.optedOut ? "No team messages reach them" : `Team messages go by ${selected.p.channel === "sms" ? "text" : "email"}`}
                     {selected.p.smsOptOut ? " (opted out of texts)" : ""} · USTA membership expires {selected.ms.ustaExpires ?? "not entered"}
                   </p>
                 </div>

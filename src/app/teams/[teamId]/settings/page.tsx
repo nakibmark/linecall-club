@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { io } from "next/cache";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getTeam } from "@/lib/team-data";
 import { settingsOf } from "@/lib/availability";
@@ -7,7 +8,7 @@ import { getFormat } from "@/lib/usta";
 import { resolveChampionshipRules } from "@/lib/eligibility";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { PageHeader } from "@/components/kit";
-import { updateTeamSettingsAction } from "@/app/actions";
+import { stopAutoAsksAction, updateTeamSettingsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
 
@@ -61,6 +62,26 @@ export default async function Settings({
       <PageHeader
         title="Settings"
       />
+      <section id="automatic" aria-labelledby="automatic-h" className="max-w-3xl scroll-mt-32 space-y-3 border-b border-line pb-6">
+        <div>
+          <h2 id="automatic-h" className="h2">Automatic requests are {t.autoAsksSince ? "on" : "off"}</h2>
+          <p className="muted">
+            {t.autoAsksSince
+              ? "Players are asked about each event and reminded if they don’t answer, on the timing below"
+              : "Players only hear from you when you send something. You’ll see who gets the first requests before you turn this on"}
+          </p>
+        </div>
+        <ActionForm action={stopAutoAsksAction}>
+          <input type="hidden" name="teamId" value={teamId} />
+          {t.autoAsksSince ? (
+            <SubmitButton className="btn">Turn off</SubmitButton>
+          ) : (
+            <Link href={`/teams/${teamId}/availability?ask=auto`} className="btn">
+              Review and turn on
+            </Link>
+          )}
+        </ActionForm>
+      </section>
       <ActionForm
         action={updateTeamSettingsAction}
         className="max-w-3xl space-y-8"
@@ -91,7 +112,7 @@ export default async function Settings({
           {num(
             "askDaysAhead",
             "Ask this many days ahead",
-            "Automatically asks about each match this far out",
+            "When automatic requests are on",
           )}
           {num(
             "firstReminderAfterHours",

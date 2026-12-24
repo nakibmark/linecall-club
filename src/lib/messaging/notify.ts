@@ -1,7 +1,9 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { DB } from "@/db";
-import { delivery, team, type Person } from "@/db/schema";
-import { channelsFor, deliveryMode } from "./channels";
+import { delivery, membership, person, team, type Person } from "@/db/schema";
+import { hashToken, newToken } from "../tokens";
+import { address, channelsFor, deliveryMode } from "./channels";
+import { withFooter } from "./email";
 import { sendEmail, sendSms, type SendResult } from "./providers";
 
 type Kind = (typeof delivery.$inferInsert)["kind"];
@@ -27,6 +29,25 @@ async function isDemoTeam(db: DB, teamId: string) {
   return t?.demo ?? false;
 }
 
+/**
+ * Who gets the answer when someone replies to a team email: the captains, or
+ * the co-captains when no captain has an address. Never the recipient.
+ */
+async function repliesTo(db: DB, teamId: string, recipientId: string) {
+  const rows = await db
+    .select({ name: person.name, email: person.email, role: membership.role })
+    .from(membership)
+    .innerJoin(person, eq(person.id, membership.personId))
+    .where(and(
+      eq(membership.teamId, teamId), eq(membership.active, true),
+      inArray(membership.role, ["captain", "co-captain"]), ne(person.id, recipientId),
+    ))
+    .orderBy(asc(person.name), asc(person.id));
+  const reachable = rows.flatMap((r) => (r.email && address.safeParse(r.email).success ? [{ ...r, email: r.email }] : []));
+  const captains = reachable.filter((r) => r.role === "captain");
+  return captains.length ? captains : reachable;
+}
+
 const SANDBOXED: SendResult = { status: "outbox", provider: "demo" };
 
 /**
@@ -38,27 +59,37 @@ export async function notifyPerson(db: DB, p: Person, msg: Outgoing) {
   const order = channelsFor(p, deliveryMode(sandboxed));
   for (const channel of order) {
     const to = channel === "sms" ? p.phone! : p.email!;
-    const result = sandboxed
-      ? SANDBOXED
-      : channel === "sms"
-        ? await sendSms(to, msg.sms)
-        : await sendEmail(to, msg.subject, msg.email, msg.html);
+    let body = msg.sms;
+    let unsubscribe: string | null = null;
+    let result = SANDBOXED;
+    if (channel === "email") {
+      unsubscribe = newToken();
+      const captains = await repliesTo(db, msg.teamId, p.id);
+      const email = withFooter(msg, { captains: captains.map((c) => c.name), stopUrl: `${appUrl()}/unsubscribe/${unsubscribe}` });
+      body = email.text;
+      if (!sandboxed) {
+        result = await sendEmail(to, msg.subject, email.text, email.html, {
+          replyTo: captains.map((c) => c.email),
+          unsubscribeUrl: `${appUrl()}/api/unsubscribe/${unsubscribe}`,
+        });
+      }
+    } else if (!sandboxed) result = await sendSms(to, body);
     // The simulated inbox needs working links. Don't retain the new invitation
     // credentials in the delivery log after a real provider attempt.
-    const body = channel === "sms" ? msg.sms : msg.email;
     await db.insert(delivery).values({
       personId: p.id,
       teamId: msg.teamId,
       channel,
       to,
       subject: channel === "email" ? msg.subject : null,
-      body: result.status === "outbox" ? body : body.replace(/\/r\/[\w-]{22}(?:\.[\w-]{22})?/g, "/r/[private]"),
+      body: result.status === "outbox" ? body : body.replace(/\/(r|unsubscribe)\/[\w-]{22}(?:\.[\w-]{22})?/g, "/$1/[private]"),
       kind: msg.kind,
       context: msg.context,
       status: result.status,
       provider: result.provider,
       providerId: result.providerId,
       error: result.error,
+      unsubscribeHash: unsubscribe && hashToken(unsubscribe),
       ...(msg.at ? { createdAt: msg.at } : {}),
     });
     if (result.status === "unknown") return { channel, ...result };

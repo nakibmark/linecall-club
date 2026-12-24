@@ -151,6 +151,8 @@ export async function createDemoTeam(db: DB, now = new Date()) {
   }));
   const seed = await seedNct(db, { captainId: captain.id, demo: true, schedule, team: DEMO_TEAM, players: DEMO_PLAYERS });
   const { team: t, players, matches } = seed;
+  // Mid-season, so its captain approved automatic requests long ago.
+  await db.update(team).set({ autoAsksSince: new Date(now.getTime() - 30 * DAY) }).where(eq(team.id, t.id));
 
   // Played matches: answers, a published lineup, everyone confirmed, results.
   for (const [i, m] of matches.slice(0, 3).entries()) {

@@ -5,7 +5,7 @@ import { format } from "date-fns";
 import { readFileSync } from "node:fs";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { delivery, match } from "@/db/schema";
+import { delivery, match, team } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { inSendWindow, runScheduled } from "@/lib/availability";
 import { inTz } from "@/lib/time";
@@ -63,6 +63,7 @@ describe("send window", () => {
   it("holds automated sends overnight, except for a manual Outbox run", async () => {
     db = (await createTestDb()) as DB;
     const seed = await seedNct(db);
+    await db.update(team).set({ autoAsksSince: new Date(0) });
     const night = local(2027, 1, 1, 3, 0); // asks for the 1/8 match are due
     const quiet = await runScheduled(db, night);
     expect(quiet).toMatchObject({ teams: 1, outsideWindow: 1, askMessages: 0 });
@@ -82,6 +83,7 @@ describe("send window", () => {
 async function simulate(matchStart: Date, from: Date) {
   db = (await createTestDb()) as DB;
   const seed = await seedNct(db, { schedule: [{ startsAt: matchStart, opponent: "Sample Team A", homeAway: "home" }] });
+  await db.update(team).set({ autoAsksSince: from });
   for (let now = from; now < matchStart; now = new Date(now.getTime() + 15 * MIN)) {
     await runScheduled(db, now);
   }

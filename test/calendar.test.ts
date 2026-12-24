@@ -72,10 +72,13 @@ describe("calendar access", () => {
       };
       await notifyPerson(db, recipient, msg);
       await notifyPerson(db, recipient, msg);
-      expect(email.mock.calls[0][2]).toBe(msg.email);
+      expect(email.mock.calls[0][2].startsWith(`${msg.email}\n\n--\n`)).toBe(true);
       const logs = await db.select().from(delivery);
-      expect(logs.find(row => row.status === "sent")?.body).toBe("https://example.org/r/[private]?a=yes or https://example.org/r/[private]");
-      expect(logs.find(row => row.status === "outbox")?.body).toBe(msg.email);
+      expect(logs.find(row => row.status === "sent")?.body).toBe(
+        "https://example.org/r/[private]?a=yes or https://example.org/r/[private]\n\n--\nReplies go to Demo Captain.\n" +
+        "Stop all email from Line Call Club: http://localhost:3000/unsubscribe/[private]\n",
+      );
+      expect(logs.find(row => row.status === "outbox")?.body).toBe(email.mock.calls[1][2]);
     } finally {
       email.mockRestore();
     }
