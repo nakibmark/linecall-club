@@ -35,7 +35,7 @@ it("keeps the courts above the notes when a tall phone scrolls to the end", asyn
   await phone.open(`${home}/lineup/${season.laterMatch.id}`);
   await phone.until("the end of the page", () => {
     scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
-    return scrollY > 0 && !!document.querySelector("#scout-h");
+    return scrollY > 0 && document.querySelector("#scout-h")?.checkVisibility();
   }, undefined);
   const gap = await phone.run(async () => {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -50,7 +50,7 @@ it("puts the player beside the roster in a 1280px window", async () => {
   const gap = await desktop.until("the open player", () => {
     const list = document.querySelector("#roster-h")?.closest("section");
     const player = document.querySelector("#player-detail");
-    return list && player && { beside: player.getBoundingClientRect().left - list.getBoundingClientRect().right };
+    return list && player?.checkVisibility() && { beside: player.getBoundingClientRect().left - list.getBoundingClientRect().right };
   }, undefined);
   expect(gap && gap.beside).toBeGreaterThan(0);
 });
@@ -68,4 +68,54 @@ it("keeps the tabs on one line on phones, whatever the current page is called", 
     }
     await w.close();
   }
+});
+
+it("keeps what someone types before the page is ready", async () => {
+  /** Opens a page in a frame, types at the end of a box as soon as it shows, and says what's there once React has taken over. */
+  const typeEarly = (url: string, box: string) =>
+    desktop.run(async ({ url, box }) => {
+      const frame = document.createElement("iframe");
+      // In view, because Safari won't draw a frame that isn't, and React waits for that.
+      frame.style.cssText = "position: fixed; inset: 0; z-index: 99; width: 100%; height: 100%; background: Canvas";
+      frame.src = url;
+      document.body.append(frame);
+      const find = () => [...(frame.contentDocument?.querySelectorAll<HTMLTextAreaElement>(box) ?? [])].find((el) => el.checkVisibility());
+      const ready = (el: Element) => Object.keys(el).some((key) => key.startsWith("__react"));
+      const until = async (done: () => unknown) => {
+        for (const end = performance.now() + 10_000; !done() && performance.now() < end; ) {
+          // Sooner than a timer, to be there before React.
+          await new Promise((r) => {
+            const { port1, port2 } = new MessageChannel();
+            port1.onmessage = r;
+            port2.postMessage(0);
+          });
+        }
+      };
+      await until(find);
+      const el = find()!;
+      const early = !ready(el);
+      el.value += " today";
+      el.dispatchEvent(new (frame.contentWindow as unknown as typeof globalThis).Event("input", { bubbles: true }));
+      await until(() => ready(el));
+      await new Promise((r) => setTimeout(r, 500));
+      const result = { early, text: el.value, says: el.closest("form")!.innerText };
+      frame.remove();
+      return result;
+    }, { url, box });
+
+  await desktop.open(`${home}/communications?new=announcement`);
+  await desktop.settle();
+  await desktop.run(() => {
+    for (const [box, text] of [["#b-title", "Rain plan"], ["#b-body", "We play indoors"]]) {
+      const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(box)!;
+      el.value = text;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    [...document.querySelectorAll<HTMLElement>("#compose button")].find((b) => b.innerText.trim() === "Save draft")!.click();
+  }, undefined);
+  const draft = await desktop.until("the draft", () =>
+    [...document.querySelectorAll<HTMLElement>("#main li")].find((li) => li.checkVisibility() && li.innerText.includes("Rain plan"))
+      ?.querySelector('a[href*="edit="]')?.getAttribute("href")?.split("#")[0], undefined);
+  expect(await typeEarly(String(draft), "#b-body")).toMatchObject({ early: true, text: "We play indoors today" });
+  expect(await typeEarly(`${home}/roster`, "#notes")).toMatchObject({ early: true, text: expect.stringMatching(/ today$/), says: expect.stringContaining("Not saved yet") });
 });

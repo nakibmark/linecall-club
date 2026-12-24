@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { saveNotesAction } from "@/app/actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
+import { useTypedEarly } from "@/components/saved-field";
 import { useUnsavedWarning } from "@/components/unsaved";
 
 /** Notes typed but not saved, by team and player. Only in this tab's memory: they're private, so nothing is written to the device. */
@@ -16,6 +17,7 @@ export function NotesForm({ teamId, personId, name, notes }: { teamId: string; p
     setSeen(notes);
     if (text.trim() === seen.trim()) setText(notes);
   }
+  useTypedEarly("notes", setText);
   // Saving trims the text, so spaces at the ends don't count as a change.
   const unsaved = text.trim() !== notes.trim();
   useEffect(() => {
