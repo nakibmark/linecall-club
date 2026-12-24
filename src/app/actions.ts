@@ -345,7 +345,9 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
   if (!rating.success) return { error: "Choose a valid NTRP rating", field: "ntrp" };
   const utr = Number(str(fd, "utr"));
   const phoneRaw = str(fd, "phone");
+  // Both decide who can open the team. A form left open may hold older ones, so only a change made in it counts.
   const role = str(fd, "role");
+  const active = fd.get("active") === "on";
   const prefers = str(fd, "prefers");
   const eligibilityRaw = str(fd, "eligibilityStatus");
   const eligibilityParsed = eligibilityRaw ? eligibilityStatusSchema.safeParse(eligibilityRaw) : null;
@@ -361,12 +363,12 @@ export async function updateMemberAction(_: FormState, fd: FormData): Promise<Fo
     ...rating.data,
     utr: str(fd, "utr") && Number.isFinite(utr) && utr > 0 && utr <= 16.5 ? utr : null,
   }, {
-    role: role === "captain" || role === "co-captain" ? role : "player",
+    role: str(fd, "roleWas") === role ? undefined : role === "captain" || role === "co-captain" ? role : "player",
     prefers: prefers === "singles" || prefers === "doubles" ? prefers : "either",
     ustaExpires: str(fd, "ustaExpires") || null,
     onTennisLink: fd.get("onTennisLink") === "on",
     eligibilityStatus: eligibilityParsed ? eligibilityParsed.data : undefined,
-    active: fd.get("active") === "on",
+    active: str(fd, "activeWas") === (active ? "on" : "off") ? undefined : active,
     statusNote: str(fd, "statusNote") || null,
   });
   if ("error" in result) return result;
@@ -615,6 +617,11 @@ function lineupActionError(err: unknown): FormState {
   throw err;
 }
 
+/** The next match's lineup is on the Lineups tab as well as on its own page. */
+function revalidateLineups(teamId: string) {
+  revalidatePath(`/teams/${teamId}/lineup`, "layout");
+}
+
 export async function saveLineupAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
   await requireCaptain(teamId);
@@ -624,7 +631,6 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   if (!m || m.kind !== "match") return { error: "Lineups are only for matches" };
   const intent = str(fd, "intent");
   const slots = slotsFrom(fd);
-  const path = `/teams/${teamId}/lineup/${matchId}`;
 
   if (intent === "save-as") {
     const name = str(fd, "draftName") || "Untitled draft";
@@ -633,7 +639,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     } catch (err) {
       return lineupActionError(err);
     }
-    revalidatePath(path);
+    revalidateLineups(teamId);
     return { message: `Saved “${name}” (nobody was notified)` };
   }
 
@@ -644,7 +650,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
       expectedRevision, teamId, expectedReview: str(fd, "reviewKey"), acceptOpenings: str(fd, "acceptOpenings") === "1",
     });
     if (!r.ok) {
-      if (r.errors.some((e) => e.message === STALE_REVIEW_ERROR)) revalidatePath(path);
+      if (r.errors.some((e) => e.message === STALE_REVIEW_ERROR)) revalidateLineups(teamId);
       return { error: r.errors.map((e) => e.message).join(" ") };
     }
     revalidatePath(`/teams/${teamId}`, "layout");
@@ -674,7 +680,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     } catch (err) {
       return lineupActionError(err);
     }
-    revalidatePath(path);
+    revalidateLineups(teamId);
     return { message: "Suggested a lineup from available players." };
   }
 
@@ -687,7 +693,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
     } catch (err) {
       return lineupActionError(err);
     }
-    revalidatePath(path);
+    revalidateLineups(teamId);
     return { message: "Draft saved (nobody was notified)" };
   }
 
@@ -698,7 +704,7 @@ export async function saveLineupAction(_: FormState, fd: FormData): Promise<Form
   } catch (err) {
     return lineupActionError(err);
   }
-  revalidatePath(path);
+  revalidateLineups(teamId);
   return { message: "Lineup saved (nobody was notified)" };
 }
 
@@ -712,7 +718,7 @@ export async function retryLineupNoticesAction(_: FormState, fd: FormData): Prom
   // retryLineupNotices loads the match by both IDs, so another team's match is rejected.
   const r = await retryLineupNotices(db, teamId, matchId, version);
   if (!r) return { error: "This match has started or isn't scheduled, so nothing was resent" };
-  revalidatePath(`/teams/${teamId}/lineup/${matchId}`);
+  revalidateLineups(teamId);
   const summary = deliverySummary(r.outcomes);
   return summary ? { message: `Resent: ${summary}` } : { error: "Nothing left to resend (reload if the lineup changed)" };
 }
@@ -725,7 +731,7 @@ export async function deleteDraftAction(fd: FormData) {
   const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
   if (!m) return;
   await db.delete(lineupDraft).where(and(eq(lineupDraft.id, str(fd, "draftId")), eq(lineupDraft.matchId, matchId)));
-  revalidatePath(`/teams/${teamId}/lineup/${matchId}`);
+  revalidateLineups(teamId);
   redirect(`/teams/${teamId}/lineup/${matchId}`);
 }
 

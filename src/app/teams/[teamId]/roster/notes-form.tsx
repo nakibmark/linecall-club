@@ -10,6 +10,12 @@ const drafts = new Map<string, string>();
 export function NotesForm({ teamId, personId, name, notes }: { teamId: string; personId: string; name: string; notes: string }) {
   const key = `${teamId}:${personId}`;
   const [text, setText] = useState(() => drafts.get(key) ?? notes);
+  const [seen, setSeen] = useState(notes);
+  if (notes !== seen) {
+    // Someone else saved these. Follow them unless there's typing to keep.
+    setSeen(notes);
+    if (text.trim() === seen.trim()) setText(notes);
+  }
   // Saving trims the text, so spaces at the ends don't count as a change.
   const unsaved = text.trim() !== notes.trim();
   useEffect(() => {

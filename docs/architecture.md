@@ -85,11 +85,12 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
 | Calendars | A read-only iCalendar snapshot at `/api/calendar/[file]` for each subscription. Clients poll on their own schedules. See [ADR 0009](decisions/0009-calendar-subscriptions.md). |
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
+| Team tabs | Each tab's page is `"use cache: private"` and prefetched by the nav: kept in the captain's browser for up to a minute, never on the server, and checked against the server on every visit. Settings isn't cached, because it's a form of saved values. See `src/lib/tab-cache.ts` |
 | Domain logic | `src/lib/`: availability asks/reminders/SMS parsing, lineup validation/suggestion/publish, USTA NCT rules |
 | Formats | One hardcoded format, `usta-18-2s3d` (S1, S2, D1, D2, D3) |
 | Jobs | One Vercel Schedule every 15 minutes (`vercel.json`) invoking a private function (`@vercel/schedules`) that runs asks, reminders, captain alerts and due broadcasts inline. Automated sends wait for a 9:00–20:00 window in each team's time zone. No job table yet ([ADR 0003](decisions/0003-background-jobs.md)) |
 | Messaging | Twilio and Resend behind env vars, otherwise an Outbox page. Every send is logged in `delivery`. A team's emails go out in one request ([ADR 0013](decisions/0013-batched-team-email.md)). Team broadcasts (announcements, newsletters, surveys, RSVP pushes) in `broadcast` / `broadcast_recipient`, claimed per recipient so retries don't double-send |
-| Tests | Vitest: parsers, rules, and the full ask/reply/remind/publish flow on PGlite. GitHub Actions runs lint, type checking, tests and a production build |
+| Tests | Vitest: parsers, rules, and the full ask/reply/remind/publish flow on PGlite. `test/runtime/` checks the production build, including tab switches in Chrome with two captains editing at once. GitHub Actions runs lint, type checking, tests and a production build |
 | Clients | Web only. Manifest exists; no service worker or Web Push |
 
 What is already in good shape and should be kept: append-only availability history, hashed tokens, link-prefetch-safe one-tap answers, Twilio signature verification, reminders computed from the current match time (so reschedules re-evaluate automatically), and an end-to-end flow test on real Postgres semantics.

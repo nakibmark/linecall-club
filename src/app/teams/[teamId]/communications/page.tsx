@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
@@ -14,11 +13,13 @@ import { channelsFor, deliveryMode, providerStatus } from "@/lib/messaging/chann
 import { getCurrentUser } from "@/lib/auth";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 import { inTz, sendWhen, shortWhen, toLocalInput, zoneLabel } from "@/lib/time";
 import { eventName } from "@/lib/events";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, Tabs, pct } from "@/components/kit";
 import { Menu } from "@/components/menu";
+import { SavedCheckbox } from "@/components/saved-field";
 import { ScrollableTable } from "@/components/scrollable-table";
 import { deleteBroadcastAction, updateChannelsAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
@@ -37,7 +38,8 @@ const TABS = ["all", "scheduled", "surveys", "newsletters", "analytics"] as cons
 type Tab = (typeof TABS)[number];
 
 export default async function CommunicationsPage({ params, searchParams }: PageProps<"/teams/[teamId]/communications">) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
@@ -337,8 +339,8 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
               <h2 className="h2">Default channels</h2>
               <ActionForm action={updateChannelsAction} className="space-y-1.5 text-sm">
                 <input type="hidden" name="teamId" value={teamId} />
-                <label className="flex flex-wrap items-center gap-2"><input type="checkbox" name="channels" value="email" defaultChecked={defaults.includes("email")} /> Email (detailed newsletters, links) <Badge>{providers.email ? "Connected" : "Outbox only"}</Badge></label>
-                <label className="flex flex-wrap items-center gap-2"><input type="checkbox" name="channels" value="sms" defaultChecked={defaults.includes("sms")} /> Text (alerts, RSVP questions) <Badge>{providers.sms ? "Connected" : "Outbox only"}</Badge></label>
+                <label className="flex flex-wrap items-center gap-2"><SavedCheckbox name="channels" value="email" saved={defaults.includes("email")} /> Email (detailed newsletters, links) <Badge>{providers.email ? "Connected" : "Outbox only"}</Badge></label>
+                <label className="flex flex-wrap items-center gap-2"><SavedCheckbox name="channels" value="sms" saved={defaults.includes("sms")} /> Text (alerts, RSVP questions) <Badge>{providers.sms ? "Connected" : "Outbox only"}</Badge></label>
                 <SubmitButton className="btn btn-sm">Save default channels</SubmitButton>
               </ActionForm>
               {showOutbox && <Link href="/dev/outbox" className="text-sm underline underline-offset-4">Test channels in the Outbox</Link>}

@@ -138,7 +138,10 @@ type Profile = Pick<Person, "ntrp" | "ratingType" | "utr" | "hand" | "courtSide"
   name?: string;
   contact?: Pick<Person, "phone" | "email" | "channel">;
 };
-type TeamFields = Pick<Membership, "role" | "prefers" | "ustaExpires" | "onTennisLink" | "active" | "statusNote"> & {
+type TeamFields = Pick<Membership, "prefers" | "ustaExpires" | "onTennisLink" | "statusNote"> & {
+  /** Left out when the captain didn't change them, which keeps whatever they are by now. */
+  role?: Membership["role"];
+  active?: boolean;
   eligibilityStatus?: EligibilityStatus;
 };
 
@@ -151,7 +154,7 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
     const teams = await teamsFor(tx, personId);
     const current = teams.find((m) => m.teamId === teamId);
     if (!p || !current) throw new NotOnTeamError("That player isn't on this team.");
-    if (current.active && current.role === "captain" && (!fields.active || fields.role !== "captain")) {
+    if (current.active && current.role === "captain" && (fields.active === false || (fields.role ?? "captain") !== "captain")) {
       const [another] = await tx.select({ id: membership.id }).from(membership).where(and(
         eq(membership.teamId, teamId), ne(membership.personId, personId),
         eq(membership.active, true), eq(membership.role, "captain"),
@@ -165,7 +168,7 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
     if (fields.eligibilityStatus !== undefined && !eligibilityStatusSchema.safeParse(fields.eligibilityStatus).success) {
       return { error: "Choose a valid eligibility status." };
     }
-    // Drizzle skips undefined fields, so leaving out eligibilityStatus keeps the current one.
+    // Drizzle skips undefined fields, so leaving out role, active or eligibilityStatus keeps the current one.
     await tx.update(person).set({ ...other, ...(allowContact ? contact : {}), ...optOut }).where(eq(person.id, personId));
     await tx.update(membership).set(fields).where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
     return { message: contact && !allowContact ? "Profile saved. Protected contact details stayed unchanged." : "Profile saved." };

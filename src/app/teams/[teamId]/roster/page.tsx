@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { format } from "date-fns";
@@ -19,6 +18,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { Badge, EmptyState, PageHeader, cn } from "@/components/kit";
 import { addPlayerAction, addRosterAction, updateMemberAction } from "@/app/actions";
 import { Menu } from "@/components/menu";
+import { SavedCheckbox, SavedInput, SavedSelect } from "@/components/saved-field";
 import { ScrollableTable } from "@/components/scrollable-table";
 import { NotesForm } from "./notes-form";
 import { ProfileNav } from "./profile-nav";
@@ -26,6 +26,7 @@ import { RosterTable } from "./roster-table";
 import { canEditContact } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
 export const instant = false;
@@ -37,7 +38,8 @@ export function generateMetadata({ params }: PageProps<"/teams/[teamId]/roster">
 type RosterProps = PageProps<"/teams/[teamId]/roster">;
 
 export default async function RosterPage({ params, searchParams }: RosterProps) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
@@ -310,51 +312,54 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
                 <ActionForm key={selected.p.id} action={updateMemberAction} className="mt-3 grid gap-3 sm:grid-cols-2">
                   <input type="hidden" name="teamId" value={teamId} />
                   <input type="hidden" name="personId" value={selected.p.id} />
-                  <Field id="f-name" label="Name"><input id="f-name" name="name" defaultValue={selected.p.name} className="input" /></Field>
+                  {/* What these were, so saving something else leaves this player's access alone. */}
+                  <input type="hidden" name="roleWas" value={selected.ms.role} />
+                  <input type="hidden" name="activeWas" value={selected.ms.active ? "on" : "off"} />
+                  <Field id="f-name" label="Name"><SavedInput id="f-name" name="name" saved={selected.p.name} className="input" /></Field>
                   {contactLocked && (
                     <p className="muted sm:col-span-2">Contact details and delivery preferences are read-only for shared profiles and signed-in accounts</p>
                   )}
-                  <Field id="f-phone" label="Mobile"><input id="f-phone" disabled={contactLocked} name="phone" defaultValue={selected.p.phone ?? ""} className="input" /></Field>
-                  <Field id="f-email" label="Email"><input id="f-email" disabled={contactLocked} name="email" defaultValue={selected.p.email ?? ""} className="input" /></Field>
+                  <Field id="f-phone" label="Mobile"><SavedInput id="f-phone" disabled={contactLocked} name="phone" saved={selected.p.phone ?? ""} className="input" /></Field>
+                  <Field id="f-email" label="Email"><SavedInput id="f-email" disabled={contactLocked} name="email" saved={selected.p.email ?? ""} className="input" /></Field>
                   <RatingField id="f-ntrp" rating={selected.p.ntrp} type={selected.p.ratingType} />
-                  <Field id="f-utr" label="UTR"><input id="f-utr" name="utr" defaultValue={selected.p.utr ?? ""} className="input" inputMode="decimal" placeholder="e.g. 6.85" /></Field>
+                  <Field id="f-utr" label="UTR"><SavedInput id="f-utr" name="utr" saved={selected.p.utr?.toString() ?? ""} className="input" inputMode="decimal" placeholder="e.g. 6.85" /></Field>
                   <Field id="f-elig" label="Eligibility standing">
-                    <select id="f-elig" name="eligibilityStatus" defaultValue={selected.ms.eligibilityStatus} className="input">
+                    <SavedSelect id="f-elig" name="eligibilityStatus" saved={selected.ms.eligibilityStatus} className="input">
                       {ELIGIBILITY_STATUSES.map((st) => (
                         <option key={st} value={st}>{ELIGIBILITY_STATUS_LABEL[st]}</option>
                       ))}
-                    </select>
+                    </SavedSelect>
                   </Field>
-                  <Field id="f-status" label="Status note"><input id="f-status" name="statusNote" defaultValue={selected.ms.statusNote ?? ""} className="input" placeholder="Injured (wrist)" /></Field>
+                  <Field id="f-status" label="Status note"><SavedInput id="f-status" name="statusNote" saved={selected.ms.statusNote ?? ""} className="input" placeholder="Injured (wrist)" /></Field>
                   <Field id="f-prefers" label="Prefers">
-                    <select id="f-prefers" name="prefers" defaultValue={selected.ms.prefers} className="input">
+                    <SavedSelect id="f-prefers" name="prefers" saved={selected.ms.prefers} className="input">
                       <option value="either">Either</option><option value="singles">Singles</option><option value="doubles">Doubles</option>
-                    </select>
+                    </SavedSelect>
                   </Field>
                   <Field id="f-hand" label="Hand">
-                    <select id="f-hand" name="hand" defaultValue={selected.p.hand ?? ""} className="input">
+                    <SavedSelect id="f-hand" name="hand" saved={selected.p.hand ?? ""} className="input">
                       <option value="">Not set</option><option value="right">Right</option><option value="left">Left</option>
-                    </select>
+                    </SavedSelect>
                   </Field>
                   <Field id="f-side" label="Doubles side">
-                    <select id="f-side" name="courtSide" defaultValue={selected.p.courtSide ?? ""} className="input">
+                    <SavedSelect id="f-side" name="courtSide" saved={selected.p.courtSide ?? ""} className="input">
                       <option value="">Not set</option><option value="deuce">Deuce</option><option value="ad">Ad</option><option value="both">Either side</option>
-                    </select>
+                    </SavedSelect>
                   </Field>
                   <Field id="f-channel" label="Contact by">
-                    <select id="f-channel" disabled={contactLocked} name="channel" defaultValue={selected.p.channel} className="input">
+                    <SavedSelect id="f-channel" disabled={contactLocked} name="channel" saved={selected.p.channel} className="input">
                       <option value="sms">Text</option><option value="email">Email</option>
-                    </select>
+                    </SavedSelect>
                   </Field>
                   <Field id="f-role" label="Role">
-                    <select id="f-role" name="role" defaultValue={selected.ms.role} className="input">
+                    <SavedSelect id="f-role" name="role" saved={selected.ms.role} className="input">
                       <option value="player">Player</option><option value="co-captain">Co-captain</option><option value="captain">Captain</option>
-                    </select>
+                    </SavedSelect>
                   </Field>
-                  <Field id="f-usta" label="USTA membership expires"><input id="f-usta" type="date" name="ustaExpires" defaultValue={selected.ms.ustaExpires ?? ""} className="input" /></Field>
+                  <Field id="f-usta" label="USTA membership expires"><SavedInput id="f-usta" type="date" name="ustaExpires" saved={selected.ms.ustaExpires ?? ""} className="input" /></Field>
                   <div className="flex flex-col justify-end gap-1 text-sm sm:col-span-2">
-                    <label className="flex items-center gap-2"><input type="checkbox" name="onTennisLink" defaultChecked={selected.ms.onTennisLink} /> On the league roster</label>
-                    <label className="flex items-center gap-2"><input type="checkbox" name="active" defaultChecked={selected.ms.active} /> Active on team</label>
+                    <label className="flex items-center gap-2"><SavedCheckbox name="onTennisLink" saved={selected.ms.onTennisLink} /> On the league roster</label>
+                    <label className="flex items-center gap-2"><SavedCheckbox name="active" saved={selected.ms.active} /> Active on team</label>
                   </div>
                   <div className="sm:col-span-2"><SubmitButton className="btn-primary">Save profile</SubmitButton></div>
                 </ActionForm>
@@ -482,19 +487,20 @@ function RatingField({ id, rating, type }: { id: string; rating: number | null; 
     <div className="flex flex-wrap gap-2">
       <div className="min-w-0 flex-[1_1_6rem]">
         <label className="label" htmlFor={id}>NTRP</label>
-        <select id={id} name="ntrp" defaultValue={selected?.toFixed(1) ?? ""} className="input" required>
+        {/* A new field once there's a rating: when a chosen option goes away, the browser picks the first one left. */}
+        <SavedSelect key={selected == null ? "unrated" : "rated"} id={id} name="ntrp" saved={selected?.toFixed(1) ?? ""} className="input" required>
           {selected == null && <option value="" disabled>Choose rating</option>}
           {PLAYER_NTRP_LEVELS.map((level) => (
             <option key={level} value={level.toFixed(1)}>{level.toFixed(1)}</option>
           ))}
-        </select>
+        </SavedSelect>
       </div>
       <div className="w-20 max-w-full">
         <label className="label" htmlFor={`${id}-type`}>Type</label>
-        <select id={`${id}-type`} name="ratingType" defaultValue={type ?? ""} className="input" aria-label="NTRP rating type">
+        <SavedSelect id={`${id}-type`} name="ratingType" saved={type ?? ""} className="input" aria-label="NTRP rating type">
           <option value="">–</option>
           {NTRP_TYPES.map((code) => <option key={code} value={code}>{code}</option>)}
-        </select>
+        </SavedSelect>
       </div>
     </div>
   );

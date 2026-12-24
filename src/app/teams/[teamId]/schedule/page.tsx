@@ -2,7 +2,6 @@ import { getDb } from "@/db";
 import { subscriptions } from "@/lib/calendar/subscriptions";
 import { CalendarSubscribe } from "@/components/calendar-subscribe";
 import type { Metadata } from "next";
-import { io } from "next/cache";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, startOfWeek, addDays } from "date-fns";
@@ -23,6 +22,7 @@ import { Menu } from "@/components/menu";
 import { addScheduleAction, deleteMatchAction, updateMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
+import { openFromPrefetch } from "@/lib/tab-cache";
 import { AddEventForm } from "./add-event-form";
 import { ScheduleCalendar, type CalendarDay, type CalendarEvent } from "./schedule-calendar";
 
@@ -42,7 +42,8 @@ const FILTERS: { key: "all" | EventKind; label: string }[] = [
 ];
 
 export default async function SchedulePage({ params, searchParams }: PageProps<"/teams/[teamId]/schedule">) {
-  await io();
+  "use cache: private";
+  openFromPrefetch();
   const { teamId } = await params;
   // Each page checks access itself: with Partial Prerendering the layout and
   // the page render in parallel, so the layout's check alone doesn't stop the
