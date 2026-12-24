@@ -14,7 +14,7 @@ import { SaveStatus } from "./forms";
  * it sent. React shows the result of an action and the page it revalidated
  * together, so `saved` is already the stored value by then.
  */
-function useSaved<T extends HTMLInputElement | HTMLSelectElement, K extends keyof T>(holds: K, saved: T[K]) {
+function useSaved<T extends HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, K extends keyof T>(holds: K, saved: T[K]) {
   const field = useRef<T>(null);
   const last = useRef(saved);
   const sent = useRef<T[K]>(undefined);
@@ -41,9 +41,29 @@ export function SavedInput({ saved, ...props }: Omit<ComponentProps<"input">, "r
 }
 
 export function SavedSelect({ saved, ...props }: Omit<ComponentProps<"select">, "ref" | "value" | "defaultValue"> & { saved: string }) {
-  return <select {...props} ref={useSaved<HTMLSelectElement, "value">("value", saved)} defaultValue={saved} />;
+  return <select {...props} ref={useSaved<HTMLSelectElement, "value">("value", saved)} defaultValue={saved} data-saved={saved} />;
 }
 
 export function SavedCheckbox({ saved, ...props }: Omit<ComponentProps<"input">, "ref" | "type" | "checked" | "defaultChecked"> & { saved: boolean }) {
   return <input {...props} type="checkbox" ref={useSaved<HTMLInputElement, "checked">("checked", saved)} defaultChecked={saved} />;
+}
+
+export function SavedTextarea({ saved, ...props }: Omit<ComponentProps<"textarea">, "ref" | "value" | "defaultValue"> & { saved: string }) {
+  // Forms post line breaks as CRLF, but a textarea's value has only LF.
+  const text = saved.replace(/\r\n?/g, "\n");
+  return <textarea {...props} ref={useSaved<HTMLTextAreaElement, "value">("value", text)} defaultValue={text} />;
+}
+
+/**
+ * Whether every field shows its saved value, so nothing typed would be lost.
+ * React keeps `defaultValue` and `defaultChecked` on the page current. Selects
+ * have no such property, so they carry the saved value in `data-saved`.
+ */
+export function showsSaved(form: HTMLFormElement) {
+  return [...form.elements].every((el) => {
+    if (el instanceof HTMLSelectElement) return el.value === el.dataset.saved;
+    if (el instanceof HTMLTextAreaElement) return el.value === el.defaultValue;
+    if (el instanceof HTMLInputElement) return el.type === "checkbox" ? el.checked === el.defaultChecked : el.value === el.defaultValue && !el.validity.badInput;
+    return true;
+  });
 }

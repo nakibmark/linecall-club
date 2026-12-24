@@ -803,6 +803,15 @@ function broadcastInput(fd: FormData, tz: string, userId: string) {
   };
 }
 
+/** Someone else got to the message first. */
+function changedFirst(e: unknown, teamId: string): FormState {
+  if (!(e instanceof BroadcastChangedError)) throw e;
+  // Bring in a newer draft, so the captain can decide what to do about it. One that was
+  // sent has no form to come back to, so leave what they typed on screen.
+  if (e.newer) revalidatePath(`/teams/${teamId}`, "layout");
+  return { error: e.message };
+}
+
 /** Save a draft, or review a message and then send or schedule it. */
 export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<FormState> {
   const teamId = str(fd, "teamId");
@@ -824,8 +833,7 @@ export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<F
     try {
       await saveBroadcast(db, teamId, input, { id, intent: "draft", expectedUpdate: version });
     } catch (e) {
-      if (e instanceof BroadcastChangedError) return { error: e.message };
-      throw e;
+      return changedFirst(e, teamId);
     }
     done("draft");
   }
@@ -857,8 +865,7 @@ export async function saveBroadcastAction(_: FormState, fd: FormData): Promise<F
     const counts = ["sent", "outbox", "unknown", "failed", "skipped"].map((s) => r.outcomes.filter((o) => o === s).length);
     done(next === "send" ? `sent-${counts.join("-")}` : "scheduled");
   } catch (e) {
-    if (e instanceof BroadcastChangedError) return { error: e.message };
-    throw e;
+    return changedFirst(e, teamId);
   }
 }
 
