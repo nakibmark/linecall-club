@@ -33,15 +33,24 @@ jobs:
             run: npm run lint
           - name: Type check
             run: npx next typegen && npx tsc --noEmit
-          - name: Test
-            run: npm test
-          # Build on each runner so neither browser waits for the other.
-          - name: Firefox
+          # Vitest gives each shard its share of the test files, new ones included.
+          - name: Test (1/2)
+            run: npm test -- --shard=1/2
+          - name: Test (2/2)
+            run: npm test -- --shard=2/2
+          # Build on each runner, which takes seconds, so none waits for another.
+          - name: Firefox (1/2)
             build: true
-            run: npm run test:runtime
-          - name: Chrome
+            run: npm run test:runtime -- --shard=1/2
+          - name: Firefox (2/2)
             build: true
-            run: npm run test:chrome
+            run: npm run test:runtime -- --shard=2/2
+          - name: Chrome (1/2)
+            build: true
+            run: npm run test:chrome -- --shard=1/2
+          - name: Chrome (2/2)
+            build: true
+            run: npm run test:chrome -- --shard=2/2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

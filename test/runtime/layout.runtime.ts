@@ -97,6 +97,7 @@ it("pins the toolbar and tabs under one blur, and only the toolbar on a short sc
 it("leaves room for the current page in More at each tab breakpoint", async () => {
   for (const page of ["/communications", "/settings"]) {
     await phone.open(home + page);
+    await phone.until("the tabs", () => [...document.querySelectorAll('nav[aria-label="Team"]')].some((n) => n.checkVisibility()), undefined);
     const wrapped = await phone.run(async () => {
       await document.fonts.ready;
       const nav = [...document.querySelectorAll<HTMLElement>('nav[aria-label="Team"]')].find((n) => n.checkVisibility())!;

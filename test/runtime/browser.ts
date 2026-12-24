@@ -7,6 +7,9 @@ import { openGate } from "./gate";
 /** Firefox unless told otherwise: `BROWSER=safari` or `BROWSER=chrome` runs the same checks there. */
 export const BROWSER = (process.env.BROWSER || "firefox") as keyof typeof ENGINES;
 
+/** Longer than the 300ms that Next.js waits after a save before it prefetches again. */
+const QUIET = 500;
+
 /**
  * Just enough of a browser for what only one can show: what's on screen
  * between a tap and the server's answer, and how things move.
@@ -62,9 +65,15 @@ export async function openBrowser() {
         },
         /** Until every request has been answered for a moment, so prefetches are in. */
         async settle() {
-          for (let before = -1; before !== gate.seen(); ) {
-            before = gate.seen();
-            await new Promise((r) => setTimeout(r, 700));
+          // Links are prefetched once React has taken over, which a busy machine can take a while to get to.
+          await until("React to take over the links", () =>
+            [...document.querySelectorAll("a[href]")].every((a) => !a.checkVisibility() || Object.keys(a).some((key) => key.startsWith("__react"))), undefined);
+          const start = Date.now();
+          for (;;) {
+            const quiet = gate.quietSince();
+            if (quiet !== undefined && Date.now() - Math.max(start, quiet) >= QUIET) return;
+            if (Date.now() - start > 20_000) throw new Error("Waited 20 seconds for requests to finish");
+            await new Promise((r) => setTimeout(r, 25));
           }
         },
         /** Presses these keys, for what setting a field's value can't do. */

@@ -1,8 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
 import { eq, gt } from "drizzle-orm";
-import { createPgliteDb } from "@/db/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { inject } from "vitest";
+import * as schema from "@/db/schema";
 import { delivery, lineup, match, membership, person, session, type Theme } from "@/db/schema";
 import { createSubscription } from "@/lib/calendar/subscriptions";
 import { createDemoTeam, demoPlayerLink } from "@/lib/demo";
@@ -19,7 +22,9 @@ export const TEAM_NAME = "Ace Angels";
 export async function serveSeason(mode: "start" | "dev", { ended = false, theme = "quiet" as Theme } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
   const data = path.join(dir, "db");
-  const db = await createPgliteDb(data);
+  // A copy of the migrated database that test/global-setup.ts builds once per run.
+  const client = new PGlite({ dataDir: data, loadDataDir: new Blob([readFileSync(inject("pgliteTemplate"))]) });
+  const db = drizzle(client, { schema });
   const { team, captain, players, matches } = await createDemoTeam(db);
   if (ended) await db.update(match).set({ status: "cancelled" }).where(gt(match.startsAt, new Date()));
   if (theme !== "quiet") await db.update(person).set({ theme }).where(eq(person.id, captain.id));
@@ -41,7 +46,7 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
   const calendar = await createSubscription(db, { captainId: real.id, teamId: team.id }, "team");
   const [{ matchId }] = await db.select({ matchId: lineup.matchId }).from(lineup).limit(1);
   // PGlite allows one process at a time: hand the directory over to the app.
-  await db.$client.close();
+  await client.close();
 
   const home = `/teams/${team.id}`;
   const supabase = await startSupabaseStub(CAPTAIN);
