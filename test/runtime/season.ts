@@ -24,7 +24,7 @@ export const TEAM_NAME = "Ace Angels";
 export async function serveSeason(mode: "start" | "dev", { ended = false, theme = "quiet" as Theme } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
   const data = path.join(dir, "db");
-  // A copy of the migrated database that test/global-setup.ts builds once per run.
+  // A copy of the migrated database that test/global-setup.ts keeps.
   const client = new PGlite({ dataDir: data, loadDataDir: new Blob([readFileSync(inject("pgliteTemplate"))]) });
   const db = drizzle(client, { schema });
   const { team, captain, players, matches } = await createDemoTeam(db);
