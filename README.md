@@ -49,6 +49,7 @@ The first launch seeds `.data/local-season` once. For a clean database, stop the
 | Lineup checks, suggestions, score sheet text | `src/lib/lineup.ts`, `src/lib/lineup-service.ts` |
 | Paste parsers for rosters, schedules and SMS replies | `src/lib/parse.ts` |
 | One-tap answer page (no login) | `src/app/(site)/r/[token]`, `src/components/answer-deck.tsx`, `src/lib/answer-deck.ts` |
+| Where the app opens: the last team used in this browser, or the list of teams right after signing in | `src/lib/last-team.ts`, `src/app/(site)/page.tsx`, `src/app/(site)/teams` |
 | Twilio inbound webhook / scheduled cron | `src/app/api/sms/inbound`, `src/app/api/cron` |
 
 One-tap links carry a random token (only its SHA-256 is stored). Opening a link never records anything by itself: the page submits the answer from the browser, so email scanners that prefetch links can't create phantom answers.

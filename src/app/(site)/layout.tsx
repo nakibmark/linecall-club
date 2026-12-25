@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import type { Person } from "@/db/schema";
 import { getCurrentUser } from "@/lib/auth";
+import { startPath } from "@/lib/last-team";
 import { courtOf } from "@/lib/preferences";
 import { outboxAllowedFor } from "@/lib/outbox-access";
 import { AccountMenu } from "@/components/account-menu";
@@ -11,7 +12,7 @@ import { Logo } from "@/components/logo";
 export default function SiteLayout({ children }: LayoutProps<"/">) {
   return (
     // The header shows at once; the account's theme and menu need the session.
-    <Suspense fallback={<Frame user={null} />}>
+    <Suspense fallback={<Frame user={null} home="/" />}>
       <SignedInFrame>
         <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
       </SignedInFrame>
@@ -20,15 +21,16 @@ export default function SiteLayout({ children }: LayoutProps<"/">) {
 }
 
 async function SignedInFrame({ children }: { children: React.ReactNode }) {
-  return <Frame user={await getCurrentUser()}>{children}</Frame>;
+  const user = await getCurrentUser();
+  return <Frame user={user} home={user ? await startPath() : "/"}>{children}</Frame>;
 }
 
-function Frame({ user, children }: { user: Person | null; children?: React.ReactNode }) {
+function Frame({ user, home, children }: { user: Person | null; home: string; children?: React.ReactNode }) {
   return (
     <div data-theme={user?.theme} data-color-mode={user?.colorMode} data-whimsy={!!courtOf(user) || undefined} className="flex flex-1 flex-col">
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 px-4 py-3">
-          <Logo />
+          <Logo href={home} />
           {user && (
             <div className="flex items-center gap-3 text-sm">
               {outboxAllowedFor(user.email) && (

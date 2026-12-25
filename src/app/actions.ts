@@ -139,7 +139,7 @@ export async function loginAction(_: FormState, fd: FormData): Promise<FormState
 
 export async function confirmSupabaseLoginAction(fd: FormData) {
   const ok = await confirmSupabaseLogin(str(fd, "token_hash"));
-  redirect(ok ? "/" : "/?expired=1");
+  redirect(ok ? "/teams" : "/?expired=1");
 }
 
 /** Verify the new SSR cookies before leaving the sign-in form. */
@@ -150,7 +150,7 @@ export async function checkPasskeyLoginAction() {
 
 export async function confirmLoginAction(fd: FormData) {
   const ok = await consumeLoginToken(str(fd, "token"));
-  redirect(ok ? "/" : "/?expired=1");
+  redirect(ok ? "/teams" : "/?expired=1");
 }
 
 export async function logoutAction() {

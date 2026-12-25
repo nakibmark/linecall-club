@@ -69,7 +69,7 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
     timezone: team.timezone,
     pages: {
       team: ["", "/availability", "/communications", "/lineup", `/lineup/${matchId}`, "/roster", "/schedule", "/settings"].map((p) => home + p),
-      account: ["/", "/preferences", "/teams/new"],
+      account: ["/", "/teams", "/preferences", "/teams/new"],
       open: ["/", player, "/unsubscribe/stop-email", "/demo/local-season", "/auth/confirm?token_hash=x&type=email", "/auth/old-link"],
     },
     files: { roster: `${home}/roster/export`, calendar: `/api/calendar/${calendar}.ics`, manifest: `${player}/manifest.webmanifest` },

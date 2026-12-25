@@ -17,6 +17,8 @@ import { createDemoTeam, demoTeamCap, demoTeamCount } from "./demo";
 import { supabaseAdmin, supabaseForRequest, supabaseMailer } from "./supabase/server";
 
 const COOKIE = "cc_session";
+/** The team opened last in this browser (see last-team.ts). Signing out forgets it. */
+export const LAST_TEAM_COOKIE = "last_team";
 const SESSION_DAYS = 60;
 
 /**
@@ -298,6 +300,7 @@ export async function logout() {
     await db.delete(session).where(eq(session.tokenHash, hashToken(raw)));
   }
   jar.delete(COOKIE);
+  jar.delete(LAST_TEAM_COOKIE);
 }
 
 /** For pages: send signed-out visitors to the sign-in page. */

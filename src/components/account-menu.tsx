@@ -21,7 +21,7 @@ export function AccountMenu({ name, role, outbox }: { name: string; role?: strin
       panelClassName="absolute right-0 z-30 mt-1 max-h-[70dvh] w-52 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl border border-line bg-card p-1 shadow-lg"
     >
       <div className="mx-3 truncate border-b border-line py-2.5 text-sm font-semibold">{name}</div>
-      <Link href="/" className={item}>
+      <Link href="/teams" className={item}>
         <Users aria-hidden className="size-4" /> All teams
       </Link>
       <Link href="/preferences" className={item}>
