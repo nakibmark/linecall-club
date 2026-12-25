@@ -58,6 +58,7 @@ Only report that a build, type check or test passed if you ran it and it passed.
 - Authentication says who; authorization says what. Check both on every entry point.
 - Never trust `teamId`, `matchId`, `personId` or a role from the client. Load the resource, derive its team from the database, then check the caller's membership and role for that team. A check against a client-supplied `teamId` is not enough if the other IDs are not proven to belong to it.
 - One-tap player links are capability tokens scoped to a person and team (and match for lineups). Treat them with the same rules: verify every ID against the token's scope.
+- Only the proxy refreshes a Supabase session on the server, and only on pages that need a sign-in. Pages opened with a link go in `src/app/(links)`, which never refreshes one ([ADR 0006](docs/decisions/0006-player-access-links.md)). Creating a Supabase client that can see the session cookies is enough to refresh an expired one, so find out who is signed in with `getSignedIn`.
 - Add a cross-team test for every new mutation.
 
 **Data**

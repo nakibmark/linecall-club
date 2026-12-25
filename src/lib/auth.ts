@@ -14,7 +14,7 @@ import { outboxAllowedFor } from "./outbox-access";
 import { isDemoLoginEmail, normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "./auth-config";
 import { linkAuthUser } from "./auth-link";
 import { createDemoTeam, demoTeamCap, demoTeamCount } from "./demo";
-import { supabaseAdmin, supabaseForRequest, supabaseMailer } from "./supabase/server";
+import { sessionClaims, signOutSupabase, supabaseAdmin, supabaseForRequest, supabaseMailer } from "./supabase/server";
 
 const COOKIE = "cc_session";
 /** The team opened last in this browser (see last-team.ts). Signing out forgets it. */
@@ -42,17 +42,15 @@ async function personWithTeams(who: SQL) {
 /**
  * The signed-in person with their teams, or null.
  *
- * Supabase Auth: the access token in the session cookie is verified with
- * getClaims() (never getSession(), whose user object is unverified), then
+ * Supabase Auth: the access token in the session cookie is verified, then
  * mapped to a person by auth user id, linking by verified email on first
- * sign-in. Legacy: the cc_session cookie.
+ * sign-in. An expired one counts as signed out: the proxy has refreshed it
+ * already on every page that needs a sign-in. Legacy: the cc_session cookie.
  */
 export const getSignedIn = cache(async () => {
   const cfg = supabaseAuthConfig();
   if (cfg) {
-    const supabase = await supabaseForRequest(cfg);
-    const { data, error } = await supabase.auth.getClaims();
-    const claims = error ? null : data?.claims;
+    const claims = await sessionClaims(cfg);
     if (!claims?.sub) return demoSession();
     const email = typeof claims.email === "string" ? claims.email : null;
     if (!signInAllowed(email)) return null;
@@ -98,12 +96,12 @@ async function demoSession() {
 
 const DEMO_SESSION_DAYS = 7;
 
-/** Sign the browser in as a demo person (see src/lib/demo.ts). Ends any other session first. */
+/** Sign the browser in as a demo person (see src/lib/demo.ts). Clears this browser's session first without revoking a captain's Supabase session elsewhere. */
 export async function startDemoSession(personId: string) {
   const db = await getDb();
   const [p] = await db.select({ demo: person.demo }).from(person).where(eq(person.id, personId));
   if (!p?.demo) throw new Error("Only demo people get demo sessions.");
-  await logout();
+  await logout({ revoke: false });
   const raw = newToken();
   const expiresAt = new Date(Date.now() + DEMO_SESSION_DAYS * 86400_000);
   await db.insert(session).values({ tokenHash: hashToken(raw), personId, expiresAt });
@@ -319,12 +317,9 @@ export async function consumeLoginToken(token: string) {
   return true;
 }
 
-export async function logout() {
+export async function logout({ revoke = true } = {}) {
   const cfg = supabaseAuthConfig();
-  if (cfg) {
-    const supabase = await supabaseForRequest(cfg);
-    await supabase.auth.signOut({ scope: "local" });
-  }
+  if (cfg) await signOutSupabase(cfg, { revoke });
   const jar = await cookies();
   const raw = jar.get(COOKIE)?.value;
   if (raw) {

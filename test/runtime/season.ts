@@ -19,7 +19,7 @@ export const CAPTAIN_NAME = "Pat Captain";
 export const DEMO_CAPTAIN_NAME = "Demo Captain";
 export const TEAM_NAME = "Ace Angels";
 
-/** The app serving a mid-season team that both a real captain and a demo captain run. `theme` is how the demo captain sees it. */
+/** The app serving a mid-season team that both a real captain and a demo captain run. `theme` is how they both see it. */
 export async function serveSeason(mode: "start" | "dev", { ended = false, theme = "quiet" as Theme } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
   const data = path.join(dir, "db");
@@ -29,7 +29,7 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
   const { team, captain, players, matches } = await createDemoTeam(db);
   if (ended) await db.update(match).set({ status: "cancelled" }).where(gt(match.startsAt, new Date()));
   if (theme !== "quiet") await db.update(person).set({ theme }).where(eq(person.id, captain.id));
-  const [real] = await db.insert(person).values({ name: CAPTAIN_NAME, email: CAPTAIN.email, channel: "email" }).returning();
+  const [real] = await db.insert(person).values({ name: CAPTAIN_NAME, email: CAPTAIN.email, channel: "email", theme }).returning();
   await db.insert(membership).values({ teamId: team.id, personId: real.id, role: "captain" });
   await db.insert(session).values({
     tokenHash: hashToken("demo-session"), personId: captain.id, expiresAt: new Date(Date.now() + 86400_000),

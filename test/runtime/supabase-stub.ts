@@ -8,12 +8,13 @@ const HOUR = 3600;
 /**
  * Just enough of Supabase Auth, on localhost, for the app's own client code to
  * run unchanged: the signing keys getClaims() verifies against, and the
- * endpoint the proxy refreshes an expired session with.
+ * endpoints that refresh an expired session and start one from an email link.
  */
 export async function startSupabaseStub(user: { id: string; email: string }) {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = { ...publicKey.export({ format: "jwk" }), kid: KID, alg: "ES256", use: "sig", key_ops: ["verify"] };
   let refreshes = 0;
+  const logoutCalls: { scope: string | null; token: string | null }[] = [];
 
   const session = (expiresAt: number) => {
     const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -32,9 +33,23 @@ export async function startSupabaseStub(user: { id: string; email: string }) {
   };
   const now = () => Math.floor(Date.now() / 1000);
 
-  const server = createServer((req, res) => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
-    const body = path === "/auth/v1/.well-known/jwks.json" ? { keys: [jwk] } : path === "/auth/v1/token" ? session(now() + HOUR) : null;
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const path = url.pathname;
+    let sent = "";
+    for await (const chunk of req) sent += chunk;
+    if (path === "/auth/v1/logout") {
+      const auth = req.headers.authorization;
+      logoutCalls.push({
+        scope: url.searchParams.get("scope"),
+        token: auth?.startsWith("Bearer ") ? auth.slice("Bearer ".length) : null,
+      });
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const starts = path === "/auth/v1/token" || (path === "/auth/v1/verify" && JSON.parse(sent).token_hash !== "used");
+    const body = path === "/auth/v1/.well-known/jwks.json" ? { keys: [jwk] } : starts ? session(now() + HOUR) : null;
     if (path === "/auth/v1/token") refreshes++;
     res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
     res.end(JSON.stringify(body ?? { message: "not stubbed" }));
@@ -49,7 +64,11 @@ export async function startSupabaseStub(user: { id: string; email: string }) {
     url: `http://localhost:${(server.address() as AddressInfo).port}`,
     signedIn: () => cookie(now() + HOUR),
     expired: () => cookie(now() - HOUR),
+    /** Still valid, but close enough to the end that Supabase's client would refresh it. */
+    expiring: () => cookie(now() + 30),
     refreshes: () => refreshes,
+    logouts: () => logoutCalls.length,
+    logoutCalls: () => [...logoutCalls],
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

@@ -30,7 +30,7 @@ In Ace Angels, Beth was assigned to D2. From her availability page I changed the
 | --- | --- |
 | ![Beth sees a saved Yes for December 25 and a completion heading](images/usability-2026-12/changedYes.png) | ![Overview still reports a dropout on D2 and offers to find a sub](images/usability-2026-12/dropout.png) |
 
-[Recording No](../src/lib/availability.ts#L129-L190) declines a published place and triggers the captain alert path. A later availability Yes changes availability only. This distinction is sensible if someone has already found a replacement. The [player page](../src/app/(site)/r/%5Btoken%5D/page.tsx#L230-L284) gives no hint of it.
+[Recording No](../src/lib/availability.ts#L129-L190) declines a published place and triggers the captain alert path. A later availability Yes changes availability only. This distinction is sensible if someone has already found a replacement. The [player page](../src/app/(links)/r/%5Btoken%5D/page.tsx#L230-L284) gives no hint of it.
 
 **Recommendation.** Keep ordinary replies one tap. For an assigned player, explain the consequence before dropping out, such as “Give up D2 and tell your captain?” On a later Yes, say “You’re available again. Check with your captain about D2.” Show only the player’s own current information within the link’s [existing scope](decisions/0006-player-access-links.md). Never silently restore a place or promise a delivered message. Include a player responding from an old email and a captain who has already reassigned the spot in the regression cases.
 

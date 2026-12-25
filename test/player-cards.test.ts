@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { GET } from "@/app/(site)/r/[token]/manifest.webmanifest/route";
+import { GET } from "@/app/(links)/r/[token]/manifest.webmanifest/route";
 import { AnswerDeck, type AnswerCard } from "@/components/answer-deck";
 import { MiniMonth } from "@/components/mini-month";
 import { restoreDeck } from "@/lib/answer-deck-restore";

@@ -20,9 +20,9 @@ vi.mock("@/db", () => ({ getDb: async () => db }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "cookie" }) }) }));
 vi.mock("@/lib/supabase/server", () => ({
+  sessionClaims: async () => ({ sub: auth.id, email: auth.email }),
   supabaseForRequest: async () => ({
     auth: {
-      getClaims: async () => ({ data: { claims: { sub: auth.id, email: auth.email } } }),
       verifyOtp: async () => ({ data: { user: { id: auth.id, email: auth.email } } }),
       signOut: auth.signOut,
     },

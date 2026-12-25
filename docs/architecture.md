@@ -82,7 +82,7 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | --- | --- |
 | Packages | npm, single package, no workspaces |
 | Database | Supabase Postgres in production via the transaction pooler and `pg`, which checks the server's certificate (`src/db/postgres.ts`); previews on a Neon branch; PGlite locally and in tests, apart from `test/postgres.test.ts`, which runs `pg` against a real server. Drizzle schema and migrations; `vercel-build` runs migrations |
-| Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
+| Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Only `src/proxy.ts` refreshes a session, on the pages that need a sign-in; pages opened with a link are in `src/app/(links)` and never do ([ADR 0006](decisions/0006-player-access-links.md)). Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
 | Calendars | A read-only iCalendar snapshot at `/api/calendar/[file]` for each subscription. Clients poll on their own schedules. See [ADR 0009](decisions/0009-calendar-subscriptions.md). |
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
 | Team tabs | Each tab's page is `"use cache: private"` and prefetched by the nav: kept in the captain's browser for up to a minute, never on the server, and checked against the server on every visit. Settings isn't cached, because it's a form of saved values. See `src/lib/tab-cache.ts` |

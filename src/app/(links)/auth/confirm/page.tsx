@@ -29,7 +29,7 @@ async function Confirm({ searchParams }: Pick<PageProps<"/auth/confirm">, "searc
     return (
       <div className="card mx-auto max-w-md">
         <p>This sign-in link looks cut off, so try copying the full URL from your email or request a new one</p>
-        <Link href="/" className="btn mt-3">
+        <Link href="/" prefetch={false} className="btn mt-3">
           Get a new link
         </Link>
       </div>
