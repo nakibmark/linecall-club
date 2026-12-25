@@ -18,5 +18,8 @@ export default defineConfig({
     // ("Check failed: jit_page_->allocations_.erase").
     pool: "forks",
     testTimeout: 30000,
+    // date-fns is hundreds of small files, which took every test file a third
+    // of a second to load. Bundle it once, and keep that in node_modules/.vite.
+    deps: { optimizer: { ssr: { enabled: true, include: ["date-fns", "@date-fns/tz"] } } },
   },
 });
