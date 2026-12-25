@@ -3,12 +3,13 @@ import { asc, eq, sql } from "drizzle-orm";
 import { setClock, wait } from "./captain-alerts";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { broadcast, delivery, spotAlert } from "@/db/schema";
+import { broadcast, delivery, scheduleNotice, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
-import { recordResponse } from "@/lib/availability";
+import { recordResponse, sendAsks } from "@/lib/availability";
 import { BROADCAST_RETRY_MS, saveBroadcast } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
+import { SCHEDULE_NOTICE_QUIET_MS, SCHEDULE_NOTICE_RETRY_MS, updateEvent } from "@/lib/schedule";
 import { CAPTAIN_ALERT_WAIT_MS } from "@/lib/spot-alerts";
 import { ymd } from "@/lib/time";
 
@@ -16,6 +17,7 @@ import { ymd } from "@/lib/time";
 
 let db: DB;
 let teamId: string;
+let seed: Awaited<ReturnType<typeof seedNct>>;
 const getDb = vi.fn(async () => db);
 vi.mock("@/db", () => ({ getDb: () => getDb() }));
 const route = await import("@/app/api/dispatch/route");
@@ -27,15 +29,24 @@ const dispatch = async () => {
   const res = await call(`Bearer ${SECRET}`);
   return [res.status, await res.json()];
 };
-const NONE_FAILED = { spotAlerts: 0, broadcasts: 0 };
-const sent = (kind: "captain-alert" | "broadcast") => db.select().from(delivery).where(eq(delivery.kind, kind));
+const NONE_FAILED = { spotAlerts: 0, broadcasts: 0, scheduleNotices: 0 };
+const sent = (kind: "captain-alert" | "broadcast" | "ask" | "other") => db.select().from(delivery).where(eq(delivery.kind, kind));
 const messages = () => db.select({ title: broadcast.title, status: broadcast.status }).from(broadcast).orderBy(asc(broadcast.scheduledFor));
 /** An announcement to the whole team, for when the captain alert is due unless told otherwise. */
 const schedule = (title: string, inMs = CAPTAIN_ALERT_WAIT_MS) =>
   saveBroadcast(db, teamId, { kind: "announcement", title, body: "Bring water", channels: ["email"], scheduledFor: new Date(Date.now() + inMs) }, { intent: "schedule" });
 
+/** Queue a batched schedule-change notice on another match of the team. */
+async function editLaterMatch(matchIndex = 1, venue = "Eastside Club") {
+  const m = seed.matches[matchIndex];
+  await sendAsks(db, teamId, { matchIds: [m.id], now: new Date() });
+  const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+  await updateEvent(db, teamId, m.id, { kind, stage, title, opponent, homeAway, venue, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status }, { now: new Date() });
+  return m;
+}
+
 /** Takes a table away, so whatever starts by reading it fails, and gives a way to put it back. */
-async function without(table: "spot_alert" | "broadcast") {
+async function without(table: "spot_alert" | "broadcast" | "schedule_notice") {
   await db.execute(sql.raw(`alter table ${table} rename to away`));
   return () => db.execute(sql.raw(`alter table away rename to ${table}`));
 }
@@ -52,7 +63,7 @@ async function dropout(seed: Awaited<ReturnType<typeof seedNct>>) {
 
 beforeEach(async () => {
   db = (await createTestDb()) as DB;
-  const seed = await seedNct(db);
+  seed = await seedNct(db);
   teamId = seed.team.id;
   setClock(seed.matches[0].startsAt.getTime() - 7 * 86400_000);
   await dropout(seed);
@@ -92,31 +103,36 @@ describe("POST /api/dispatch", () => {
   it("does nothing when nothing is due", async () => {
     await schedule("Practice");
     const res = await call(`Bearer ${SECRET}`);
-    expect([res.status, await res.json()]).toEqual([200, { spotAlerts: 0, broadcasts: 0, failed: NONE_FAILED }]);
+    expect([res.status, await res.json()]).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
     expect(res.headers.get("cache-control")).toBe("private, no-store");
     expect([...(await sent("captain-alert")), ...(await sent("broadcast"))]).toEqual([]);
     expect(await db.select().from(spotAlert)).toMatchObject([{ dueAt: expect.any(Date) }]);
     expect(await messages()).toEqual([{ title: "Practice", status: "scheduled" }]);
   });
 
-  it("sends both kinds, each only when it's due", async () => {
+  it("sends all three kinds, each only when it's due", async () => {
     await schedule("Practice", 60_000);
+    await editLaterMatch(1);
     wait(60_000);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, failed: NONE_FAILED }]);
-    wait(CAPTAIN_ALERT_WAIT_MS);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 1, broadcasts: 0, failed: NONE_FAILED }]);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, scheduleNotices: 0, failed: NONE_FAILED }]);
+    wait(SCHEDULE_NOTICE_QUIET_MS - 60_000);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1, failed: NONE_FAILED }]);
+    wait(CAPTAIN_ALERT_WAIT_MS - SCHEDULE_NOTICE_QUIET_MS);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
     expect(await sent("captain-alert")).toHaveLength(1);
     expect(new Set((await sent("broadcast")).map((d) => d.subject))).toEqual(new Set(["Riverbend Aces: Practice"]));
+    expect(await sent("other")).toHaveLength(seed.players.length + 1);
   });
 
   it("sends once for two calls at the same time, and says only how many", async () => {
     await schedule("Practice");
+    await editLaterMatch(1);
     wait(CAPTAIN_ALERT_WAIT_MS);
     const replies = await Promise.all([dispatch(), dispatch()]);
     expect(replies.map(([status]) => status)).toEqual([200, 200]);
-    for (const kind of ["spotAlerts", "broadcasts"]) expect(replies.map(([, body]) => body[kind]).sort()).toEqual([0, 1]);
-    for (const kind of ["captain-alert", "broadcast"] as const) {
+    for (const kind of ["spotAlerts", "broadcasts", "scheduleNotices"]) expect(replies.map(([, body]) => body[kind]).sort()).toEqual([0, 1]);
+    for (const kind of ["captain-alert", "broadcast", "other"] as const) {
       const people = (await sent(kind)).map((d) => d.personId);
       expect(people.length).toBeGreaterThan(0);
       expect(new Set(people).size).toBe(people.length);
@@ -125,7 +141,7 @@ describe("POST /api/dispatch", () => {
 
   it("ignores anything in the request", async () => {
     const res = await call(`Bearer ${SECRET}`, JSON.stringify({ now: "2030-01-01", teamId: "x" }));
-    expect(await res.json()).toEqual({ spotAlerts: 0, broadcasts: 0, failed: NONE_FAILED });
+    expect(await res.json()).toEqual({ spotAlerts: 0, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED });
   });
 
   it("has no other way in", () => {
@@ -139,24 +155,57 @@ describe("when something fails", () => {
     error = vi.spyOn(console, "error").mockImplementation(() => {});
   });
 
-  it("still sends broadcasts, and captain alerts once they work again", async () => {
+  it("still sends broadcasts and schedule notices, and captain alerts once they work again", async () => {
     await schedule("Practice");
+    await editLaterMatch(1);
     wait(CAPTAIN_ALERT_WAIT_MS);
     const putBack = await without("spot_alert");
-    expect(await dispatch()).toEqual([500, { spotAlerts: null, broadcasts: 1, failed: { spotAlerts: null, broadcasts: 0 } }]);
+    expect(await dispatch()).toEqual([500, { spotAlerts: null, broadcasts: 1, scheduleNotices: 1, failed: { spotAlerts: null, broadcasts: 0, scheduleNotices: 0 } }]);
     expect(error).toHaveBeenCalledOnce();
     await putBack();
-    expect(await dispatch()).toEqual([200, { spotAlerts: 1, broadcasts: 0, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
   });
 
   it("still sends captain alerts, and broadcasts once they work again", async () => {
     await schedule("Practice");
     wait(CAPTAIN_ALERT_WAIT_MS);
     const putBack = await without("broadcast");
-    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: null, failed: { spotAlerts: 0, broadcasts: null } }]);
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: null, scheduleNotices: 0, failed: { spotAlerts: 0, broadcasts: null, scheduleNotices: 0 } }]);
     expect(error).toHaveBeenCalledOnce();
     await putBack();
-    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, scheduleNotices: 0, failed: NONE_FAILED }]);
+  });
+
+  it("still sends captain alerts and broadcasts, and schedule notices once they work again", async () => {
+    await schedule("Practice");
+    await editLaterMatch(1);
+    wait(CAPTAIN_ALERT_WAIT_MS);
+    const putBack = await without("schedule_notice");
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 1, scheduleNotices: null, failed: { spotAlerts: 0, broadcasts: 0, scheduleNotices: null } }]);
+    expect(error).toHaveBeenCalledOnce();
+    await putBack();
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1, failed: NONE_FAILED }]);
+  });
+
+  it("carries on with other schedule notices when one fails, and tries that one again after backoff", async () => {
+    const first = await editLaterMatch(1, "North Club");
+    await editLaterMatch(2, "South Club");
+    wait(CAPTAIN_ALERT_WAIT_MS);
+    await db.execute(sql.raw(`
+      create function refuse() returns trigger language plpgsql as $$ begin
+        if new.body like '%North Club%' then raise exception 'refused'; end if;
+        return new;
+      end $$`));
+    await db.execute(sql`create trigger refuse before insert on delivery for each row execute function refuse()`);
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 1, failed: { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1 } }]);
+    expect(error).toHaveBeenCalledOnce();
+    expect(await db.select().from(scheduleNotice)).toMatchObject([{ matchId: first.id, sendAttempts: 1 }]);
+
+    await db.execute(sql`drop function refuse cascade`);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
+    wait(SCHEDULE_NOTICE_RETRY_MS);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1, failed: NONE_FAILED }]);
+    expect(await db.select().from(scheduleNotice)).toEqual([]);
   });
 
   it("carries on with other broadcasts when one fails, and tries that one again", async () => {
@@ -170,15 +219,15 @@ describe("when something fails", () => {
       end $$`));
     await db.execute(sql`create trigger refuse before insert on broadcast_recipient for each row execute function refuse()`);
     // The database keeps the status, so even one failure has to show in it.
-    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 1, failed: { spotAlerts: 0, broadcasts: 1 } }]);
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 1, scheduleNotices: 0, failed: { spotAlerts: 0, broadcasts: 1, scheduleNotices: 0 } }]);
     expect(error).toHaveBeenCalledOnce();
     // Not left as "sending", which nothing picks up and a captain can't change.
     expect(await messages()).toEqual([{ title: "Practice", status: "scheduled" }, { title: "Dinner", status: "sent" }]);
 
     await db.execute(sql`drop function refuse cascade`);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
     wait(BROADCAST_RETRY_MS);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, scheduleNotices: 0, failed: NONE_FAILED }]);
     expect(await messages()).toEqual([{ title: "Practice", status: "sent" }, { title: "Dinner", status: "sent" }]);
     const each = (await sent("broadcast")).map((d) => `${d.personId} ${d.subject}`);
     expect(new Set(each).size).toBe(each.length);
@@ -195,12 +244,12 @@ describe("when something fails", () => {
         return new;
       end $$`));
     await db.execute(sql`create trigger refuse before update on spot_alert for each row execute function refuse()`);
-    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 1, failed: { spotAlerts: 1, broadcasts: 0 } }]);
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 1, scheduleNotices: 0, failed: { spotAlerts: 1, broadcasts: 0, scheduleNotices: 0 } }]);
     expect(error).toHaveBeenCalledOnce();
     expect(await sent("captain-alert")).toMatchObject([{ teamId: other.team.id }]);
 
     await db.execute(sql`drop function refuse cascade`);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 1, broadcasts: 0, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
     expect((await sent("captain-alert")).map((d) => d.teamId).sort()).toEqual([teamId, other.team.id].sort());
   });
 
@@ -214,12 +263,12 @@ describe("when something fails", () => {
         return new;
       end $$`));
     await db.execute(sql`create trigger refuse before update on broadcast for each row execute function refuse()`);
-    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 0, failed: { spotAlerts: 0, broadcasts: 1 } }]);
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 0, failed: { spotAlerts: 0, broadcasts: 1, scheduleNotices: 0 } }]);
     const before = await sent("broadcast");
     expect(before.length).toBeGreaterThan(0);
     await db.execute(sql`drop function refuse cascade`);
     wait(BROADCAST_RETRY_MS);
-    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, failed: NONE_FAILED }]);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, scheduleNotices: 0, failed: NONE_FAILED }]);
     expect(await sent("broadcast")).toHaveLength(before.length);
     expect(await messages()).toEqual([{ title: "Practice", status: "sent" }]);
   });

@@ -7,15 +7,21 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { setClock, wait } from "./captain-alerts";
 import type { DB } from "@/db";
 import { createPostgresDb, openTogether } from "@/db/postgres";
-import { broadcast, broadcastRecipient, delivery, membership, person, responseToken, spotAlert } from "@/db/schema";
+import { broadcast, broadcastRecipient, delivery, membership, person, responseToken, scheduleNotice, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { linkAuthUser } from "@/lib/auth-link";
-import { recordResponse } from "@/lib/availability";
+import { recordResponse, sendAsks } from "@/lib/availability";
 import { answerBroadcast, sendDueBroadcasts } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
 import { saveMember } from "@/lib/people";
-import { deleteEvent, EVENT_HAS_HISTORY } from "@/lib/schedule";
+import {
+  deleteEvent,
+  EVENT_HAS_HISTORY,
+  SCHEDULE_NOTICE_QUIET_MS,
+  sendDueScheduleNotices,
+  updateEvent,
+} from "@/lib/schedule";
 import { CAPTAIN_ALERT_WAIT_MS, noteSpotChange, sendDueSpotAlerts } from "@/lib/spot-alerts";
 import { ymd } from "@/lib/time";
 import { hashToken } from "@/lib/tokens";
@@ -233,6 +239,30 @@ describe.skipIf(!server)("Postgres through pg", () => {
     expect(new Set(sent.map((d) => d.subject)).size).toBe(titles.length);
     expect(new Set(each).size).toBe(each.length);
     expect(await db.select().from(broadcast).where(eq(broadcast.status, "sent"))).toHaveLength(titles.length);
+    expect(warnings).toEqual([]);
+  });
+
+  it("sends each due schedule notice once when dispatch runs overlap", async () => {
+    const m = seed.matches[4];
+    const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    await sendAsks(app, seed.team.id, { matchIds: [m.id], now: new Date(t0.getTime() - 3600_000) });
+    const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+    await updateEvent(
+      app,
+      seed.team.id,
+      m.id,
+      { kind, stage, title, opponent, homeAway, venue: "Postgres Club", notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status },
+      { now: t0 },
+    );
+    const dueAt = new Date(t0.getTime() + SCHEDULE_NOTICE_QUIET_MS);
+    const before = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).length;
+    const runs = await Promise.all([1, 2, 3].map(() => sendDueScheduleNotices(app, dueAt)));
+    expect(runs.map((r) => r.sent).sort()).toEqual([0, 0, 1]);
+    expect(runs.every((r) => r.failed === 0)).toBe(true);
+    const sent = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).slice(before);
+    expect(sent).toHaveLength(seed.players.length + 1);
+    expect(new Set(sent.map((d) => d.personId)).size).toBe(seed.players.length + 1);
+    expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
     expect(warnings).toEqual([]);
   });
 

@@ -8,7 +8,15 @@ import { recordResponse, runScheduled, sendAsks } from "@/lib/availability";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
 import { suggestLineup } from "@/lib/lineup";
 import { saveLineResults } from "@/lib/results";
-import { deleteEvent, eventVersion, STALE_EVENT_ERROR, updateEvent, type EventUpdateInput } from "@/lib/schedule";
+import {
+  deleteEvent,
+  eventVersion,
+  SCHEDULE_NOTICE_QUIET_MS,
+  sendDueScheduleNotices,
+  STALE_EVENT_ERROR,
+  updateEvent,
+  type EventUpdateInput,
+} from "@/lib/schedule";
 import { toLocalInput, ymd } from "@/lib/time";
 import { deleteMatchAction, updateMatchAction } from "@/app/actions";
 
@@ -181,7 +189,8 @@ describe("saving an event someone else has changed", () => {
     const loser = rA.ok ? rB : rA;
     expect(loser).toEqual({ ok: false, stale: true, error: STALE_EVENT_ERROR });
 
-    // Exactly one batch of 14 reschedule notifications was sent.
+    // Exactly one pending reschedule notice was queued, sending one batch of 14 notifications when due.
+    expect(await sendDueScheduleNotices(db, new Date(now.getTime() + SCHEDULE_NOTICE_QUIET_MS))).toEqual({ sent: 1, failed: 0 });
     expect((await db.select().from(delivery)).length - beforeDeliveries).toBe(14);
   });
 

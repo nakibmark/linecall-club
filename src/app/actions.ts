@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { refresh, revalidatePath } from "next/cache";
+import { format } from "date-fns";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
@@ -74,11 +75,11 @@ import {
   type BroadcastPreview,
 } from "@/lib/broadcast";
 import { normalizePhone, parseRoster, parseSchedule, playerRating } from "@/lib/parse";
-import { fromLocalInput, sendWhen, shortWhen, toLocalInput, ymd } from "@/lib/time";
+import { fromLocalInput, inTz, sendWhen, shortWhen, toLocalInput, ymd } from "@/lib/time";
 import { defaultEventEnd, eventName, eventTimesError } from "@/lib/events";
 import { eventOnTeam, personOnTeam } from "@/lib/guards";
 import { saveLineResults } from "@/lib/results";
-import { deleteEvent, updateEvent } from "@/lib/schedule";
+import { deleteEvent, sendScheduleNoticeNow, updateEvent } from "@/lib/schedule";
 import { hasPlaceholderName, importRoster, saveMember, setOwnName } from "@/lib/people";
 import { NTRP_LEVELS } from "@/lib/usta";
 import { playStyleInput } from "@/lib/play-style";
@@ -432,15 +433,32 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
     return { error: r.error };
   }
   revalidatePath(`/teams/${teamId}`, "layout");
+  if (r.reverted) return { message: "Saved, and nobody needs a message because it’s back to what they were told" };
+  if (r.pending) {
+    if (!r.pending.recipients) return { message: "Saved, and no reachable players need a message" };
+    const who = r.pending.recipients === 1 ? "1 player" : `${r.pending.recipients} players`;
+    return { message: `Saved, and ${who} will hear about it around ${format(inTz(r.pending.dueAt, t.timezone), "h:mm a")}` };
+  }
   const summary = deliverySummary(r.outcomes);
-  if (!summary) return { message: "Saved." };
+  if (!summary) return { message: "Saved" };
   const label =
     r.change === "cancelled"
-      ? "Cancellation notices"
+      ? "cancellation notices"
       : r.change === "rescheduled" || r.change === "reopened"
-        ? "Reschedule notices"
-        : "Update notices";
-  return { message: `Saved. ${label}: ${summary}.` };
+        ? "reschedule notices"
+        : "update notices";
+  return { message: `Saved, and ${label} went out: ${summary}` };
+}
+
+export async function sendScheduleNoticeNowAction(_: FormState, fd: FormData): Promise<FormState> {
+  const teamId = str(fd, "teamId");
+  await requireCaptain(teamId);
+  const db = await getDb();
+  const r = await sendScheduleNoticeNow(db, teamId, str(fd, "matchId"));
+  revalidatePath(`/teams/${teamId}`, "layout");
+  if (r.failed) return { error: "Couldn’t deliver the schedule update — try again in a moment" };
+  const summary = deliverySummary(r.outcomes);
+  return { message: summary ? `Schedule update went out: ${summary}` : "Nothing waiting to send" };
 }
 
 /** Shared fields of the add/edit event forms. */
@@ -980,7 +998,7 @@ export async function runSchedulerAction(): Promise<FormState> {
   const r = await runScheduled(db, new Date(), { ignoreSendWindow: true });
   revalidatePath("/", "layout");
   return {
-    message: `Scheduler ran: ${r.askMessages} ask message(s), ${r.reminders} reminder(s), ${r.captainAlerts + r.spotAlerts} captain alert(s).`,
+    message: `Scheduler ran: ${r.askMessages} ask message(s), ${r.reminders} reminder(s), ${r.captainAlerts + r.spotAlerts} captain alert(s), ${r.scheduleNotices} schedule update(s)`,
   };
 }
 

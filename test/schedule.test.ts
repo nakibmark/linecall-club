@@ -30,7 +30,14 @@ import {
 import { saveBroadcast, sendDueBroadcasts } from "@/lib/broadcast";
 import { loadMatchContext, publishLineup, saveLineup } from "@/lib/lineup-service";
 import { suggestLineup } from "@/lib/lineup";
-import { deleteEvent, EVENT_HAS_HISTORY, updateEvent, type EventUpdateInput } from "@/lib/schedule";
+import {
+  deleteEvent,
+  EVENT_HAS_HISTORY,
+  SCHEDULE_NOTICE_QUIET_MS,
+  sendDueScheduleNotices,
+  updateEvent,
+  type EventUpdateInput,
+} from "@/lib/schedule";
 import { ymd } from "@/lib/time";
 
 const HOUR = 3600_000;
@@ -163,8 +170,9 @@ describe("schedule changes and cancellations", () => {
     expect(recipientIds.has(inactivePlayer.id)).toBe(false);
     expect(cancelDeliveries.find((d) => d.personId === dan.id)?.body).toMatch(/cancelled/i);
 
-    // Pending availability requests are removed, so reminders never fire.
-    expect(await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id))).toHaveLength(0);
+    // Availability requests are preserved on cancel so unanswered players aren't lost
+    // if the event reopens, while sendReminders still skips cancelled events.
+    expect(await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id))).toHaveLength(14);
     const rem = await sendReminders(db, a.team.id, new Date(askAt.getTime() + 5 * DAY));
     expect(rem.messages).toBe(0);
 
@@ -216,10 +224,12 @@ describe("schedule changes and cancellations", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.change).toBe("rescheduled");
-    // All 14 members (including Tom who previously said No) get notified.
-    expect(res.notified).toBe(14);
+    expect(res.pending).toMatchObject({ recipients: 14 });
+    expect(await sendDueScheduleNotices(db, new Date(moveAt.getTime() + SCHEDULE_NOTICE_QUIET_MS))).toEqual({ sent: 1, failed: 0 });
 
     const notices = (await db.select().from(delivery)).slice(beforeDeliveries);
+    // All 14 members (including Tom who previously said No) get notified.
+    expect(notices).toHaveLength(14);
     const tomMsg = notices.find((d) => d.personId === tom.id)!;
     expect(tomMsg.body).toMatch(/moved from/i);
     const danMsg = notices.find((d) => d.personId === dan.id)!;
@@ -275,13 +285,16 @@ describe("schedule changes and cancellations", () => {
     if (!res.ok) return;
     expect(res.change).toBe("rescheduled");
 
-    // Old lineup token is revoked; S1's confirmation reset to pending; S2 stays declined.
+    // Old lineup token is revoked and S1's confirmation reset immediately on save,
+    // even before the 4-minute batched reschedule notice goes out; S2 stays declined.
     expect(await resolveToken(db, oldToken, moveAt)).toBeNull();
     const slotRows = await db.select().from(lineupSlot);
     expect(slotRows.find((s) => s.personId === s1.id)?.confirmation).toBe("pending");
     expect(slotRows.find((s) => s.personId === s2.id)?.confirmation).toBe("declined");
 
-    // S1 received a lineup reschedule message and can reply Y to re-confirm.
+    // Once the quiet window passes, S1 receives a lineup reschedule message and can reply Y to re-confirm.
+    const sendAt = new Date(moveAt.getTime() + SCHEDULE_NOTICE_QUIET_MS);
+    expect(await sendDueScheduleNotices(db, sendAt)).toEqual({ sent: 1, failed: 0 });
     const [newLineupMsg] = await db
       .select()
       .from(delivery)
@@ -289,7 +302,7 @@ describe("schedule changes and cancellations", () => {
       .orderBy(desc(delivery.createdAt))
       .limit(1);
     expect(newLineupMsg.body).toMatch(/moved from.*re-confirm/i);
-    const confirmReply = await handleInboundSms(db, s1.phone!, "Y", new Date(moveAt.getTime() + HOUR));
+    const confirmReply = await handleInboundSms(db, s1.phone!, "Y", new Date(sendAt.getTime() + HOUR));
     expect(confirmReply).toMatch(/^Confirmed: S1/);
     const [reconfirmed] = await db.select().from(lineupSlot).where(eq(lineupSlot.personId, s1.id));
     expect(reconfirmed.confirmation).toBe("confirmed");
@@ -349,19 +362,22 @@ describe("schedule changes and cancellations", () => {
     await recordResponse(db, { matchId: m.id, personId: tom.id, response: "no", source: "web" });
 
     const beforeDeliveries = (await db.select().from(delivery)).length;
+    const editAt = new Date(askAt.getTime() + HOUR);
     const res = await updateEvent(
       db,
       a.team.id,
       m.id,
       inputFrom(m, { venue: "Eastside Indoor Club", homeAway: "away" }),
-      { now: new Date(askAt.getTime() + HOUR) },
+      { now: editAt },
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.change).toBe("location");
-    expect(res.notified).toBe(13); // all 14 except Tom (answered no)
+    expect(res.pending).toMatchObject({ recipients: 13 }); // all 14 except Tom (answered no)
+    expect(await sendDueScheduleNotices(db, new Date(editAt.getTime() + SCHEDULE_NOTICE_QUIET_MS))).toEqual({ sent: 1, failed: 0 });
 
     const notices = (await db.select().from(delivery)).slice(beforeDeliveries);
+    expect(notices).toHaveLength(13);
     expect(notices.some((d) => d.personId === tom.id)).toBe(false);
     expect(notices.find((d) => d.personId === dan.id)?.body).toContain("Eastside Indoor Club");
 
@@ -376,6 +392,7 @@ describe("schedule changes and cancellations", () => {
 
     // Move by 1 day, 4 days after the original ask (when old reminder would have been due).
     const moveAt = new Date(askAt.getTime() + 4 * DAY);
+    const beforeMove = (await db.select().from(delivery)).length;
     const res = await updateEvent(
       db,
       a.team.id,
@@ -385,13 +402,16 @@ describe("schedule changes and cancellations", () => {
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.notified).toBe(14);
+    expect(res.pending).toMatchObject({ recipients: 14 });
+    const sendAt = new Date(moveAt.getTime() + SCHEDULE_NOTICE_QUIET_MS);
+    expect(await sendDueScheduleNotices(db, sendAt)).toEqual({ sent: 1, failed: 0 });
+    expect((await db.select().from(delivery)).length - beforeMove).toBe(14);
 
     // Next ask run immediately after should not double-ask anyone.
-    const nextAsk = await sendAsks(db, a.team.id, { now: new Date(moveAt.getTime() + HOUR), matchIds: [m.id] });
+    const nextAsk = await sendAsks(db, a.team.id, { now: new Date(sendAt.getTime() + HOUR), matchIds: [m.id] });
     expect(nextAsk).toEqual({ asked: 0, messages: 0 });
     // Reminder immediately after reschedule should be suppressed (fresh 20h+ clock).
-    const immediateRem = await sendReminders(db, a.team.id, new Date(moveAt.getTime() + HOUR));
+    const immediateRem = await sendReminders(db, a.team.id, new Date(sendAt.getTime() + HOUR));
     expect(immediateRem.messages).toBe(0);
   });
 
@@ -512,7 +532,8 @@ describe("schedule changes and cancellations", () => {
     const res = await updateEvent(db, a.team.id, ev.id, inputFrom(ev, { startsAt: afterDst }), { now });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    expect(res.notified).toBe(1);
+    expect(res.pending).toMatchObject({ recipients: 1 });
+    expect(await sendDueScheduleNotices(db, new Date(now.getTime() + SCHEDULE_NOTICE_QUIET_MS))).toEqual({ sent: 1, failed: 0 });
 
     const [msg] = await db.select().from(delivery).where(eq(delivery.personId, a.players[0].id));
     expect(msg.body).toContain("Sat 3/13 6:00pm");

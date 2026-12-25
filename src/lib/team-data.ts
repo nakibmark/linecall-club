@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { and, asc, eq, getTableColumns, gt, gte, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { availability, availabilityRequest, lineup, lineupSlot, match, membership, person } from "@/db/schema";
+import { availability, availabilityRequest, lineup, lineupSlot, match, membership, person, scheduleNotice } from "@/db/schema";
 import { captainOf } from "./auth";
 import { loadSeason } from "./season";
 
@@ -78,3 +78,9 @@ export async function getAnswersAndAsks(teamId: string, after?: Date) {
   ]);
   return { answers, asks };
 }
+
+/** Pending schedule-change notices waiting to go out for this team. */
+export const getPendingScheduleNotices = cache(async (teamId: string) => {
+  const db = await getDb();
+  return db.select().from(scheduleNotice).where(eq(scheduleNotice.teamId, teamId));
+});

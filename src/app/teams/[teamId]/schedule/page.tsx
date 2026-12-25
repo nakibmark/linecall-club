@@ -7,12 +7,12 @@ import { notFound } from "next/navigation";
 import { addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, startOfWeek, addDays } from "date-fns";
 import { TZDate } from "@date-fns/tz";
 import { CalendarDays, ChevronLeft, ChevronRight, List, SlidersHorizontal } from "lucide-react";
-import type { EventKind, Match } from "@/db/schema";
-import { getAnswersAndAsks, getRoster, getSeason, getTeam } from "@/lib/team-data";
+import type { EventKind, Match, ScheduleNotice } from "@/db/schema";
+import { getAnswersAndAsks, getPendingScheduleNotices, getRoster, getSeason, getTeam } from "@/lib/team-data";
 import { teamStats } from "@/lib/stats";
 import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
-import { eventVersion } from "@/lib/schedule";
+import { eventVersion, gaveUpScheduleNotice, MAX_SCHEDULE_NOTICE_ATTEMPTS } from "@/lib/schedule";
 import { STAGE_LABEL } from "@/lib/championship-rules";
 import { countAnswers, scoreAction } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
@@ -20,7 +20,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { EmptyState, PageHeader, Segmented, Tabs, cn } from "@/components/kit";
 import { FilterForm } from "@/components/filter-form";
 import { Menu } from "@/components/menu";
-import { addScheduleAction, deleteMatchAction } from "@/app/actions";
+import { addScheduleAction, deleteMatchAction, sendScheduleNoticeNowAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
 import { openFromPrefetch } from "@/lib/tab-cache";
@@ -55,10 +55,11 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const now = new Date();
   const view = sp.view === "calendar" ? "calendar" : "list";
   const db = await getDb();
-  const [t, members, season, data, links] = await Promise.all([
+  const [t, members, season, data, pendingNotices, links] = await Promise.all([
     getTeam(teamId), getRoster(teamId), getSeason(teamId),
     // The calendar shows names and times only, so it doesn't need the answers.
     view === "list" ? getAnswersAndAsks(teamId) : { answers: [], asks: [] },
+    view === "list" ? getPendingScheduleNotices(teamId) : [],
     subscriptions(db, { captainId: captain.id, teamId }),
   ]);
   if (!t) notFound();
@@ -91,6 +92,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const answers = Map.groupBy(data.answers, (a) => a.matchId);
   const asked = new Set(data.asks.map((a) => a.matchId));
   const lineups = new Map(season.lineups.map((l) => [l.matchId, l]));
+  const notices = new Map(pendingNotices.map((n) => [n.matchId, n]));
   const filled = Map.groupBy(season.slots.filter((slot) => slot.confirmation !== "declined"), (s) => s.lineupId);
   const base = `/teams/${teamId}/schedule`;
   const href = (o: Record<string, string | undefined>) => {
@@ -210,8 +212,9 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         <ul className="@container border-t border-line">
           {filtered.map((e) => {
             const lineup = lineups.get(e.id);
+            const pendingNotice = e.status !== "played" && e.startsAt > now ? notices.get(e.id) : undefined;
             return (
-              <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={countAnswers(rosterIds, answers.get(e.id) ?? [])} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={lineup} scoreLabel={scores.get(e.id)} filled={(lineup && filled.get(lineup.id)?.length) ?? 0} now={now} asked={asked.has(e.id)} hasAnswers={answers.has(e.id)} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
+              <EventRow key={e.id} e={e} teamId={teamId} tz={tz} c={countAnswers(rosterIds, answers.get(e.id) ?? [])} rosterSize={rosterIds.length} needed={totalSlots(fmt)} lineup={lineup} scoreLabel={scores.get(e.id)} filled={(lineup && filled.get(lineup.id)?.length) ?? 0} now={now} asked={asked.has(e.id)} hasAnswers={answers.has(e.id)} pendingNotice={pendingNotice} editing={editing === e.id} editHref={href({ edit: e.id }) + `#e-${e.id}`} closeHref={href({}) + `#e-${e.id}`} />
             );
           })}
         </ul>
@@ -238,6 +241,7 @@ function EventRow({
   now,
   asked,
   hasAnswers,
+  pendingNotice,
   editing,
   editHref,
   closeHref,
@@ -255,6 +259,7 @@ function EventRow({
   now: Date;
   asked: boolean;
   hasAnswers: boolean;
+  pendingNotice?: ScheduleNotice;
   editing: boolean;
   editHref: string;
   closeHref: string;
@@ -351,6 +356,22 @@ function EventRow({
           </div>
         </div>
       </div>
+      {pendingNotice && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 pl-15 text-xs @min-[55rem]:pl-19">
+          <span className={cn(pendingNotice.sendAttempts > 0 ? "text-no" : "text-muted")}>
+            {gaveUpScheduleNotice(pendingNotice)
+              ? `Couldn’t send schedule update after ${MAX_SCHEDULE_NOTICE_ATTEMPTS} tries`
+              : pendingNotice.sendAttempts > 0 && pendingNotice.retryAfter
+                ? `Couldn’t send schedule update yet — retrying around ${format(inTz(pendingNotice.retryAfter, tz), "h:mm a")}`
+                : `Schedule update goes out around ${format(inTz(pendingNotice.dueAt, tz), "h:mm a")}`}
+          </span>
+          <ActionForm action={sendScheduleNoticeNowAction} lockWhilePending className="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="teamId" value={teamId} />
+            <input type="hidden" name="matchId" value={e.id} />
+            <SubmitButton className="btn btn-sm">Send now</SubmitButton>
+          </ActionForm>
+        </div>
+      )}
       {editing && (
         <div className="group-box mb-4 py-4">
           <EventEditForm

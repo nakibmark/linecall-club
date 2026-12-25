@@ -3,9 +3,10 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { broadcast, spotAlert } from "@/db/schema";
+import { broadcast, scheduleNotice, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { MAX_BROADCAST_ATTEMPTS } from "@/lib/broadcast";
+import { MAX_SCHEDULE_NOTICE_ATTEMPTS } from "@/lib/schedule";
 
 // The script that sets up the production database's own job. PGlite has none
 // of Supabase's extensions, so these stand in for the few parts it uses, and
@@ -132,6 +133,50 @@ describe("scripts/supabase-cron.sql", () => {
     expect(plan).toMatch(/Index Cond: \(COALESCE\(retry_after, scheduled_for\) <= now\(\)\)/);
   });
 
+  it("calls the app only while a schedule notice is due, respects backoff, and stops at the retry cap", async () => {
+    const run = await theJob();
+    const seed = await seedNct(db as DB);
+    const m = seed.matches[0];
+    const now = Date.now();
+    const past = new Date(now - 60_000);
+    const snapshot = {
+      teamId: seed.team.id,
+      matchId: m.id,
+      startsAt: m.startsAt,
+      endsAt: m.endsAt,
+      venue: m.venue,
+      homeAway: m.homeAway,
+      kind: m.kind,
+      title: m.title,
+      opponent: m.opponent,
+      status: m.status,
+    };
+    await db.insert(scheduleNotice).values({
+      ...snapshot,
+      firstChangedAt: new Date(now),
+      lastChangedAt: new Date(now),
+      dueAt: new Date(now + 240_000),
+    });
+    expect(await run()).toBe(0);
+    await db.update(scheduleNotice).set({ firstChangedAt: new Date(now - 300_000), lastChangedAt: new Date(now - 300_000), dueAt: past });
+    expect(await run()).toBe(1);
+    await db.update(scheduleNotice).set({ sendAttempts: 1, retryAfter: new Date(now + 120_000) });
+    expect(await run()).toBe(1);
+    await db.update(scheduleNotice).set({ sendAttempts: MAX_SCHEDULE_NOTICE_ATTEMPTS - 1, retryAfter: past });
+    expect(await run()).toBe(2);
+    await db.update(scheduleNotice).set({ sendAttempts: MAX_SCHEDULE_NOTICE_ATTEMPTS, retryAfter: past });
+    expect(await run()).toBe(2);
+  });
+
+  it("looks for due schedule notices with the partial expression index made for it", async () => {
+    await db.$client.exec(script);
+    const condition = (await command("dispatch-due")).match(/exists \((select from public\.schedule_notice .*)\)$/m)![1];
+    await db.$client.exec("set enable_seqscan = off");
+    const plan = (await rows<{ "QUERY PLAN": string }>(`explain ${condition}`)).map((r) => r["QUERY PLAN"]).join("\n");
+    expect(plan).toContain("schedule_notice_due");
+    expect(plan).toMatch(/Index Cond: \(COALESCE\(retry_after, due_at\) <= now\(\)\)/);
+  });
+
   it("sends the secret it keeps in Vault, and never writes it into the job", async () => {
     await db.$client.exec(script);
     const [{ secret }] = await rows<{ secret: string }>("select secret from vault.secrets where name = 'dispatch_secret'");
@@ -164,12 +209,13 @@ describe("scripts/supabase-cron.sql", () => {
 
   it("gives the browser-facing roles nothing, and says so", async () => {
     const report = (await db.$client.exec(script)).at(-1)!.rows;
-    const nothing = { cron: false, vault: false, net: false, spot_alert: false, broadcast: false };
+    const nothing = { cron: false, vault: false, net: false, spot_alert: false, broadcast: false, schedule_notice: false };
     expect(report).toEqual([{ role: "anon", ...nothing }, { role: "authenticated", ...nothing }]);
   });
 
   it.each([
     "drop table spot_alert",
+    "drop table schedule_notice",
     "alter table broadcast drop column send_attempts",
     "alter table broadcast drop column retry_after",
   ])("stops before changing anything when the app hasn't been deployed: %s", async (missing) => {

@@ -23,6 +23,7 @@ import { composeEmail } from "./messaging/email";
 import { appUrl, notifyAll, type Notice } from "./messaging/notify";
 import { hashToken } from "./tokens";
 import type { Outcome } from "./messaging/outcomes";
+import { claimScheduleNoticeInTx, deliverClaimedScheduleNotice } from "./schedule";
 import { shortWhen, ymd } from "./time";
 
 export { loadMatchContext };
@@ -352,11 +353,22 @@ export async function publishLineup(
         .insert(lineupNotice)
         .values(Array.from(kinds, ([personId, kind]) => ({ lineupId: l.id, version: next, personId, kind })));
     }
+    // If a schedule edit is waiting to go out for this match, claim it now and
+    // skip players who are already getting this lineup email so nobody gets two
+    // emails a second apart; players not in this publish (e.g. No responders on
+    // a first publish, or unchanged/unassigned players on a republish) still
+    // hear about the schedule change.
+    const flushedSchedule = await claimScheduleNoticeInTx(tx, current.team, current.match, {
+      now,
+      onlyIfDue: false,
+      excludePersonIds: new Set(kinds.keys()),
+    });
     return {
       ok: true as const,
       version: next,
       revision: l.revision,
       warnings: issues.filter((i) => i.level === "warning"),
+      flushedSchedule,
     };
   });
 
@@ -364,6 +376,11 @@ export async function publishLineup(
     return { ok: false as const, conflict: committed.conflict, errors: committed.errors, openings: committed.openings };
   }
   const result = await sendLineupNotices(db, matchId, committed.version, "queued");
+  if (committed.flushedSchedule) {
+    await deliverClaimedScheduleNotice(db, committed.flushedSchedule, now, { retryOnFailure: false }).catch((error) =>
+      console.error("Couldn't send remaining schedule notices after lineup publish", matchId, error),
+    );
+  }
   return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
 }
 

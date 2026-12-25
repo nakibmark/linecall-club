@@ -1,5 +1,6 @@
 -- Makes the production database call the app every minute that something is due
--- to go out: a captain alert about lineup spots, or a scheduled broadcast.
+-- to go out: a captain alert about lineup spots, a scheduled broadcast, or a
+-- batched schedule-change notice.
 -- Paste all of it into the Supabase SQL Editor and run it there. It can be run
 -- again at any time, and changes nothing that is already in place.
 -- Read docs/dispatch.md first.
@@ -10,11 +11,13 @@
 
 do $$
 begin
-  if to_regclass('public.spot_alert') is null or (
+  if to_regclass('public.spot_alert') is null
+     or to_regclass('public.schedule_notice') is null
+     or (
     select count(*) from information_schema.columns
     where table_schema = 'public' and table_name = 'broadcast' and column_name in ('send_attempts', 'retry_after')
   ) < 2 then
-    raise exception 'Deploy the app first: the job reads public.spot_alert and columns of public.broadcast that its migrations add.';
+    raise exception 'Deploy the app first: the job reads public.spot_alert, public.schedule_notice and columns of public.broadcast that its migrations add.';
   end if;
 end $$;
 
@@ -68,8 +71,9 @@ end $$;
 -- A job with the same name is replaced. The request goes out only when a row is
 -- due, and if it fails the row is still due a minute later. The app claims rows
 -- before it sends, so a call that times out here can't cause a second message.
--- A broadcast that keeps failing waits longer each time, and after 8 tries
--- (MAX_BROADCAST_ATTEMPTS in the app) it's left for the captain.
+-- A broadcast or schedule update that keeps failing waits longer each time, and
+-- after 8 tries (MAX_BROADCAST_ATTEMPTS / MAX_SCHEDULE_NOTICE_ATTEMPTS in the
+-- app) it's left for the captain.
 -- Anything new that has to go out on time gets a line in the "where" below.
 select cron.schedule('dispatch-due', '* * * * *', $job$
   select net.http_post(
@@ -82,6 +86,7 @@ select cron.schedule('dispatch-due', '* * * * *', $job$
   )
   where exists (select from public.spot_alert where due_at <= now())
      or exists (select from public.broadcast where status = 'scheduled' and send_attempts < 8 and coalesce(retry_after, scheduled_for) <= now())
+     or exists (select from public.schedule_notice where send_attempts < 8 and coalesce(retry_after, due_at) <= now())
 $job$);
 
 -- pg_cron keeps a row for every run, forever. Keep a week.
@@ -95,5 +100,6 @@ select role,
   has_schema_privilege(role, 'vault', 'usage') as vault,
   has_schema_privilege(role, 'net', 'usage') as net,
   has_table_privilege(role, 'public.spot_alert', 'select') as spot_alert,
-  has_table_privilege(role, 'public.broadcast', 'select') as broadcast
+  has_table_privilege(role, 'public.broadcast', 'select') as broadcast,
+  has_table_privilege(role, 'public.schedule_notice', 'select') as schedule_notice
 from unnest(array['anon', 'authenticated']) as role;

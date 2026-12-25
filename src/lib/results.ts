@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { DB } from "@/db";
-import { lineResult, lineup, match, team, type LineCompletion } from "@/db/schema";
+import { lineResult, lineup, match, scheduleNotice, team, type LineCompletion } from "@/db/schema";
 import { lineCompletionSchema } from "./eligibility";
 import { getFormat } from "./usta";
 
@@ -51,6 +51,7 @@ export async function saveLineResults(db: DB, teamId: string, matchId: string, e
   });
   const saved = rows.length;
   await db.transaction(async (tx) => {
+    await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
     if (cleared.length) await tx.delete(lineResult).where(and(eq(lineResult.matchId, matchId), inArray(lineResult.line, cleared)));
     if (rows.length) {
       await tx.insert(lineResult).values(rows).onConflictDoUpdate({
@@ -64,7 +65,10 @@ export async function saveLineResults(db: DB, teamId: string, matchId: string, e
         },
       });
     }
-    if (saved && found.match.status === "scheduled") await tx.update(match).set({ status: "played" }).where(eq(match.id, matchId));
+    if (saved && found.match.status === "scheduled") {
+      await tx.update(match).set({ status: "played" }).where(eq(match.id, matchId));
+      await tx.delete(scheduleNotice).where(eq(scheduleNotice.matchId, matchId));
+    }
   });
   return { ok: true as const, saved };
 }

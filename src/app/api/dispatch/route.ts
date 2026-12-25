@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { getDb } from "@/db";
 import { sendDueBroadcasts } from "@/lib/broadcast";
+import { sendDueScheduleNotices } from "@/lib/schedule";
 import { sendDueSpotAlerts } from "@/lib/spot-alerts";
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
@@ -17,10 +18,10 @@ async function attempt(what: string, send: () => Promise<{ sent: number; failed:
 
 /**
  * Sends whatever has to go out on time: captains' messages about lineup spots,
- * and scheduled broadcasts. A job in the production database calls this every
- * minute that something is due (docs/dispatch.md). It takes no input, so a
- * caller can't choose what is sent or to whom, and calling it early or twice
- * sends nothing.
+ * scheduled broadcasts, and batched schedule-change notices. A job in the
+ * production database calls this every minute that something is due
+ * (docs/dispatch.md). It takes no input, so a caller can't choose what is sent
+ * or to whom, and calling it early or twice sends nothing.
  *
  * The job's secret is its own, not CRON_SECRET: Postgres keeps it in Vault and
  * writes it to a request queue, and there it should open only this.
@@ -35,8 +36,12 @@ export async function POST(req: Request) {
   const db = await getDb();
   const spotAlerts = await attempt("captain alerts", () => sendDueSpotAlerts(db));
   const broadcasts = await attempt("broadcasts", () => sendDueBroadcasts(db));
-  const failed = { spotAlerts: spotAlerts.failed, broadcasts: broadcasts.failed };
+  const scheduleNotices = await attempt("schedule updates", () => sendDueScheduleNotices(db));
+  const failed = { spotAlerts: spotAlerts.failed, broadcasts: broadcasts.failed, scheduleNotices: scheduleNotices.failed };
   // The database keeps the status and this answer, so a failure shows up there too.
-  const ok = failed.spotAlerts === 0 && failed.broadcasts === 0;
-  return Response.json({ spotAlerts: spotAlerts.sent, broadcasts: broadcasts.sent, failed }, { status: ok ? 200 : 500, headers });
+  const ok = failed.spotAlerts === 0 && failed.broadcasts === 0 && failed.scheduleNotices === 0;
+  return Response.json(
+    { spotAlerts: spotAlerts.sent, broadcasts: broadcasts.sent, scheduleNotices: scheduleNotices.sent, failed },
+    { status: ok ? 200 : 500, headers },
+  );
 }
