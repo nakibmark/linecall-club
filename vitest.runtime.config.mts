@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 import base from "./vitest.config.mjs";
 
@@ -16,6 +17,9 @@ export default defineConfig({
     globalSetup: base.test?.globalSetup,
     testTimeout: 60000,
     hookTimeout: 60000,
+    // Each file runs a browser and a server of its own, so one for every core
+    // (what Vitest does) has them all waiting for each other.
+    maxWorkers: Math.max(3, Math.floor(availableParallelism() * 0.6)),
     // Safari can only be driven by one test file at a time.
     fileParallelism: process.env.BROWSER !== "safari",
   },
