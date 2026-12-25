@@ -5,6 +5,7 @@ import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { broadcast, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
+import { MAX_BROADCAST_ATTEMPTS } from "@/lib/broadcast";
 
 // The script that sets up the production database's own job. PGlite has none
 // of Supabase's extensions, so these stand in for the few parts it uses, and
@@ -107,6 +108,30 @@ describe("scripts/supabase-cron.sql", () => {
     expect(await run()).toBe(2);
   });
 
+  it("waits between tries at a broadcast that fails, and stops asking after the app's last one", async () => {
+    const run = await theJob();
+    const seed = await seedNct(db as DB);
+    const past = new Date(Date.now() - 60_000);
+    const failed = (sendAttempts: number, retryAfter: Date) => db.update(broadcast).set({ sendAttempts, retryAfter });
+    await db.insert(broadcast).values({ teamId: seed.team.id, kind: "announcement", title: "Bring water", channels: ["email"], status: "scheduled", scheduledFor: past });
+    await failed(1, new Date(Date.now() + 60_000));
+    expect(await run()).toBe(0);
+    await failed(MAX_BROADCAST_ATTEMPTS - 1, past);
+    expect(await run()).toBe(1);
+    await failed(MAX_BROADCAST_ATTEMPTS, past);
+    expect(await run()).toBe(1);
+  });
+
+  it("looks for due broadcasts with the index made for it", async () => {
+    await db.$client.exec(script);
+    const condition = (await command("dispatch-due")).match(/exists \((select from public\.broadcast .*)\)$/m)![1];
+    // The table is empty here, so reading all of it would be cheaper.
+    await db.$client.exec("set enable_seqscan = off");
+    const plan = (await rows<{ "QUERY PLAN": string }>(`explain ${condition}`)).map((r) => r["QUERY PLAN"]).join("\n");
+    expect(plan).toContain("broadcast_due");
+    expect(plan).toMatch(/Index Cond: \(COALESCE\(retry_after, scheduled_for\) <= now\(\)\)/);
+  });
+
   it("sends the secret it keeps in Vault, and never writes it into the job", async () => {
     await db.$client.exec(script);
     const [{ secret }] = await rows<{ secret: string }>("select secret from vault.secrets where name = 'dispatch_secret'");
@@ -143,8 +168,12 @@ describe("scripts/supabase-cron.sql", () => {
     expect(report).toEqual([{ role: "anon", ...nothing }, { role: "authenticated", ...nothing }]);
   });
 
-  it("stops before changing anything when the app hasn't been deployed", async () => {
-    await db.execute(sql`drop table spot_alert`);
+  it.each([
+    "drop table spot_alert",
+    "alter table broadcast drop column send_attempts",
+    "alter table broadcast drop column retry_after",
+  ])("stops before changing anything when the app hasn't been deployed: %s", async (missing) => {
+    await db.execute(sql.raw(missing));
     await expect(db.$client.exec(script)).rejects.toThrow("Deploy the app first");
     expect(await rows("select * from cron.job")).toEqual([]);
   });

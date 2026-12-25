@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterWait, setClock, wait } from "./captain-alerts";
 import { createTestDb } from "./db";
 import { emailsIn, resendReply, type SentEmail } from "./resend";
 import type { DB } from "@/db";
-import { delivery, lineup, lineupSlot, membership, person, spotAlert } from "@/db/schema";
+import { delivery, lineup, lineupSlot, match, membership, person, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { recordResponse, runScheduled, setSlotConfirmation, undoCaptainAnswer } from "@/lib/availability";
 import { suggestLineup, type Slots } from "@/lib/lineup";
@@ -91,7 +91,7 @@ describe("what captains hear", () => {
     await confirm("D2-1");
     expect(await afterWait(db, a.team.id)).toBe(0);
     expect(await alerts()).toHaveLength(0);
-    expect(await sendDueSpotAlerts(db, new Date(Date.now() + DAY))).toBe(0);
+    expect(await sendDueSpotAlerts(db, new Date(Date.now() + DAY))).toEqual({ sent: 0, failed: 0 });
   });
 
   it("covers several players and matches in one message, each player once per match", async () => {
@@ -191,6 +191,21 @@ describe("how long captains wait", () => {
     expect((await waiting()).every((w) => w.dueAt === null)).toBe(true);
   });
 
+  it("is counted from the first change when one player keeps changing their mind", async () => {
+    await decline("D2-1");
+    wait(4 * MINUTE);
+    await confirm("D2-1");
+    wait(4 * MINUTE);
+    await decline("D2-1");
+    wait(2 * MINUTE - 1);
+    expect(await sendSpotAlerts(db, a.team.id)).toBe(0);
+    wait(1);
+    expect(await sendSpotAlerts(db, a.team.id)).toBe(1);
+    expect((await alerts()).map((d) => d.subject)).toEqual([`${nameOf(playing("D2-1"))} dropped out of D2 (Fri 1/8 7:30pm)`]);
+    wait(DAY);
+    expect(await sendSpotAlerts(db, a.team.id)).toBe(0);
+  });
+
   it("is shorter for a match within a day, which brings the rest forward", async () => {
     const second = await published(a, 1);
     // The second match is far off, and its change has waited a minute.
@@ -286,7 +301,7 @@ describe("sending once, and losing nothing", () => {
   it("sends one message when players drop out at the same time and runs overlap", async () => {
     await Promise.all(["D2-1", "S1-1", "S2-1"].map((key) => no(key)));
     wait(CAPTAIN_ALERT_WAIT_MS);
-    const sent = await Promise.all([sendSpotAlerts(db, a.team.id), sendDueSpotAlerts(db), runScheduled(db).then((r) => r.spotAlerts)]);
+    const sent = await Promise.all([sendSpotAlerts(db, a.team.id), sendDueSpotAlerts(db).then((r) => r.sent), runScheduled(db).then((r) => r.spotAlerts)]);
     expect(sent.reduce((x, y) => x + y)).toBe(1);
     const [alert, ...others] = await alerts();
     expect(others).toEqual([]);
@@ -295,11 +310,25 @@ describe("sending once, and losing nothing", () => {
 
   it("does nothing when it runs early or again", async () => {
     await no("D2-1");
-    expect(await sendDueSpotAlerts(db)).toBe(0);
+    expect(await sendDueSpotAlerts(db)).toEqual({ sent: 0, failed: 0 });
     wait(CAPTAIN_ALERT_WAIT_MS);
-    expect(await sendDueSpotAlerts(db)).toBe(1);
-    expect(await sendDueSpotAlerts(db)).toBe(0);
+    expect(await sendDueSpotAlerts(db)).toEqual({ sent: 1, failed: 0 });
+    expect(await sendDueSpotAlerts(db)).toEqual({ sent: 0, failed: 0 });
     expect(await alerts()).toHaveLength(1);
+  });
+
+  it("writes each change once, even for a player who is in the lineup twice", async () => {
+    await no("D2-1");
+    // The app never saves this, and nothing in the database rules it out.
+    await db.update(lineupSlot).set({ personId: playing("D2-1"), confirmation: "declined" }).where(eq(lineupSlot.personId, playing("S1-1")));
+    await db.execute(sql`create table written (id uuid)`);
+    await db.execute(sql`create function note() returns trigger language plpgsql as $$ begin insert into written values (new.id); return new; end $$`);
+    await db.execute(sql`create trigger note after update on spot_alert for each row execute function note()`);
+    expect(await afterWait(db, a.team.id)).toBe(1);
+    expect((await db.execute(sql`select * from written`)).rows).toHaveLength(1);
+    const [alert, ...others] = await alerts();
+    expect(others).toEqual([]);
+    expect(alert.subject).toContain(`${nameOf(playing("D2-1"))} dropped out of `);
   });
 
   it("notes the change with the answer or not at all", async () => {
@@ -326,11 +355,11 @@ describe("sending once, and losing nothing", () => {
     const transaction = db.transaction.bind(db);
     const broken = vi.spyOn(db, "transaction").mockImplementationOnce(() => Promise.reject(new Error("connection lost"))).mockImplementation(transaction);
     wait(CAPTAIN_ALERT_WAIT_MS);
-    expect(await sendDueSpotAlerts(db)).toBe(1);
+    expect(await sendDueSpotAlerts(db)).toEqual({ sent: 1, failed: 1 });
     expect(error).toHaveBeenCalledOnce();
     broken.mockRestore();
     // The one that failed is still due.
-    expect(await sendDueSpotAlerts(db)).toBe(1);
+    expect(await sendDueSpotAlerts(db)).toEqual({ sent: 1, failed: 0 });
     expect(new Set((await alerts()).map((d) => d.personId))).toEqual(new Set([a.captain.id, b.captain.id]));
   });
 
@@ -385,6 +414,24 @@ describe("sending once, and losing nothing", () => {
       ].sort((x, y) => (String(x) < String(y) ? -1 : 1)));
     });
 
+    it("keeps the sooner time of a change that arrives while a late message is refused", async () => {
+      await decline("D2-1");
+      // It's an hour late, so on its own the next try would be an hour from now.
+      wait(HOUR);
+      fetchMock.mockImplementationOnce(async (url, init) => {
+        await confirm("D2-1");
+        await decline("D2-1");
+        return resendReply(url, init, () => "Invalid address");
+      });
+      expect(await sendSpotAlerts(db, a.team.id)).toBe(0);
+      expect(await waiting()).toMatchObject([{ changedAt: start, dueAt: new Date(Date.now() + CAPTAIN_ALERT_WAIT_MS) }]);
+      wait(CAPTAIN_ALERT_WAIT_MS - 1);
+      expect(await sendSpotAlerts(db, a.team.id)).toBe(0);
+      wait(1);
+      expect(await sendSpotAlerts(db, a.team.id)).toBe(1);
+      expect(subjects()).toHaveLength(2);
+    });
+
     it("drops a refused change the player has since taken back", async () => {
       refuse = () => "Invalid address";
       await decline("D2-1");
@@ -430,7 +477,7 @@ describe("teams", () => {
     wait(CAPTAIN_ALERT_WAIT_MS);
     expect(await sendSpotAlerts(db, b.team.id)).toBe(0);
     expect(await sendSpotAlerts(db, c.team.id)).toBe(0);
-    expect(await sendDueSpotAlerts(db)).toBe(1);
+    expect(await sendDueSpotAlerts(db)).toEqual({ sent: 1, failed: 0 });
     expect(await alerts()).toMatchObject([{ teamId: a.team.id, personId: a.captain.id }]);
   });
 
@@ -501,6 +548,42 @@ describe("a sub's button", () => {
     const ctx = (await loadMatchContext(db, a.matches[0].id))!;
     expect(withSuggestedSub(ctx, Object.fromEntries(first.url.searchParams))).toEqual({ slots: { ...ctx.slots, "D2-1": sub } });
     expect(await db.select().from(lineupSlot)).toEqual(before);
+  });
+
+  it("goes to the partner's place once the first one is taken", async () => {
+    await everyoneEligible();
+    await no("D1-1");
+    await no("D1-2");
+    await afterWait(db, a.team.id);
+    const [first, second] = (await links()).map((l) => Object.fromEntries(l.url.searchParams));
+    expect([first.spot, second.spot]).toEqual(["D1-1", "D1-1"]);
+    const load = async () => (await loadMatchContext(db, a.matches[0].id))!;
+    // While both are out, either button fills the first place.
+    const before = await load();
+    expect(withSuggestedSub(before, second)).toEqual({ slots: { ...before.slots, "D1-1": second.sub } });
+
+    // The first sub is in, and D1-2 still has the player who dropped out.
+    await db.update(lineupSlot).set({ personId: first.sub, confirmation: "pending" }).where(eq(lineupSlot.personId, playing("D1-1")));
+    const filled = await load();
+    expect(withSuggestedSub(filled, second)).toEqual({ slots: { ...filled.slots, "D1-1": first.sub, "D1-2": second.sub } });
+
+    // The same when that place was left empty.
+    await db.delete(lineupSlot).where(eq(lineupSlot.personId, playing("D1-2")));
+    const empty = await load();
+    expect(withSuggestedSub(empty, second)).toEqual({ slots: { ...empty.slots, "D1-2": second.sub } });
+
+    // With both filled there's no place left.
+    await db.update(lineupSlot).set({ line: "D1", position: 2 }).where(eq(lineupSlot.personId, playing("D3-1")));
+    expect(withSuggestedSub(await load(), second)).toEqual({ problem: `D1 isn’t open anymore, so ${nameOf(second.sub)} wasn’t added` });
+  });
+
+  it("says so when the match has been cancelled", async () => {
+    await no("D2-1");
+    await afterWait(db, a.team.id);
+    const [link] = await links();
+    await db.update(match).set({ status: "cancelled" }).where(eq(match.id, a.matches[0].id));
+    const ctx = (await loadMatchContext(db, a.matches[0].id))!;
+    expect(withSuggestedSub(ctx, Object.fromEntries(link.url.searchParams))).toEqual({ problem: `This match was cancelled, so ${link.name} wasn’t added` });
   });
 
   it("does nothing with a spot or player that isn't this team's, or a spot that's taken", async () => {

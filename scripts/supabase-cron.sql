@@ -10,8 +10,11 @@
 
 do $$
 begin
-  if to_regclass('public.spot_alert') is null then
-    raise exception 'Deploy the app first: the job reads public.spot_alert, which a migration creates.';
+  if to_regclass('public.spot_alert') is null or (
+    select count(*) from information_schema.columns
+    where table_schema = 'public' and table_name = 'broadcast' and column_name in ('send_attempts', 'retry_after')
+  ) < 2 then
+    raise exception 'Deploy the app first: the job reads public.spot_alert and columns of public.broadcast that its migrations add.';
   end if;
 end $$;
 
@@ -65,6 +68,8 @@ end $$;
 -- A job with the same name is replaced. The request goes out only when a row is
 -- due, and if it fails the row is still due a minute later. The app claims rows
 -- before it sends, so a call that times out here can't cause a second message.
+-- A broadcast that keeps failing waits longer each time, and after 8 tries
+-- (MAX_BROADCAST_ATTEMPTS in the app) it's left for the captain.
 -- Anything new that has to go out on time gets a line in the "where" below.
 select cron.schedule('dispatch-due', '* * * * *', $job$
   select net.http_post(
@@ -76,7 +81,7 @@ select cron.schedule('dispatch-due', '* * * * *', $job$
     timeout_milliseconds := 30000
   )
   where exists (select from public.spot_alert where due_at <= now())
-     or exists (select from public.broadcast where status = 'scheduled' and scheduled_for <= now())
+     or exists (select from public.broadcast where status = 'scheduled' and send_attempts < 8 and coalesce(retry_after, scheduled_for) <= now())
 $job$);
 
 -- pg_cron keeps a row for every run, forever. Keep a week.

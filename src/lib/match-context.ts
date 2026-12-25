@@ -115,16 +115,20 @@ export function suggestedSubPath(teamId: string, matchId: string, { spot, sub }:
 /**
  * The lineup with the suggested sub in it, or why it no longer fits. Null when
  * the address asks for nothing this lineup has. Both ids come from the address,
- * so they count only as a spot in this format and a player on this roster.
+ * so they count only as a spot in this format and a player on this roster. When
+ * someone has the spot by now, a partner's place that's open on the same line
+ * will do: both partners' buttons in the email are for the first of them.
  */
 export function withSuggestedSub(ctx: MatchContext, { spot, sub }: { [K in keyof SuggestedSub]?: unknown }): { slots: Slots } | { problem: string } | null {
   const key = slotKeys(ctx.format).find((k) => k === spot);
   const player = ctx.candidates.find((c) => c.personId === sub);
   if (!key || !player || !ctx.lineup?.publishedAt) return null;
   const line = key.split("-")[0];
+  if (ctx.match.status === "cancelled") return { problem: `This match was cancelled, so ${player.name} wasn’t added` };
   const mine = ctx.slotRows.find((s) => s.personId === player.personId);
   if (mine) return { problem: `${player.name} is already in the lineup at ${mine.line}` };
-  const holder = ctx.slotRows.find((s) => `${s.line}-${s.position}` === key);
-  if (holder && holder.confirmation !== "declined") return { problem: `${line} isn’t open anymore, so ${player.name} wasn’t added` };
-  return { slots: { ...ctx.slots, [key]: player.personId } };
+  const taken = new Set(ctx.slotRows.filter((s) => s.confirmation !== "declined").map((s) => `${s.line}-${s.position}`));
+  const open = [key, ...slotKeys(ctx.format).filter((k) => k.startsWith(`${line}-`))].find((k) => !taken.has(k));
+  if (!open) return { problem: `${line} isn’t open anymore, so ${player.name} wasn’t added` };
+  return { slots: { ...ctx.slots, [open]: player.personId } };
 }

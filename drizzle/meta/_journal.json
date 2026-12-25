@@ -127,6 +127,13 @@
       "when": 1798218996538,
       "tag": "0017_classy_the_enforcers",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798224539125,
+      "tag": "0018_yummy_logan",
+      "breakpoints": true
     }
   ]
 }

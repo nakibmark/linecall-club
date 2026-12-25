@@ -100,7 +100,9 @@ async function waitingChanges(tx: Tx, teamId: string, now: Date) {
     .leftJoin(lineupSlot, and(eq(lineupSlot.lineupId, lineup.id), eq(lineupSlot.personId, spotAlert.personId)))
     .where(and(eq(spotAlert.teamId, teamId), isNotNull(spotAlert.dueAt)))
     .orderBy(asc(match.startsAt), asc(match.id), asc(captain.name), asc(captain.id));
-  return rows.flatMap((r) => (r.changedAt && r.dueAt ? [{
+  // Nothing in the database stops a lineup from having a player twice, and claimAlerts may write each row only once.
+  const once = rows.filter((r, i) => rows.findIndex((o) => o.id === r.id) === i);
+  return once.flatMap((r) => (r.changedAt && r.dueAt ? [{
     ...r,
     changedAt: r.changedAt,
     dueAt: r.dueAt,
@@ -198,19 +200,21 @@ async function giveBack(db: DB, teamId: string, refused: Waiting[][], now: Date)
 /**
  * Send whatever is due, for every team. In production the database asks for
  * this every minute that something is (docs/dispatch.md), and the
- * scheduler does it on every run. One team's trouble doesn't hold up the others.
+ * scheduler does it on every run. One team's trouble doesn't hold up the
+ * others. Returns how many captains were told, and how many teams failed.
  */
 export async function sendDueSpotAlerts(db: DB, now = new Date()) {
   const teams = await db.selectDistinct({ id: spotAlert.teamId }).from(spotAlert).where(lte(spotAlert.dueAt, now));
-  let messages = 0;
+  const count = { sent: 0, failed: 0 };
   for (const { id } of teams) {
     try {
-      messages += await sendSpotAlerts(db, id, now);
+      count.sent += await sendSpotAlerts(db, id, now);
     } catch (error) {
+      count.failed++;
       console.error("Couldn't send a team's lineup changes to its captains", id, error);
     }
   }
-  return messages;
+  return count;
 }
 
 const subName = (s: { name: string; answer: string | null }) => (s.answer === "maybe" ? `${s.name} (if needed)` : s.name);

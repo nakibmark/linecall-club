@@ -179,7 +179,7 @@ describe.skipIf(!server)("Postgres through pg", () => {
     await drop(published[1], 0);
     wait(CAPTAIN_ALERT_WAIT_MS);
 
-    expect((await Promise.all([1, 2, 3].map(() => sendDueSpotAlerts(app)))).sort()).toEqual([0, 0, 1]);
+    expect((await Promise.all([1, 2, 3].map(() => sendDueSpotAlerts(app)))).map((r) => r.sent).sort()).toEqual([0, 0, 1]);
     expect(await alerts()).toHaveLength(1);
 
     // Dropouts from both matches race three runs. Each is in one message or still waiting.

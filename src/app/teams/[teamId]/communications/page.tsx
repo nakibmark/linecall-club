@@ -7,7 +7,7 @@ import { getDb } from "@/db";
 import type { BroadcastKind } from "@/db/schema";
 import { getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { settingsOf } from "@/lib/availability";
-import { BROADCAST_LABEL, teamBroadcasts } from "@/lib/broadcast";
+import { BROADCAST_LABEL, gaveUpSending, teamBroadcasts } from "@/lib/broadcast";
 import { engagementInsights, overallRates } from "@/lib/broadcast-analytics";
 import { channelsFor, deliveryMode, providerStatus } from "@/lib/messaging/channels";
 import { getCurrentUser } from "@/lib/auth";
@@ -237,7 +237,7 @@ export default async function CommunicationsPage({ params, searchParams }: PageP
                         <span className="text-sm text-muted">{BROADCAST_LABEL[b.kind]}</span>
                       </div>
                       <div className="text-sm text-muted">
-                        {b.status === "sent" && b.sentAt ? `Sent ${format(inTz(b.sentAt, tz), "MMM d, h:mm a")}` : b.status === "scheduled" && b.scheduledFor ? `Goes out ${sendWhen(b.scheduledFor, tz, now)}` : `Last edited ${format(inTz(b.updatedAt, tz), "MMM d")}`}
+                        {b.status === "sent" && b.sentAt ? `Sent ${format(inTz(b.sentAt, tz), "MMM d, h:mm a")}` : b.status === "scheduled" && b.scheduledFor ? `${gaveUpSending(b) ? "Couldn’t be sent" : "Goes out"} ${sendWhen(b.scheduledFor, tz, now)}` : `Last edited ${format(inTz(b.updatedAt, tz), "MMM d")}`}
                         {" · "}
                         {b.channels.map((c) => (c === "sms" ? "Text" : "Email")).join(" and ")}
                         {" · "}

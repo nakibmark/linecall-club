@@ -477,6 +477,9 @@ export const broadcast = pgTable(
     /** sending = claimed by a sender, so a retry or a second scheduler run can't send it twice. */
     status: text("status", { enum: ["draft", "scheduled", "sending", "sent"] }).notNull().default("draft"),
     scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
+    /** Times that sending it when it was due has failed, and when to try again (see sendDueBroadcasts). */
+    sendAttempts: integer("send_attempts").notNull().default(0),
+    retryAfter: timestamp("retry_after", { withTimezone: true }),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => person.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -484,8 +487,11 @@ export const broadcast = pgTable(
   },
   (t) => [
     index("broadcast_team").on(t.teamId, t.createdAt),
+    // What's due is looked up every minute (scripts/supabase-cron.sql).
+    index("broadcast_due").on(sql`coalesce(${t.retryAfter}, ${t.scheduledFor})`).where(sql`${t.status} = 'scheduled'`),
     check("broadcast_kind_valid", sql`${t.kind} in ('announcement', 'newsletter', 'survey', 'rsvp')`),
     check("broadcast_status_valid", sql`${t.status} in ('draft', 'scheduled', 'sending', 'sent')`),
+    check("broadcast_send_attempts_valid", sql`${t.sendAttempts} >= 0`),
     check("broadcast_scheduled_has_time", sql`${t.status} <> 'scheduled' or ${t.scheduledFor} is not null`),
   ],
 );

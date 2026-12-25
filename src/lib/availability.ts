@@ -800,7 +800,7 @@ export function inSendWindow(now: Date, timezone: string) {
 export async function runScheduled(db: DB, now = new Date(), opts: { ignoreSendWindow?: boolean } = {}) {
   const teams = await db.select({ id: team.id, timezone: team.timezone, autoAsksSince: team.autoAsksSince }).from(team);
   // Not held for daytime: these answer something a player just did, and are normally sent within minutes.
-  const spotAlerts = await sendDueSpotAlerts(db, now);
+  const { sent: spotAlerts } = await sendDueSpotAlerts(db, now);
   const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0, spotAlerts };
   for (const t of teams) {
     if (!opts.ignoreSendWindow && !inSendWindow(now, t.timezone)) {

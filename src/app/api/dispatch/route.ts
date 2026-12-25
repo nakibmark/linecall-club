@@ -5,13 +5,13 @@ import { sendDueSpotAlerts } from "@/lib/spot-alerts";
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
 
-/** How many went out, or null if it failed. What wasn't sent stays due. */
-async function attempt(what: string, send: () => Promise<number>) {
+/** How many went out and how many failed. Null for both if it failed before getting to any of them. */
+async function attempt(what: string, send: () => Promise<{ sent: number; failed: number }>) {
   try {
     return await send();
   } catch (error) {
     console.error(`Couldn't send the ${what} that are due`, error);
-    return null;
+    return { sent: null, failed: null };
   }
 }
 
@@ -34,7 +34,9 @@ export async function POST(req: Request) {
   }
   const db = await getDb();
   const spotAlerts = await attempt("captain alerts", () => sendDueSpotAlerts(db));
-  const broadcasts = await attempt("broadcasts", async () => (await sendDueBroadcasts(db)).sent);
-  // The database keeps the status, so a failure shows up there too.
-  return Response.json({ spotAlerts, broadcasts }, { status: spotAlerts === null || broadcasts === null ? 500 : 200, headers });
+  const broadcasts = await attempt("broadcasts", () => sendDueBroadcasts(db));
+  const failed = { spotAlerts: spotAlerts.failed, broadcasts: broadcasts.failed };
+  // The database keeps the status and this answer, so a failure shows up there too.
+  const ok = failed.spotAlerts === 0 && failed.broadcasts === 0;
+  return Response.json({ spotAlerts: spotAlerts.sent, broadcasts: broadcasts.sent, failed }, { status: ok ? 200 : 500, headers });
 }
