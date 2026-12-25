@@ -48,7 +48,7 @@ The first launch seeds `.data/local-season` once. For a clean database, stop the
 | USTA formats, NTRP eligibility (level or 0.5 below the team), bottom-up defaults | `src/lib/usta.ts` |
 | Lineup checks, suggestions, score sheet text | `src/lib/lineup.ts`, `src/lib/lineup-service.ts` |
 | Paste parsers for rosters, schedules and SMS replies | `src/lib/parse.ts` |
-| One-tap answer page (no login) | `src/app/(site)/r/[token]`, `src/components/answer-deck.tsx`, `src/lib/answer-deck.ts` |
+| One-tap answer page (no login) | `src/app/(links)/r/[token]`, `src/components/answer-deck.tsx`, `src/lib/answer-deck.ts` |
 | Where the app opens: the last team used in this browser, or the list of teams right after signing in | `src/lib/last-team.ts`, `src/app/(site)/page.tsx`, `src/app/(site)/teams` |
 | Twilio inbound webhook / scheduled cron | `src/app/api/sms/inbound`, `src/app/api/cron` |
 

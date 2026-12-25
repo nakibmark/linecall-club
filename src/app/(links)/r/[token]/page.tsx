@@ -274,7 +274,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
         <p className="rounded-xl bg-subtle px-4 py-3 text-sm">
           <span className="font-medium">Demo:</span> this is what {first} sees from a text link, and answers you tap
           here update your team.{" "}
-          <Link href={`/teams/${t.id}/availability`} className="font-medium underline underline-offset-4">
+          <Link href={`/teams/${t.id}/availability`} prefetch={false} className="font-medium underline underline-offset-4">
             Back to captain view
           </Link>
         </p>

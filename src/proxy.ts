@@ -6,6 +6,12 @@ import { supabaseAuthConfig } from "@/lib/auth-config";
  * Refreshes the Supabase Auth session cookie before pages render (Server
  * Components can't set cookies). Does nothing when Supabase Auth is off.
  * Not an authorization check: pages and actions still verify the user.
+ *
+ * A refresh token works once. A browser that presents an old copy of one ends
+ * the captain's session everywhere. Old copies do exist: Safari on a Mac starts
+ * a web app with a copy of its cookies, and from then on each refreshes its
+ * own. So only pages that need a sign-in may refresh, not the ones a private
+ * link opens (src/app/(links)).
  */
 export async function proxy(request: NextRequest) {
   const cfg = supabaseAuthConfig();
@@ -30,10 +36,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    // Every page (any page may read the session, and a refresh must happen
-    // here, not in a Server Component). Skip static assets and API routes
-    // (cron, Twilio webhooks), which never use the session.
-    "/((?!_next/static|_next/image|api/|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
-  ],
+  // Every page that needs a sign-in. Those left out treat an expired session as
+  // signed out. test/session.test.ts checks this list against src/app.
+  matcher: ["/", "/teams/:path*", "/preferences", "/dev/:path*"],
 };

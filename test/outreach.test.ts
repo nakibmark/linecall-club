@@ -28,9 +28,7 @@ vi.mock("@/db", () => ({ getDb: async () => db }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "cookie" }) }) }));
 vi.mock("@/lib/supabase/server", () => ({
-  supabaseForRequest: async () => ({
-    auth: { getClaims: async () => ({ data: { claims: { sub: auth.id, email: auth.email } } }) },
-  }),
+  sessionClaims: async () => ({ sub: auth.id, email: auth.email }),
 }));
 
 const fetchMock = vi.fn<typeof fetch>();
