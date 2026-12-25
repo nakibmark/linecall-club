@@ -23,6 +23,7 @@ export async function openGate(app: string, cookie: string) {
   // Requests the app hasn't finished answering, and when it last did.
   let waiting = 0;
   let answered = 0;
+  let saved = 0;
   const posted: string[] = [];
 
   const server = createServer((req, res) => {
@@ -58,6 +59,7 @@ export async function openGate(app: string, cookie: string) {
       res.on("close", () => {
         waiting--;
         answered = Date.now();
+        if (req.method === "POST") saved = answered;
         passed.destroy();
       });
       req.pipe(passed);
@@ -85,6 +87,8 @@ export async function openGate(app: string, cookie: string) {
     signIn: origin + SIGN_IN,
     /** When the last request was answered, or nothing while one still isn't. Those held back don't count. */
     quietSince: () => (waiting ? undefined : answered),
+    /** When the last save was answered. */
+    savedAt: () => saved,
     hold(kind: "open" | "action" | "script" = "open") {
       holding = kind;
     },

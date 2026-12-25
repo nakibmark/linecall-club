@@ -1,11 +1,15 @@
 # Advisory on PRs. A missing macOS runner must not hold up Verify app.
+# Not on every push to main: GitHub is short of Macs, and a merge is exactly what
+# its pull request checked (see ci.yml). Once a day covers the pull requests that
+# never got a Mac, and keeps the caches that pull requests start from.
 name: Safari compatibility
 
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,7 +36,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
           key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'next.config.ts') }}
@@ -41,4 +46,9 @@ jobs:
             nextjs-${{ runner.os }}-
       - run: npm ci
       - run: npm run build
+      - if: github.ref == 'refs/heads/main' && steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          key: ${{ steps.build-cache.outputs.cache-primary-key }}
       - run: npm run test:safari

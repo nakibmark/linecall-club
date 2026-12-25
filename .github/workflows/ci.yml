@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Runs every check on main by hand.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,8 +16,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Not again after a merge. The ruleset on main only takes branches that are up
+  # to date with it, so what a merge puts there is exactly what was checked here.
+  # If that rule ("strict" status checks) is ever turned off, remove this `if`.
   check:
     name: ${{ matrix.name }}
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -62,8 +68,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # Only `warm` below saves this one. Copies saved by pull requests, which no
+      # other branch can use, took the repository over its 10 GB of caches.
       - if: matrix.build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .next/cache
           # Turbopack's build cache. A new key whenever sources change, warmed
@@ -86,16 +94,48 @@ jobs:
         run: npm run build
       - run: ${{ matrix.run }}
 
+  # Builds what was merged, and keeps the caches that pull requests start from.
+  warm:
+    name: Warm caches
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .next/cache
+          # The same key as in `check`.
+          key: nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'next.config.ts') }}
+          restore-keys: |
+            nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+            nextjs-${{ runner.os }}-
+      - run: npm ci
+      - run: npm run build
+
   # The ruleset on main requires every check above via this one result.
   # Safari reports separately in safari.yml so macOS queues can't block merges.
   verify:
     name: Verify app
     if: always()
-    needs: check
+    needs: [check, warm]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - if: needs.check.result != 'success'
+      # One of the two is skipped, and the other has to pass.
+      - env:
+          RESULT: ${{ github.event_name == 'push' && needs.warm.result || needs.check.result }}
         run: |
-          echo "A CI check did not pass: ${{ needs.check.result }}"
-          exit 1
+          echo "Result: $RESULT"
+          test "$RESULT" = success

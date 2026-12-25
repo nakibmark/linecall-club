@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
-import os from "node:os";
 import path from "node:path";
+import { inject } from "vitest";
+import { keep } from "./keeper";
 
 /**
  * The three browsers people open the app with, each driven by what it comes
@@ -32,9 +33,10 @@ function installed(name: string, paths: (string | undefined)[]) {
 
 /** Starts a browser that prints the address it can be driven at, with a profile of its own. */
 async function launch(name: string, command: string, args: (profile: string) => string[], prefs?: string) {
-  const profile = mkdtempSync(path.join(os.tmpdir(), "linecall-browser-"));
+  const profile = mkdtempSync(path.join(inject("runDir"), "browser-"));
   if (prefs) writeFileSync(path.join(profile, "user.js"), prefs);
   const child = spawn(command, args(profile), { stdio: ["ignore", "ignore", "pipe"] });
+  keep(inject("runDir"), child);
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const address = await new Promise<string>((resolve, reject) => {
     let printed = "";
@@ -94,7 +96,8 @@ async function firefox(): Promise<Engine> {
     installed("Firefox", [process.env.FIREFOX_PATH, "/Applications/Firefox.app/Contents/MacOS/firefox", "/usr/bin/firefox"]),
     (profile) => ["--headless", "--remote-debugging-port=0", "--no-remote", "--profile", profile],
     // Several windows are open at once, and none of them should slow down for being behind.
-    `user_pref("dom.min_background_timeout_value", 4);\nuser_pref("dom.timeout.enable_budget_timer_throttling", false);\n`,
+    // Firefox also keeps spare processes ready for sites nobody here will open.
+    `user_pref("dom.min_background_timeout_value", 4);\nuser_pref("dom.timeout.enable_budget_timer_throttling", false);\nuser_pref("dom.ipc.processPrelaunch.enabled", false);\n`,
   );
   const { call, close } = await connect(`${browser.address}/session`);
   await call("session.new", { capabilities: {} });
@@ -184,6 +187,7 @@ async function safari(): Promise<Engine> {
   const { port } = probe.address() as AddressInfo;
   await new Promise((resolve) => probe.close(resolve));
   const driver = spawn("safaridriver", ["-p", String(port)], { stdio: "ignore" });
+  keep(inject("runDir"), driver);
   const exited = new Promise<void>((resolve) => driver.once("exit", () => resolve()));
   // One command at a time: each is for the window that was switched to last.
   let turn: Promise<unknown> = Promise.resolve();
