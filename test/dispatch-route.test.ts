@@ -187,16 +187,18 @@ describe("when something fails", () => {
     expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1, failed: NONE_FAILED }]);
   });
 
-  it("carries on with other schedule notices when one fails, and tries that one again after backoff", async () => {
+  it("carries on with other schedule notices when one fails before delivery, and tries that one again after backoff", async () => {
     const first = await editLaterMatch(1, "North Club");
     await editLaterMatch(2, "South Club");
     wait(CAPTAIN_ALERT_WAIT_MS);
+    // Fail pre-send (during response_token issuance, before notifyAll starts) for the first match only.
+    const firstExpires = new Date(first.startsAt.getTime() + 2 * 86400_000).toISOString();
     await db.execute(sql.raw(`
       create function refuse() returns trigger language plpgsql as $$ begin
-        if new.body like '%North Club%' then raise exception 'refused'; end if;
+        if new.expires_at = '${firstExpires}'::timestamptz then raise exception 'refused'; end if;
         return new;
       end $$`));
-    await db.execute(sql`create trigger refuse before insert on delivery for each row execute function refuse()`);
+    await db.execute(sql`create trigger refuse before insert on response_token for each row execute function refuse()`);
     expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 1, failed: { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1 } }]);
     expect(error).toHaveBeenCalledOnce();
     expect(await db.select().from(scheduleNotice)).toMatchObject([{ matchId: first.id, sendAttempts: 1 }]);
@@ -206,6 +208,25 @@ describe("when something fails", () => {
     wait(SCHEDULE_NOTICE_RETRY_MS);
     expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1, failed: NONE_FAILED }]);
     expect(await db.select().from(scheduleNotice)).toEqual([]);
+  });
+
+  it("returns 500 without re-inserting or double-sending when a DB error happens after delivery starts", async () => {
+    await editLaterMatch(1, "North Club");
+    wait(CAPTAIN_ALERT_WAIT_MS);
+    await db.execute(sql.raw(`
+      create function refuse_delivery() returns trigger language plpgsql as $$ begin
+        if new.body like '%North Club%' then raise exception 'db write failed after send'; end if;
+        return new;
+      end $$`));
+    await db.execute(sql`create trigger refuse_delivery before insert on delivery for each row execute function refuse_delivery()`);
+    expect(await dispatch()).toEqual([500, { spotAlerts: 1, broadcasts: 0, scheduleNotices: 0, failed: { spotAlerts: 0, broadcasts: 0, scheduleNotices: 1 } }]);
+    expect(error).toHaveBeenCalledOnce();
+    // Never put back after external delivery has begun, so the next tick cannot double-send.
+    expect(await db.select().from(scheduleNotice)).toEqual([]);
+
+    await db.execute(sql`drop function refuse_delivery cascade`);
+    wait(SCHEDULE_NOTICE_RETRY_MS);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 0, scheduleNotices: 0, failed: NONE_FAILED }]);
   });
 
   it("carries on with other broadcasts when one fails, and tries that one again", async () => {

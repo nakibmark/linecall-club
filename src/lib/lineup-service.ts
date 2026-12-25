@@ -16,14 +16,14 @@ import {
 import { type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup, wantsLineupNews } from "./lineup";
 import { loadMatchContext, type MatchContext } from "./match-context";
 import { getFormat } from "./usta";
-import { issueTokens, responseUrl, settingsOf } from "./availability";
+import { issueTokens, responseUrl, settingsOf, claimAsks } from "./availability";
 import { NotOnTeamError } from "./guards";
 import { claimable } from "./messaging/claim";
-import { composeEmail } from "./messaging/email";
+import { answerButtons, composeEmail, type EmailBlock } from "./messaging/email";
 import { appUrl, notifyAll, type Notice } from "./messaging/notify";
 import { hashToken } from "./tokens";
 import type { Outcome } from "./messaging/outcomes";
-import { claimScheduleNoticeInTx, deliverClaimedScheduleNotice } from "./schedule";
+import { claimScheduleNoticeInTx, deliverClaimedScheduleNotice, describeScheduleChange } from "./schedule";
 import { shortWhen, ymd } from "./time";
 
 export { loadMatchContext };
@@ -363,25 +363,59 @@ export async function publishLineup(
       onlyIfDue: false,
       excludePersonIds: new Set(kinds.keys()),
     });
+    const scheduleNote = flushedSchedule
+      ? describeScheduleChange(flushedSchedule.told, flushedSchedule.after, flushedSchedule.analysis, current.team.timezone)
+      : null;
     return {
       ok: true as const,
       version: next,
       revision: l.revision,
       warnings: issues.filter((i) => i.level === "warning"),
       flushedSchedule,
+      scheduleNote,
     };
   });
 
   if (!committed.ok) {
     return { ok: false as const, conflict: committed.conflict, errors: committed.errors, openings: committed.openings };
   }
-  const result = await sendLineupNotices(db, matchId, committed.version, "queued");
-  if (committed.flushedSchedule) {
-    await deliverClaimedScheduleNotice(db, committed.flushedSchedule, now, { retryOnFailure: false }).catch((error) =>
-      console.error("Couldn't send remaining schedule notices after lineup publish", matchId, error),
-    );
+
+  let result: { notified: number; outcomes: Outcome[] } | undefined;
+  let lineupError: unknown;
+  try {
+    result = await sendLineupNotices(db, matchId, committed.version, "queued", committed.scheduleNote, now);
+  } catch (error) {
+    lineupError = error;
   }
-  return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
+
+  let scheduleOutcomes: Outcome[] = [];
+  let scheduleFailed = false;
+  if (committed.flushedSchedule) {
+    try {
+      const sched = await deliverClaimedScheduleNotice(db, committed.flushedSchedule, now, {
+        retryOnFailure: true,
+        skipLineupVersion: committed.version,
+      });
+      scheduleOutcomes = sched.outcomes;
+      scheduleFailed = sched.failed;
+      if (sched.failed) {
+        console.error("Couldn't deliver remaining schedule notices after lineup publish", matchId, sched.outcomes);
+      }
+    } catch (error) {
+      scheduleFailed = true;
+      console.error("Couldn't send remaining schedule notices after lineup publish", matchId, error);
+    }
+  }
+
+  if (lineupError) throw lineupError;
+  return {
+    ok: true as const,
+    version: committed.version,
+    revision: committed.revision,
+    ...result!,
+    warnings: committed.warnings,
+    ...(committed.flushedSchedule ? { scheduleOutcomes, scheduleFailed } : {}),
+  };
 }
 
 /** Notice outcomes for the lineup's current published version, if this team has such a match. */
@@ -415,7 +449,18 @@ export async function retryLineupNotices(db: DB, teamId: string, matchId: string
   return sendLineupNotices(db, matchId, version, "retry");
 }
 
-async function sendLineupNotices(db: DB, matchId: string, version: number, mode: "queued" | "retry") {
+type ScheduleNote = ReturnType<typeof describeScheduleChange>;
+
+const ANSWER_TEXT = { yes: "Yes", maybe: "If needed", no: "No" } as const;
+
+async function sendLineupNotices(
+  db: DB,
+  matchId: string,
+  version: number,
+  mode: "queued" | "retry",
+  scheduleNote: ScheduleNote = null,
+  now = new Date(),
+) {
   const ctx = await loadMatchContext(db, matchId);
   const none = { notified: 0, outcomes: [] as Outcome[] };
   if (!ctx?.lineup?.publishedAt || ctx.lineup.version !== version) return none;
@@ -463,49 +508,73 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
     if (notice.kind === "info" && !candidates.some((c) => c.personId === p.id && wantsLineupNews(c))) return [];
     return [{ notice, p, row }];
   });
-  const assigned = current.filter((c) => c.row);
-  const links = await issueTokens(db, assigned.map(({ p }) => ({
-    kind: "lineup",
-    personId: p.id,
-    teamId: t.id,
-    matchId: m.id,
-    expiresAt: new Date(m.startsAt.getTime() + 2 * 86400_000),
-  })));
-  const urlOf = new Map(assigned.map(({ notice }, i) => [notice.id, responseUrl(links[i])]));
+  const tokenNeeds = current.filter((c) => c.row || scheduleNote?.asksAvailability);
+  const expiresAt = new Date(Math.max(m.startsAt.getTime(), now.getTime()) + 2 * 86400_000);
+  const links = await issueTokens(db, tokenNeeds.map(({ p, row }) =>
+    row
+      ? { kind: "lineup", personId: p.id, teamId: t.id, matchId: m.id, expiresAt }
+      : { kind: "availability", personId: p.id, teamId: t.id, expiresAt },
+  ));
+  const urlOf = new Map(tokenNeeds.map(({ notice }, i) => [notice.id, responseUrl(links[i])]));
+  const noteIntro = scheduleNote?.intro;
+  const noteSms = scheduleNote ? `${scheduleNote.smsIntro} ` : "";
 
   function compose({ notice, p, row }: (typeof current)[number]): Notice {
+    const url = urlOf.get(notice.id);
     if (!row) {
+      const c = candidates.find((candidate) => candidate.personId === p.id);
+      const answerBlocks: EmailBlock[] =
+        scheduleNote?.asksAvailability && url
+          ? [
+              c?.answer
+                ? `Your current answer is ${ANSWER_TEXT[c.answer]}, and you can change it here:`
+                : "Can you play?",
+              { buttons: answerButtons(url, m.id) },
+            ]
+          : [];
+      const availContext = scheduleNote?.asksAvailability ? { type: "availability" as const, matchIds: [m.id] } : undefined;
       if (notice.kind === "removal") {
+        const smsTail = scheduleNote?.asksAvailability && url ? ` Reply Y, N or M for the new time, or tap ${url}` : "";
         return { person: p, msg: {
           kind: "lineup",
-          sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!`,
+          context: availContext,
+          sms: `Line Call Club (${t.name}): ${noteSms}lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!${smsTail}`,
           subject: `Lineup change: ${when} vs ${m.opponent}`,
-          ...composeEmail([`The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!`, fullLineup]),
+          ...composeEmail([
+            ...(noteIntro ? [noteIntro] : []),
+            `The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!`,
+            ...answerBlocks,
+            fullLineup,
+          ]),
         } };
       }
-      const c = candidates.find(candidate => candidate.personId === p.id)!;
       // Information only, so prefer email to save texts.
+      const subNote = c?.answer === "yes" || c?.answer === "maybe" ? ", but you may be asked to sub" : "";
+      const smsTail = scheduleNote?.asksAvailability && url ? ` Reply Y, N or M for the new time, or tap ${url}` : ` ${appUrl()}`;
       return { person: { ...p, channel: p.email ? "email" : p.channel }, msg: {
         kind: "lineup",
-        sms: `Line Call Club (${t.name}): lineup for ${when} vs ${m.opponent} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}. ${appUrl()}`,
+        context: availContext,
+        sms: `Line Call Club (${t.name}): ${noteSms}lineup for ${when} vs ${m.opponent} is out. You're not playing this one${subNote}.${smsTail}`,
         subject: `Lineup: ${when} vs ${m.opponent}`,
         ...composeEmail([
-          `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}.`,
+          ...(noteIntro ? [noteIntro] : []),
+          `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${subNote}.`,
+          ...answerBlocks,
           fullLineup,
         ]),
       } };
     }
     const partnerId = row.line.startsWith("D") ? slots[`${row.line}-${row.position === 1 ? 2 : 1}`] : undefined;
     const partner = partnerId ? ` with ${nameOf(partnerId)}` : "";
-    const url = urlOf.get(notice.id);
     if (row.confirmation === "confirmed") {
       // Moved after confirming: they're still playing, just on another line.
       return { person: p, msg: {
         kind: "lineup",
         context: { type: "lineup", matchIds: [m.id] },
-        sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're now playing ${row.line}${partner}${where}. You're still confirmed. Reply N if you can't make it, or tap ${url}`,
+        sms: `Line Call Club (${t.name}): ${noteSms}lineup change for ${when} vs ${m.opponent}. You're now playing ${row.line}${partner}${where}. You're still confirmed. Reply N if you can't make it, or tap ${url}`,
         subject: `Lineup change: you're now playing ${row.line}`,
         ...composeEmail([
+          ...(noteIntro ? [noteIntro] : []),
           `Lineup change for ${when} vs ${m.opponent}: you're now playing ${row.line}${partner}${where}. You're still confirmed.`,
           { buttons: [{ label: "Can't make it after all", href: `${url}?a=no` }] },
           fullLineup,
@@ -515,9 +584,10 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
     return { person: p, msg: {
       kind: "lineup",
       context: { type: "lineup", matchIds: [m.id] },
-      sms: `Line Call Club (${t.name}): you're playing ${row.line}${partner}, ${when} vs ${m.opponent}${where}.${fee} Reply Y to confirm or N if you can't make it, or tap ${url}`,
+      sms: `Line Call Club (${t.name}): ${noteSms}you're playing ${row.line}${partner}, ${when} vs ${m.opponent}${where}.${fee} Reply Y to confirm or N if you can't make it, or tap ${url}`,
       subject: `You're playing ${row.line}: ${when} vs ${m.opponent}`,
       ...composeEmail([
+        ...(noteIntro ? [noteIntro] : []),
         `You're playing ${row.line}${partner} on ${when} vs ${m.opponent}${where}.${fee}`,
         { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
         fullLineup,
@@ -539,6 +609,16 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
       }
       if (told.length) await tx.update(lineupSlot).set({ notifiedVersion: version }).where(inArray(lineupSlot.id, told));
     });
+  }
+  // If we embedded a reschedule/reopen ask into info/removal emails inside the ask
+  // window, record fresh ask clocks for non-refused unanswered players too.
+  if (scheduleNote?.asksAvailability && m.startsAt > now && m.startsAt.getTime() <= now.getTime() + s.askDaysAhead * 86400_000) {
+    const reAsked = current.flatMap(({ row, p }, i) => {
+      if (row || !sent[i]) return [];
+      const c = candidates.find((candidate) => candidate.personId === p.id);
+      return c && c.answer === null ? [{ matchId: m.id, personId: p.id }] : [];
+    });
+    await claimAsks(db, reAsked, now);
   }
   return { notified: results.filter((r) => accepted(r.status) && r.notice.kind !== "info").length, outcomes: results.map((r) => r.status) };
 }

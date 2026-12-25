@@ -442,6 +442,18 @@ export const scheduleNotice = pgTable(
     /** Times sending when due has failed, and when to try again (see sendDueScheduleNotices). */
     sendAttempts: integer("send_attempts").notNull().default(0),
     retryAfter: timestamp("retry_after", { withTimezone: true }),
+    /**
+     * True once an edit in this batch revoked active lineup links or reset
+     * confirmations on a published lineup, so reverting the time still sends
+     * slotted players a fresh confirmation link instead of leaving them stranded.
+     */
+    lineupReset: boolean("lineup_reset").notNull().default(false),
+    /**
+     * Set when a lineup publish already notified its recipients while remaining
+     * schedule notices failed and were queued for retry, so retries skip players
+     * who already got that published version's email.
+     */
+    skipLineupVersion: integer("skip_lineup_version"),
   },
   (t) => [
     unique("schedule_notice_match").on(t.matchId),
@@ -457,6 +469,7 @@ export const scheduleNotice = pgTable(
     check("schedule_notice_due_order", sql`${t.dueAt} >= ${t.firstChangedAt}`),
     check("schedule_notice_send_attempts_valid", sql`${t.sendAttempts} >= 0`),
     check("schedule_notice_retry_has_attempts", sql`${t.retryAfter} is null or ${t.sendAttempts} > 0`),
+    check("schedule_notice_skip_version_positive", sql`${t.skipLineupVersion} is null or ${t.skipLineupVersion} > 0`),
   ],
 ).enableRLS();
 

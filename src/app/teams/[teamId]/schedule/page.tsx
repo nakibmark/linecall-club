@@ -20,12 +20,13 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { EmptyState, PageHeader, Segmented, Tabs, cn } from "@/components/kit";
 import { FilterForm } from "@/components/filter-form";
 import { Menu } from "@/components/menu";
-import { addScheduleAction, deleteMatchAction, sendScheduleNoticeNowAction } from "@/app/actions";
+import { addScheduleAction, deleteMatchAction } from "@/app/actions";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
 import { openFromPrefetch } from "@/lib/tab-cache";
 import { AddEventForm } from "./add-event-form";
 import { EventEditForm } from "./event-edit-form";
+import { PendingScheduleNotice } from "./pending-schedule-notice";
 import { ScheduleCalendar, type CalendarDay, type CalendarEvent } from "./schedule-calendar";
 
 // Hold the current tab until this one is ready; see "No flash of skeleton" in docs/design.md.
@@ -356,21 +357,24 @@ function EventRow({
           </div>
         </div>
       </div>
-      {pendingNotice && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 pl-15 text-xs @min-[55rem]:pl-19">
-          <span className={cn(pendingNotice.sendAttempts > 0 ? "text-no" : "text-muted")}>
-            {gaveUpScheduleNotice(pendingNotice)
-              ? `Couldn’t send schedule update after ${MAX_SCHEDULE_NOTICE_ATTEMPTS} tries`
-              : pendingNotice.sendAttempts > 0 && pendingNotice.retryAfter
-                ? `Couldn’t send schedule update yet — retrying around ${format(inTz(pendingNotice.retryAfter, tz), "h:mm a")}`
-                : `Schedule update goes out around ${format(inTz(pendingNotice.dueAt, tz), "h:mm a")}`}
-          </span>
-          <ActionForm action={sendScheduleNoticeNowAction} lockWhilePending className="flex flex-wrap items-center gap-2">
-            <input type="hidden" name="teamId" value={teamId} />
-            <input type="hidden" name="matchId" value={e.id} />
-            <SubmitButton className="btn btn-sm">Send now</SubmitButton>
-          </ActionForm>
-        </div>
+      {e.status !== "played" && e.startsAt > now && (
+        <PendingScheduleNotice
+          teamId={teamId}
+          matchId={e.id}
+          eventLabel={eventName(e)}
+          pending={
+            pendingNotice
+              ? {
+                  isError: pendingNotice.sendAttempts > 0,
+                  text: gaveUpScheduleNotice(pendingNotice)
+                    ? `Couldn’t send schedule update after ${MAX_SCHEDULE_NOTICE_ATTEMPTS} tries`
+                    : pendingNotice.sendAttempts > 0 && pendingNotice.retryAfter
+                      ? `Couldn’t send schedule update yet, retrying around ${format(inTz(pendingNotice.retryAfter, tz), "h:mm a")}`
+                      : `Schedule update goes out around ${format(inTz(pendingNotice.dueAt, tz), "h:mm a")}`,
+                }
+              : null
+          }
+        />
       )}
       {editing && (
         <div className="group-box mb-4 py-4">

@@ -245,7 +245,7 @@ describe("editing an event two captains have open", () => {
     await mine.until("the practice to go", () => !document.querySelector("#main")?.textContent?.includes("One-off practice"), undefined);
   });
 
-  it("shows a pending schedule update on the row and clears it when Send now is pressed", async () => {
+  it("shows a pending schedule update on the row, clears it when Send now is pressed, and keeps the delivery summary visible", async () => {
     await mine.open(edit);
     await type(mine, "[name=venue]", "Pending Notice Club");
     await tap(mine, "Save changes");
@@ -253,5 +253,7 @@ describe("editing an event two captains have open", () => {
     await says(mine, "Schedule update goes out around");
     await tap(mine, "Send now");
     await mine.until("the pending notice to clear", () => !document.querySelector("#main")?.textContent?.includes("Schedule update goes out around"), undefined);
+    // Delivery outcome remains visible after revalidation clears the pending row.
+    await says(mine, "Simulated for");
   });
 });

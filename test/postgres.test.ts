@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -245,6 +245,12 @@ describe.skipIf(!server)("Postgres through pg", () => {
   it("sends each due schedule notice once when dispatch runs overlap", async () => {
     const m = seed.matches[4];
     const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    const activeCount = (
+      await db
+        .select({ id: membership.personId })
+        .from(membership)
+        .where(and(eq(membership.teamId, seed.team.id), eq(membership.active, true)))
+    ).length;
     await sendAsks(app, seed.team.id, { matchIds: [m.id], now: new Date(t0.getTime() - 3600_000) });
     const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
     await updateEvent(
@@ -260,8 +266,8 @@ describe.skipIf(!server)("Postgres through pg", () => {
     expect(runs.map((r) => r.sent).sort()).toEqual([0, 0, 1]);
     expect(runs.every((r) => r.failed === 0)).toBe(true);
     const sent = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).slice(before);
-    expect(sent).toHaveLength(seed.players.length + 1);
-    expect(new Set(sent.map((d) => d.personId)).size).toBe(seed.players.length + 1);
+    expect(sent).toHaveLength(activeCount);
+    expect(new Set(sent.map((d) => d.personId)).size).toBe(activeCount);
     expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
     expect(warnings).toEqual([]);
   });

@@ -434,20 +434,14 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   }
   revalidatePath(`/teams/${teamId}`, "layout");
   if (r.reverted) return { message: "Saved, and nobody needs a message because it’s back to what they were told" };
+  if (r.unreachableOnly) return { message: "Saved, and no reachable players need a message" };
   if (r.pending) {
-    if (!r.pending.recipients) return { message: "Saved, and no reachable players need a message" };
     const who = r.pending.recipients === 1 ? "1 player" : `${r.pending.recipients} players`;
     return { message: `Saved, and ${who} will hear about it around ${format(inTz(r.pending.dueAt, t.timezone), "h:mm a")}` };
   }
-  const summary = deliverySummary(r.outcomes);
+  const summary = sendSummary({ outcomes: r.outcomes, unreachable: [] });
   if (!summary) return { message: "Saved" };
-  const label =
-    r.change === "cancelled"
-      ? "cancellation notices"
-      : r.change === "rescheduled" || r.change === "reopened"
-        ? "reschedule notices"
-        : "update notices";
-  return { message: `Saved, and ${label} went out: ${summary}` };
+  return { message: `Saved. ${summary}` };
 }
 
 export async function sendScheduleNoticeNowAction(_: FormState, fd: FormData): Promise<FormState> {
@@ -456,9 +450,9 @@ export async function sendScheduleNoticeNowAction(_: FormState, fd: FormData): P
   const db = await getDb();
   const r = await sendScheduleNoticeNow(db, teamId, str(fd, "matchId"));
   revalidatePath(`/teams/${teamId}`, "layout");
-  if (r.failed) return { error: "Couldn’t deliver the schedule update — try again in a moment" };
-  const summary = deliverySummary(r.outcomes);
-  return { message: summary ? `Schedule update went out: ${summary}` : "Nothing waiting to send" };
+  if (r.failed) return { error: "Couldn’t deliver the schedule update, so try again in a moment" };
+  const summary = sendSummary({ outcomes: r.outcomes, unreachable: [] });
+  return { message: summary || "Nothing waiting to send" };
 }
 
 /** Shared fields of the add/edit event forms. */

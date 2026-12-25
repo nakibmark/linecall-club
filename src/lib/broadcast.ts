@@ -15,6 +15,7 @@ import {
   type Team,
 } from "@/db/schema";
 import { composeAsk, issueTokens, resolveToken, responseUrl } from "./availability";
+import { flushScheduleNotice } from "./schedule";
 import { channelsFor, deliveryMode, emailOptedOut, type Channel } from "./messaging/channels";
 import { claimable } from "./messaging/claim";
 import { composeEmail } from "./messaging/email";
@@ -256,8 +257,15 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
   const [members, answered] = await Promise.all([membersOf(db, t.id), answeredIds(db, b)]);
   const comingUp = b.kind === "newsletter" && b.includeSchedule ? await upcomingEvents(db, t, now) : [];
   const [ev] = b.matchId ? await db.select().from(match).where(and(eq(match.id, b.matchId), eq(match.teamId, t.id))) : [];
+  // Flush any waiting schedule edit for this RSVP event first so players never
+  // hear stale details, and skip double-emailing anyone the reschedule notice just asked.
+  const flushed = b.kind === "rsvp" && ev ? await flushScheduleNotice(db, t.id, ev.id, { now, markAsked: true }) : null;
+  const flushedReAsked =
+    flushed && (flushed.change === "rescheduled" || flushed.change === "reopened")
+      ? new Set(flushed.toldPersonIds)
+      : new Set<string>();
   const audience = reviewed && new Map(reviewed.map((r) => [r.id, r.channels]));
-  const pending = members.filter((p) => !answered.has(p.id));
+  const pending = members.filter((p) => !answered.has(p.id) && !flushedReAsked.has(p.id));
   const claims = pending.length
     ? await db
         .insert(broadcastRecipient)
@@ -341,12 +349,26 @@ export async function pingNonResponders(
   if (b.status !== "sent") throw new Error("Send it before nudging anyone.");
   const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
   const [ev] = b.matchId ? await db.select().from(match).where(eq(match.id, b.matchId)) : [];
+  const flushed = b.kind === "rsvp" && ev ? await flushScheduleNotice(db, t.id, ev.id, { now, markAsked: true }) : null;
+  const flushedReAsked =
+    flushed && (flushed.change === "rescheduled" || flushed.change === "reopened")
+      ? new Set(flushed.toldPersonIds)
+      : new Set<string>();
   const active = new Set((await membersOf(db, teamId)).map((p) => p.id));
   const targets = recipients.filter((r) =>
     active.has(r.person.id) && (!opts.personIds || opts.personIds.includes(r.person.id)) &&
     (r.state === "pending" || r.state === "unopened"),
   );
-  const due = targets.filter((r) => !opts.expectedPings || opts.expectedPings.get(r.id) === r.pings);
+  const dueAll = targets.filter((r) => !opts.expectedPings || opts.expectedPings.get(r.id) === r.pings);
+  const flushedOutcomes: Outcome[] = [];
+  const due: typeof dueAll = [];
+  for (const r of dueAll) {
+    if (flushedReAsked.has(r.person.id)) {
+      flushedOutcomes.push(flushed!.outcomesByPerson.get(r.person.id) ?? "sent");
+    } else {
+      due.push(r);
+    }
+  }
   const pingsAre = (r: (typeof due)[number], pings: number) => and(eq(broadcastRecipient.id, r.id), eq(broadcastRecipient.pings, pings));
   const claims = due.length
     ? await db.update(broadcastRecipient).set({ pings: sql`${broadcastRecipient.pings} + 1` })
@@ -361,7 +383,8 @@ export async function pingNonResponders(
     await db.update(broadcastRecipient).set({ pings: sql`${broadcastRecipient.pings} - 1` })
       .where(or(...unsent.map((r) => pingsAre(r, r.pings + 1))));
   }
-  return { pinged: results.filter((r) => r.channels.length).length, outcomes: results.flatMap(outcomesOf) };
+  const flushedPinged = flushedOutcomes.filter((o) => o === "sent" || o === "outbox").length;
+  return { pinged: flushedPinged + results.filter((r) => r.channels.length).length, outcomes: [...flushedOutcomes, ...results.flatMap(outcomesOf)] };
 }
 
 /** Tries at sending a scheduled broadcast before leaving it to the captain. scripts/supabase-cron.sql has the same number. */

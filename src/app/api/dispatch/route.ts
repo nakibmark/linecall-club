@@ -35,8 +35,10 @@ export async function POST(req: Request) {
   }
   const db = await getDb();
   const spotAlerts = await attempt("captain alerts", () => sendDueSpotAlerts(db));
-  const broadcasts = await attempt("broadcasts", () => sendDueBroadcasts(db));
+  // Send schedule updates before scheduled broadcasts so an RSVP broadcast doesn't
+  // run ahead of a due schedule edit for the same event.
   const scheduleNotices = await attempt("schedule updates", () => sendDueScheduleNotices(db));
+  const broadcasts = await attempt("broadcasts", () => sendDueBroadcasts(db));
   const failed = { spotAlerts: spotAlerts.failed, broadcasts: broadcasts.failed, scheduleNotices: scheduleNotices.failed };
   // The database keeps the status and this answer, so a failure shows up there too.
   const ok = failed.spotAlerts === 0 && failed.broadcasts === 0 && failed.scheduleNotices === 0;
