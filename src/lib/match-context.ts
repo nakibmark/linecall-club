@@ -10,13 +10,15 @@ import { loadSeason, type Season } from "./season";
 import { ymd } from "./time";
 import { getFormat } from "./usta";
 
-/** The team's active players, by name, each with their answer for this match. */
+/** The team's active players, by name, each with their answer for this match if it's the team's. */
 export async function rosterWithAnswers(db: DB, teamId: string, matchId: string) {
   return db
     .select({ person, membership, answer: availability })
     .from(membership)
     .innerJoin(person, eq(person.id, membership.personId))
-    .leftJoin(availability, and(eq(availability.personId, person.id), eq(availability.matchId, matchId)))
+    // People can be on several teams, so their answer alone doesn't say whose match it is.
+    .leftJoin(match, and(eq(match.id, matchId), eq(match.teamId, membership.teamId)))
+    .leftJoin(availability, and(eq(availability.personId, person.id), eq(availability.matchId, match.id)))
     .where(and(eq(membership.teamId, teamId), eq(membership.active, true)))
     .orderBy(asc(person.name));
 }

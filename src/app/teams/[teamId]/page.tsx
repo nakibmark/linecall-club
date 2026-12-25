@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { differenceInCalendarDays, format } from "date-fns";
 import { CircleCheck } from "lucide-react";
 import { getDb } from "@/db";
-import { getAnswers, getRoster, getSeason, getTeam } from "@/lib/team-data";
+import { getAnswersAndAsks, getRoster, getSeason, getTeam } from "@/lib/team-data";
 import { teamPageTitle } from "@/lib/page-title";
 import { openFromPrefetch } from "@/lib/tab-cache";
 import { inTz } from "@/lib/time";
@@ -41,7 +41,7 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
   const db = await getDb();
   const now = new Date();
   const [t, members, season, data, waiting] = await Promise.all([
-    getTeam(teamId), getRoster(teamId), getSeason(teamId), getAnswers(teamId, now), pendingBroadcasts(db, teamId),
+    getTeam(teamId), getRoster(teamId), getSeason(teamId), getAnswersAndAsks(teamId, now), pendingBroadcasts(db, teamId),
   ]);
   if (!t) notFound();
   const { events } = season;

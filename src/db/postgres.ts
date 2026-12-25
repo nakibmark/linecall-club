@@ -17,8 +17,9 @@ const VERIFIED_SSL_MODES = ["prefer", "require", "verify-ca", "verify-full"];
 /**
  * How to connect to `url`. When it asks for TLS, the server must present a
  * certificate for its own host name from an authority Node trusts (Neon) or
- * from Supabase. pg can't be told about Supabase's authority while the URL has
- * an `sslmode`, which replaces the `ssl` option, so that moves out of the URL.
+ * from Supabase. pg lets TLS settings in the URL replace the `ssl` option, which
+ * names Supabase's authority, so those move out of the URL. That includes
+ * `ssl`, which could otherwise turn TLS or the check off despite the `sslmode`.
  *
  * pg ignores URL parameters it doesn't know. Supabase's Vercel integration
  * adds `supa=base-pooler.x`, and that one can stay.
@@ -27,8 +28,13 @@ export function postgresConfig(url: string): PoolConfig {
   if (!URL.canParse(url)) return { connectionString: url };
   const parsed = new URL(url);
   if (!VERIFIED_SSL_MODES.includes(parsed.searchParams.get("sslmode") ?? "")) return { connectionString: url };
-  parsed.searchParams.delete("sslmode");
-  return { connectionString: parsed.toString(), ssl: { secureContext: trustedAuthorities() } };
+  const direct = parsed.searchParams.get("sslnegotiation") === "direct";
+  for (const p of ["sslmode", "ssl", "sslnegotiation"]) parsed.searchParams.delete(p);
+  return {
+    connectionString: parsed.toString(),
+    ssl: { secureContext: trustedAuthorities() },
+    ...(direct && { sslnegotiation: "direct" }),
+  };
 }
 
 /**
@@ -53,13 +59,13 @@ export function createPostgresDb(url: string, { max }: { max: number }) {
 }
 
 /**
- * Opens an empty pool's connections together. A page's first query needs one
- * and its next few need the rest, and each takes several round trips to open.
- * One at a time, the page would wait for that twice.
+ * Opens connections ahead of a page that is about to need them all. Its first
+ * query needs one and its next few need the rest, and each takes several round
+ * trips to open. One at a time, the page would wait for that twice.
  */
 export function openTogether(pool: Pool) {
-  if (pool.totalCount) return;
-  for (let i = 0; i < pool.options.max; i++) {
+  if (pool.idleCount) return;
+  for (let i = pool.totalCount; i < pool.options.max; i++) {
     // Whatever is wrong, the query that needs a connection reports it.
     pool.connect().then((client) => client.release(), () => {});
   }

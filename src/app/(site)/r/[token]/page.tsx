@@ -77,7 +77,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
   await io();
   const { token } = await params;
   const sp = await searchParams;
-  const db = await getDb();
+  const db = await getDb({ manyQueries: true });
   const tok = await resolveToken(db, token);
   if (!tok) {
     return (

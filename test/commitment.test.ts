@@ -272,6 +272,12 @@ describe("publishing", () => {
 });
 
 describe("an answer on its own", () => {
+  it("is refused, not an error, when the match id isn't one", async () => {
+    for (const token of [await invite(a.players[0].id), "expired"]) {
+      await expect(answerFromLink(db, { token, matchId: "nope", response: "yes" })).rejects.toBeInstanceOf(AnswerRefusedError);
+    }
+  });
+
   it("leaves a spot in an unpublished lineup alone, and tells nobody", async () => {
     const p = a.players[0];
     await saveLineup(db, m().id, { "S1-1": p.id });

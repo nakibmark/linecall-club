@@ -57,17 +57,24 @@ export const getEvents = cache(async (teamId: string) => {
   return db.select().from(match).where(eq(match.teamId, teamId)).orderBy(asc(match.startsAt));
 });
 
+const startingAfter = (teamId: string, after?: Date) => and(eq(match.teamId, teamId), after && gt(match.startsAt, after));
+
 /**
- * Who has answered and who was asked, for all of a team's events or only the
- * ones that start after `after`. Found through the team, so it can load
- * beside the events instead of waiting for their ids.
+ * Who has answered, for all of a team's events or only the ones that start
+ * after `after`. Found through the team, so it can load beside the events
+ * instead of waiting for their ids.
  */
 export async function getAnswers(teamId: string, after?: Date) {
   const db = await getDb();
-  const wanted = and(eq(match.teamId, teamId), after && gt(match.startsAt, after));
+  return db.select(getTableColumns(availability)).from(availability).innerJoin(match, eq(match.id, availability.matchId)).where(startingAfter(teamId, after));
+}
+
+/** The answers, and who was asked. */
+export async function getAnswersAndAsks(teamId: string, after?: Date) {
+  const db = await getDb();
   const [answers, asks] = await Promise.all([
-    db.select(getTableColumns(availability)).from(availability).innerJoin(match, eq(match.id, availability.matchId)).where(wanted),
-    db.select(getTableColumns(availabilityRequest)).from(availabilityRequest).innerJoin(match, eq(match.id, availabilityRequest.matchId)).where(wanted),
+    getAnswers(teamId, after),
+    db.select(getTableColumns(availabilityRequest)).from(availabilityRequest).innerJoin(match, eq(match.id, availabilityRequest.matchId)).where(startingAfter(teamId, after)),
   ]);
   return { answers, asks };
 }

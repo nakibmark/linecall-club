@@ -27,7 +27,7 @@ const SESSION_DAYS = 60;
  * else, so both come in one query.
  */
 async function personWithTeams(who: SQL) {
-  const db = await getDb();
+  const db = await getDb({ manyQueries: true });
   const rows = await db
     .select({ person, role: membership.role, team })
     .from(person)

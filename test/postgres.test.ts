@@ -68,15 +68,18 @@ describe.skipIf(!server)("Postgres through pg", () => {
     expect(rows).toHaveLength(1);
   });
 
-  it("opens an empty pool's connections together, and only an empty one's", async () => {
+  it("opens a page's connections together, unless some are already open and free", async () => {
     const pool = createPostgresDb(server!, { max: 3 }).$client;
     const connected = vi.fn();
     pool.on("connect", connected);
+    const first = pool.query("select 1 as one"); // the page's title can get there first
     openTogether(pool);
     openTogether(pool);
-    expect((await pool.query("select 1 as one")).rows).toEqual([{ one: 1 }]);
+    expect([pool.totalCount, pool.waitingCount]).toEqual([3, 0]);
+    expect((await first).rows).toEqual([{ one: 1 }]);
     await vi.waitFor(() => expect(pool.idleCount).toBe(3));
     expect(connected).toHaveBeenCalledTimes(3);
+    expect(pool.totalCount).toBe(3);
     const connect = vi.spyOn(pool, "connect");
     openTogether(pool);
     expect(connect).not.toHaveBeenCalled();

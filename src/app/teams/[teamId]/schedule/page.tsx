@@ -8,7 +8,7 @@ import { addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, st
 import { TZDate } from "@date-fns/tz";
 import { CalendarDays, ChevronLeft, ChevronRight, List, SlidersHorizontal } from "lucide-react";
 import type { EventKind, Match } from "@/db/schema";
-import { getAnswers, getRoster, getSeason, getTeam } from "@/lib/team-data";
+import { getAnswersAndAsks, getRoster, getSeason, getTeam } from "@/lib/team-data";
 import { teamStats } from "@/lib/stats";
 import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
@@ -58,7 +58,7 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const [t, members, season, data, links] = await Promise.all([
     getTeam(teamId), getRoster(teamId), getSeason(teamId),
     // The calendar shows names and times only, so it doesn't need the answers.
-    view === "list" ? getAnswers(teamId) : { answers: [], asks: [] },
+    view === "list" ? getAnswersAndAsks(teamId) : { answers: [], asks: [] },
     subscriptions(db, { captainId: captain.id, teamId }),
   ]);
   if (!t) notFound();

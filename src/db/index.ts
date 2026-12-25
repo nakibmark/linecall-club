@@ -17,21 +17,24 @@ import { appDatabaseUrl } from "./url";
  */
 export type DB = PgliteDatabase<typeof schema>;
 
-const g = globalThis as unknown as { __courtcallDb?: Promise<{ db: DB; ready?: () => void }> };
+const g = globalThis as unknown as { __courtcallDb?: Promise<{ db: DB; openTogether?: () => void }> };
 
 /**
  * Every DB read is request-time data: `io()` tells Next.js (Cache Components)
  * not to prerender past this point, which also makes `new Date()` safe after it.
+ *
+ * `manyQueries` is for pages that send several queries at once: it opens the
+ * connections for them now. Everything else opens only what it uses.
  */
-export async function getDb(): Promise<DB> {
+export async function getDb({ manyQueries = false } = {}): Promise<DB> {
   await io();
   g.__courtcallDb ??= connect();
-  const { db, ready } = await g.__courtcallDb;
-  ready?.();
+  const { db, openTogether } = await g.__courtcallDb;
+  if (manyQueries) openTogether?.();
   return db;
 }
 
-async function connect(): Promise<{ db: DB; ready?: () => void }> {
+async function connect(): Promise<{ db: DB; openTogether?: () => void }> {
   const url = appDatabaseUrl();
   if (url) {
     const { createPostgresDb, openTogether } = await import("./postgres");
@@ -40,7 +43,7 @@ async function connect(): Promise<{ db: DB; ready?: () => void }> {
     // the instance up until they have closed its connections (10 seconds), so
     // the next request doesn't start on one the pooler has since dropped.
     attachDatabasePool(db.$client);
-    return { db: db as unknown as DB, ready: () => openTogether(db.$client) };
+    return { db: db as unknown as DB, openTogether: () => openTogether(db.$client) };
   }
   if (process.env.VERCEL) {
     throw new Error("No database configured. Set POSTGRES_URL (Supabase) or DATABASE_URL for this environment.");

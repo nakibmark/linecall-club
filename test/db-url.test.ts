@@ -45,6 +45,15 @@ describe("postgresConfig", () => {
     expect(connection(neon.replace("require", mode)).ssl).toEqual(verified);
   });
 
+  it("doesn't let other TLS parameters replace that check", () => {
+    for (const extra of ["ssl=true", "ssl=0", "ssl=false", "ssl=no-verify", "sslnegotiation=direct", "uselibpqcompat=true"]) {
+      expect(connection(`${supabase}&${extra}`).ssl, extra).toEqual(verified);
+    }
+    const negotiation = (url: string) => (connection(url) as unknown as { sslNegotiation: string }).sslNegotiation;
+    expect(negotiation(`${supabase}&sslnegotiation=direct`)).toBe("direct");
+    expect(negotiation(supabase)).toBe("postgres");
+  });
+
   it("keeps the rest of the URL and skips parameters that aren't Postgres settings", () => {
     const client = connection(supabase + "&workaround=supabase-pooler.vercel&pgbouncer=true");
     expect(client).toMatchObject({ host: "aws-0-us-east-1.pooler.supabase.com", port: 6543, user: "postgres.ref", password: "pw", database: "postgres" });

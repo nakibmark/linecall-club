@@ -13,7 +13,7 @@ import { rosterTeams } from "@/lib/people";
 import { saveLineResults } from "@/lib/results";
 import { loadSeason } from "@/lib/season";
 import { seasonRecord, teamStats } from "@/lib/stats";
-import { getAnswers, getTeam } from "@/lib/team-data";
+import { getAnswers, getAnswersAndAsks, getTeam } from "@/lib/team-data";
 import { hashToken } from "@/lib/tokens";
 import { getFormat } from "@/lib/usta";
 
@@ -99,11 +99,12 @@ describe("what a team page loads", () => {
     expect(season.slots.map((s) => s.lineupId)).toEqual([season.lineups[0].id, season.lineups[0].id]);
     expect(season.results.map((r) => r.matchId)).toEqual([m.id]);
 
-    const { answers, asks } = await getAnswers(b.team.id);
+    const { answers, asks } = await getAnswersAndAsks(b.team.id);
     expect(answers.map((x) => x.matchId)).toEqual([m.id, m.id]);
     expect(asks).toMatchObject([{ matchId: b.matches[1].id, personId: p.id }]);
-    const later = await getAnswers(b.team.id, m.startsAt);
+    const later = await getAnswersAndAsks(b.team.id, m.startsAt);
     expect([later.answers.length, later.asks.length]).toEqual([0, 1]);
+    expect(await getAnswers(b.team.id)).toEqual(answers);
 
     const roster = await rosterWithAnswers(db, b.team.id, m.id);
     expect(roster.filter((r) => r.answer)).toHaveLength(2);
@@ -117,7 +118,12 @@ describe("what a team page loads", () => {
     expect((await lineupNoticeStatus(db, b.team.id, m.id))?.rows).toHaveLength(b.players.length + 1);
     expect(await lineupDrafts(db, a.team.id, m.id)).toEqual([]);
     expect(await lineupNoticeStatus(db, a.team.id, m.id)).toBeNull();
-    expect((await rosterWithAnswers(db, a.team.id, m.id)).every((r) => !r.answer)).toBe(true);
+    // Somebody on both teams has answered for the other one's match.
+    const [shared] = b.players;
+    await db.insert(membership).values({ teamId: a.team.id, personId: shared.id });
+    const roster = await rosterWithAnswers(db, a.team.id, m.id);
+    expect(roster.map((r) => r.person.id)).toContain(shared.id);
+    expect(roster.filter((r) => r.answer)).toEqual([]);
     expect(await subscriptions(db, { captainId: a.captain.id, teamId: b.team.id })).toBeNull();
   });
 

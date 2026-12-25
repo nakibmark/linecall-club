@@ -49,7 +49,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
   const sp = await searchParams;
   const now = new Date();
   const db = await getDb();
-  const [t, members, season, nextData, teamsOf] = await Promise.all([
+  const [t, members, season, upcomingAnswers, teamsOf] = await Promise.all([
     getTeam(teamId), getRoster(teamId), getSeason(teamId), getAnswers(teamId, now), rosterTeams(db, teamId),
   ]);
   if (!t) notFound();
@@ -79,7 +79,7 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
   const ptab = sp.tab === "history" || sp.tab === "contact" ? sp.tab : "overview";
   const ntrps = active.map((e) => e.p.ntrp).filter((x): x is number => x != null);
   const utrs = active.map((e) => e.p.utr).filter((x): x is number => x != null);
-  const yesNext = nextMatch ? nextData.answers.filter((a) => a.matchId === nextMatch.id && a.response === "yes" && active.some((e) => e.p.id === a.personId)).length : 0;
+  const yesNext = nextMatch ? upcomingAnswers.filter((a) => a.matchId === nextMatch.id && a.response === "yes" && active.some((e) => e.p.id === a.personId)).length : 0;
   const showAdd = sp.add === "1" || !members.length;
 
   return (

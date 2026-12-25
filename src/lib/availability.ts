@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { DB } from "@/db";
 import {
   availability,
@@ -342,6 +343,8 @@ export async function answerFromLink(
   db: DB,
   input: { token: string; matchId: string; response: Response; note?: string | null; askBeforeDropout?: boolean; giveUpLine?: string },
 ): Promise<{ spot: PlayerSpot | null }> {
+  // Postgres would fail on an id that isn't one before the link is even checked.
+  if (!z.uuid().safeParse(input.matchId).success) throw new AnswerRefusedError("That match isn't on this team.");
   const [tok, [m]] = await Promise.all([
     resolveToken(db, input.token),
     db.select().from(match).where(eq(match.id, input.matchId)),

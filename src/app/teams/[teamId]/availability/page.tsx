@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { MoreHorizontal, Send } from "lucide-react";
 import { getDb } from "@/db";
 import { delivery } from "@/db/schema";
-import { getAnswers, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { getAnswersAndAsks, getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { SEND_WINDOW, askPlan, requestPlan, seasonEventIds, settingsOf } from "@/lib/availability";
 import { channelsFor, optedOutOf } from "@/lib/messaging/channels";
 import { teamPageTitle } from "@/lib/page-title";
@@ -45,7 +45,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   await captainOrRedirect(teamId);
   const sp = await searchParams;
   const now = new Date();
-  const [t, members, events, data] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId), getAnswers(teamId)]);
+  const [t, members, events, data] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId), getAnswersAndAsks(teamId)]);
   if (!t) notFound();
   const tz = t.timezone;
   const roster = members.filter((m) => m.membership.active);
