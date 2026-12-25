@@ -23,6 +23,7 @@ import {
 import { eventOnTeam } from "./guards";
 import { eventLine, eventName, eventTimesError } from "./events";
 import { claimAsks, issueTokens, responseUrl, settingsOf } from "./availability";
+import { composeEmail } from "./messaging/email";
 import { notifyAll, type Outgoing } from "./messaging/notify";
 import type { Outcome } from "./messaging/outcomes";
 import { inTz, shortWhen } from "./time";
@@ -340,12 +341,15 @@ async function sendScheduleNotices(
     const first = p.name.split(" ")[0];
     const partner = slot?.partnerName ? ` with ${slot.partnerName}` : "";
     if (link === undefined) {
-      const lineNote = slot ? `\n\nYou were scheduled to play ${slot.line}${partner}.` : "";
       return {
         kind: "other",
         sms: `Line Call Club (${t.name}): cancelled — ${oldWhen} ${eventLine(before)}.`,
         subject: `Cancelled: ${oldWhen} ${eventName(before)}`,
-        email: `Hi ${first},\n\n${eventLine(before)} on ${oldWhen}${whereLabel(before)} has been cancelled.${lineNote}\n`,
+        ...composeEmail([
+          `Hi ${first},`,
+          `${eventLine(before)} on ${oldWhen}${whereLabel(before)} has been cancelled.`,
+          slot ? `You were scheduled to play ${slot.line}${partner}.` : "",
+        ]),
       };
     }
     const url = responseUrl(link);
@@ -367,22 +371,25 @@ async function sendScheduleNotices(
           context: { type: "lineup", matchIds: [after.id] },
           sms: `Line Call Club (${t.name}): ${smsIntro} You're on ${slot.line}${partner} — reply Y to re-confirm or N if you can't make it: ${url}`,
           subject: `${subjectPrefix}: ${newWhen} ${eventName(after)} (${slot.line})`,
-          email:
-            `Hi ${first},\n\n${intro}\n\n` +
-            `You're on ${slot.line}${partner}. Please re-confirm for the updated schedule:\n\n` +
-            `Confirm: ${url}?a=yes\n` +
-            `Can't make it: ${url}?a=no\n`,
+          ...composeEmail([
+            `Hi ${first},`,
+            intro,
+            `You're on ${slot.line}${partner}. Please re-confirm for the updated schedule:`,
+            { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
+          ]),
         };
       }
-      const currentNote = answer ? `\n\nYour current answer is ${ANSWER_TEXT[answer]}.` : "";
       return {
         kind: "ask",
         context: { type: "availability", matchIds: [after.id] },
         sms: `Line Call Club (${t.name}): ${smsIntro} Reply Y, N or M for the new time, or tap ${url}`,
         subject: `${subjectPrefix}: ${newWhen} ${eventName(after)}`,
-        email:
-          `Hi ${first},\n\n${intro}${currentNote}\n\n` +
-          `Update your availability: ${url}?m=${after.id}\n`,
+        ...composeEmail([
+          `Hi ${first},`,
+          intro,
+          answer ? `Your current answer is ${ANSWER_TEXT[answer]}.` : "",
+          { buttons: [{ label: "Update your availability", href: `${url}?m=${after.id}`, primary: true }] },
+        ]),
       };
     }
     // Location or end-time update (start time unchanged).
@@ -394,14 +401,14 @@ async function sendScheduleNotices(
       details.push(`time is now ${newWhen}`);
     }
     const changeText = details.join("; ");
-    const linkLine = slot
-      ? `View or update your confirmation: ${url}`
-      : `Update your availability if needed: ${url}?m=${after.id}`;
+    const update = slot
+      ? { label: "View or update your confirmation", href: url }
+      : { label: "Update your availability if needed", href: `${url}?m=${after.id}` };
     return {
       kind: "other",
       sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. ${url}`,
       subject: `Schedule update: ${newWhen} ${eventName(after)}`,
-      email: `Hi ${first},\n\n${eventLine(after)} on ${newWhen} has been updated: ${changeText}.\n\n${linkLine}\n`,
+      ...composeEmail([`Hi ${first},`, `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`, { buttons: [update] }]),
     };
   }
 
