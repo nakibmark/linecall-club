@@ -1,0 +1,1 @@
+CREATE INDEX "availability_event_match_person" ON "availability_event" USING btree ("match_id","person_id","created_at");
