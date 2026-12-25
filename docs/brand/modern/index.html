@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Line Call Club — Club colours</title>
+<style>
+*{box-sizing:border-box}
+body{margin:4vw auto 8vw;width:92%;max-width:1160px;background:#faf7ee;color:#181512;font:16px/1.4 Helvetica,Arial,sans-serif}
+h1,h2,h3{letter-spacing:-.06em;line-height:1;margin:0}
+h1{font-size:clamp(2rem,6vw,6rem)}
+h2{margin:5vw 0 2vw;font-size:clamp(1.7rem,4vw,3.8rem);padding-top:.4em;border-top:3px solid}
+h3{font-size:clamp(1.2rem,2.4vw,2rem);margin:16px 0}
+a{color:inherit;text-underline-offset:3px}img{display:block;width:100%}
+header,section{display:grid;grid-template-columns:1fr 1fr;gap:3vw;align-items:center}
+header img{width:52%;border-radius:22%;margin-bottom:1.6vw}
+header>a img{width:100%;border-radius:0;margin:0}
+p{max-width:52ch;text-wrap:pretty}
+#colours,footer{display:grid;grid-template-columns:repeat(5,1fr);gap:2vw;margin-top:2vw}
+footer{grid-template-columns:repeat(4,1fr)}
+article>a img{border-radius:22%}
+article{min-width:0}
+nav{display:flex;align-items:center;gap:10px;font-size:14px;margin:12px 0}
+nav img{width:16px}nav a:first-child img{width:60px;border-radius:22%}
+footer article>a img{border-radius:0}
+@media(max-width:700px){header,section{grid-template-columns:1fr}header img{width:60px}header div{display:flex;align-items:center;gap:16px}#colours{grid-template-columns:repeat(3,1fr)}footer{grid-template-columns:1fr 1fr}h2{margin:32px 0 18px}nav{font-size:12px;gap:4px}nav a:first-child img{width:38px}section{gap:18px}}
+</style>
+<header>
+  <a href="mexico.svg"><img src="mexico.svg" alt="Line Call Club in three-stripe lettering"></a>
+  <div><a href="pista.svg"><img src="pista.svg" alt="Striped L with a pink ball"></a><h1>Line Call Club</h1></div>
+</header>
+<h2>Club colours</h2>
+<p>The L comes straight out of the lettering. At browser-tab size it loses one stripe and the seams. Open any mark to see its SVG.</p>
+<div id="colours"></div>
+<h2>From the stands</h2>
+<section>
+  <a href="alpine.png"><img src="alpine.png" alt="Imaginary 1989 season pass with punch holes"></a>
+  <div><a href="peloton.png"><img src="peloton.png" alt="Two wool team jerseys and a cycling cap"></a>
+  <h3>Summer in the Alps</h3><p>The punch card keeps a record of every day you played. The two jerseys put the same club on opposite sides of a race.</p></div>
+</section>
+<h2>Two cities</h2>
+<section>
+  <div><a href="mexico.svg"><img src="mexico.svg" alt="Optical lettering with a tennis ball nested in the L"></a>
+  <p>Mexico City. The <a href="https://www.vam.ac.uk/articles/iconic-design-official-poster-for-the-mexico-1968-olympic-games">parallel lines of the 1968 identity</a> suggested a whole alphabet of court markings. The L makes a home for the ball.</p></div>
+  <a href="montreal.png"><img src="montreal.png" alt="Montréal 76, an imaginary tournament print with a striped red ball"></a>
+</section>
+<h2>Four ways to call a point</h2>
+<footer></footer>
+<script>
+function study(key,label,poster){
+  const art=poster?key+'.png':key+'.svg'
+  return '<article><a href="'+art+'"><img src="'+art+'" alt="'+label+'"></a><h3>'+label+'</h3><nav><a href="'+key+'.svg"><img src="'+key+'.svg" alt="App icon"></a><a href="'+key+'-tab.svg"><img src="'+key+'-tab.svg" alt="Favicon"></a></nav></article>'
+}
+document.querySelector('#colours').innerHTML=Object.entries({pista:'México',stade:'Montréal',equipage:'Anquetil',corsa:'Merckx',slalom:'Alps'}).map(([key,label])=>study(key,label,false)).join('')
+document.querySelector('footer').innerHTML=Object.entries({toss:'The Toss',judge:'The Line Judge',in:'In.',courts:'Courts 1–4'}).map(([key,label])=>study(key,label,true)).join('')
+</script>
+</html>

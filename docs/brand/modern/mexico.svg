@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">
+  <rect width="300" height="300" fill="#fff3d6"/>
+  <defs>
+    <g id="letters" fill="none">
+      <path d="M18 0V60Q18 84 42 84H74 M92 0V96 M122 96V30C122 13 142 9 150 28L171 73C179 92 199 88 199 70V0"/>
+      <path d="M300 18H251Q229 18 229 40V62Q229 84 251 84H300M229 51H300"/>
+      <path d="M71 135A28 28 0 0 0 18 148V152A28 28 0 0 0 71 165"/>
+      <path d="M98 195V143A26 26 0 0 1 150 143V195 M98 156H150"/>
+      <path d="M180 105V162Q180 183 201 183H232 M248 105V162Q248 183 269 183H300"/>
+      <path d="M71 234A28 28 0 0 0 18 247V251A28 28 0 0 0 71 264"/>
+      <path d="M98 204V262Q98 282 118 282H133M148 204V257A25 25 0 0 0 198 257V204"/>
+      <path d="M228 249V216H260A16.5 16.5 0 0 1 260 249H228V282H263A16.5 16.5 0 0 0 263 249H260"/>
+    </g>
+  </defs>
+  <use href="#letters" stroke="#161413" stroke-width="25"/>
+  <use href="#letters" stroke="#fff3d6" stroke-width="15"/>
+  <use href="#letters" stroke="#161413" stroke-width="5"/>
+  <circle cx="56" cy="32" r="22" fill="#ff0063"/>
+  <path stroke="#fff3d6" stroke-width="3" d="M34 34C42 21 56 30 60 10M78 30C70 43 56 34 52 54" fill="none"/>
+</svg>

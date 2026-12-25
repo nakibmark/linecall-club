@@ -1,5 +1,7 @@
 # Visual design: "Quiet"
 
+Read [The shirt you keep](brand/README.md) alongside this guide. It explains why a lineup grid, an invitation and a tournament poster can feel like the same club at three different volumes.
+
 Mark chose this direction on 2026-12-10, after captains found the mockup-style UI cluttered and he found it generic. The three directions that were compared are on the design canvas linked from the PR that introduced this doc.
 
 ## Principles
