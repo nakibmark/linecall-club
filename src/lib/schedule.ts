@@ -408,13 +408,30 @@ function snapshotChanged(a: Match, b: Match) {
   );
 }
 
+/**
+ * What a new venue or end time says. Once a notice is partly told, some players
+ * may have heard a venue or time that's since been undone, so it gives both as
+ * they are now, whichever of them differs from the baseline.
+ */
+function updateText(after: Match, analysis: ChangeAnalysis, tz: string, partlyTold: boolean) {
+  const where =
+    !partlyTold || after.venue
+      ? `Location is now ${locationDisplay(after)}`
+      : after.kind === "match" ? `No venue is set (${after.homeAway})` : "No location is set";
+  return [
+    (partlyTold || analysis.locationChanged) && where,
+    (partlyTold || analysis.endChanged) && `time is now ${timeRange(after, tz)}`,
+  ].filter(Boolean).join("; ");
+}
+
 /** Some players heard about a change, the captain undid it, and everyone now needs to know it's off. */
 const isStillOn = (analysis: ChangeAnalysis, partlyTold: boolean) => partlyTold && analysis.change === "none";
 
 export function describeScheduleChange(before: Match, after: Match, analysis: ChangeAnalysis, tz: string, partlyTold = false) {
   const oldWhen = timeRange(before, tz);
   const newWhen = timeRange(after, tz);
-  const where = whereLabel(after);
+  // Some may have heard a venue that's since been removed.
+  const where = `${whereLabel(after)}${partlyTold && !after.venue ? ". No venue is set" : ""}`;
   if (isStillOn(analysis, partlyTold)) {
     const rest = `is still on for ${newWhen}${where}. Your captain made a change and then changed it back.`;
     return { intro: `${eventLine(after)} ${rest}`, smsIntro: `${eventName(after)} ${rest}`, asksAvailability: true, newTime: false };
@@ -436,15 +453,10 @@ export function describeScheduleChange(before: Match, after: Match, analysis: Ch
     };
   }
   if (analysis.change === "location") {
-    const details: string[] = [];
-    if (analysis.locationChanged) details.push(`Location is now ${locationDisplay(after)}`);
-    if (analysis.endChanged) details.push(`time is now ${newWhen}`);
-    const changeText = details.join("; ");
-    // Some may have heard a different start time, which this change no longer shows.
-    const start = partlyTold ? ` The start time is still ${shortWhen(after.startsAt, tz)}.` : "";
+    const changeText = updateText(after, analysis, tz, partlyTold);
     return {
-      intro: `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.${start}`,
-      smsIntro: `Update for ${newWhen} ${eventName(after)} — ${changeText}.${start}`,
+      intro: `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`,
+      smsIntro: `Update for ${newWhen} ${eventName(after)} — ${changeText}.`,
       asksAvailability: false,
       newTime: false,
     };
@@ -578,20 +590,16 @@ async function sendScheduleNotices(
       };
     }
     // Location or end-time update (start time unchanged).
-    const changeText = [
-      analysis.locationChanged && `Location is now ${locationDisplay(after)}`,
-      analysis.endChanged && `time is now ${newWhen}`,
-    ].filter(Boolean).join("; ");
-    const start = partlyTold ? ` The start time is still ${shortWhen(after.startsAt, tz)}.` : "";
+    const changeText = updateText(after, analysis, tz, partlyTold);
     if (slot && slot.confirmation !== "confirmed" && opts.lineupReset) {
       return {
         kind: "lineup",
         context: { type: "lineup", matchIds: [after.id] },
-        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}.${start} Your captain also changed the start time at one point, so please confirm your spot again. You're on ${slot.line}${partner} — reply Y to confirm or N if you can't make it: ${url}`,
+        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. Your captain also changed the start time at one point, so please confirm your spot again. You're on ${slot.line}${partner} — reply Y to confirm or N if you can't make it: ${url}`,
         subject: `Schedule update: ${newWhen} ${eventName(after)} (${slot.line})`,
         ...composeEmail([
           `Hi ${first},`,
-          `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.${start}`,
+          `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`,
           `You're on ${slot.line}${partner}. Your captain also changed the start time at one point, so please confirm your spot again:`,
           { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
         ]),
@@ -602,9 +610,9 @@ async function sendScheduleNotices(
       : { label: "Update your availability if needed", href: `${url}?m=${after.id}` };
     return {
       kind: "other",
-      sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}.${start} ${url}`,
+      sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. ${url}`,
       subject: `Schedule update: ${newWhen} ${eventName(after)}`,
-      ...composeEmail([`Hi ${first},`, `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.${start}`, { buttons: [update] }]),
+      ...composeEmail([`Hi ${first},`, `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`, { buttons: [update] }]),
     };
   }
 
@@ -768,6 +776,11 @@ async function putBackScheduleNotice(
       return;
     }
     const lineupReset = queued.lineupReset || notice.lineupReset;
+    // A cancellation went out meanwhile, so that's what players last heard.
+    if (queued.status === "cancelled") {
+      await tx.update(scheduleNotice).set({ lineupReset }).where(eq(scheduleNotice.id, queued.id));
+      return;
+    }
     if (!snapshotChanged(matchAsTold(current, queued), claimed.told)) {
       // Never widen: whoever the queued notice leaves out has heard it.
       const owedPersonIds = queued.owedPersonIds && [...new Set([...queued.owedPersonIds, ...owed])];

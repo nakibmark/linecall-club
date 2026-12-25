@@ -1229,7 +1229,7 @@ describe("players still owed a schedule notice", () => {
       expect(msgs).toHaveLength(a.players.length);
       for (const d of msgs) {
         expect(d.body).toContain("Location is now Final Club");
-        expect(d.body).toContain(`The start time is still ${shortWhen(m.startsAt, a.team.timezone)}.`);
+        expect(d.body).toContain(`time is now ${shortWhen(m.startsAt, a.team.timezone)}`);
       }
     });
   }
@@ -1549,6 +1549,137 @@ describe("players still owed a schedule notice", () => {
     });
     await retryLineupNotices(db, a.team.id, m.id, 1, at(t0, HOUR + MINUTE));
     expect(await rowFor(m)).toMatchObject({ owedPersonIds: [quiet.id], partlyTold: true });
+  });
+
+  for (const [name, heard, then, expected] of [
+    // Some hear Birch; then an end time is set and the venue goes back.
+    ["venue", { venue: "Birch Club" }, { venue: "Aspen Club", end: true }, "Location is now Aspen Club"],
+    // Some hear an end time; then it's cleared and the venue changes.
+    ["end time", { end: true }, { venue: "Birch Club", end: false }, "Location is now Birch Club"],
+    // Some hear Birch; then the venue is removed altogether.
+    ["removed venue", { venue: "Birch Club" }, { venue: null, end: true }, "No venue is set (home)"],
+  ] as const) {
+    for (const urgent of [false, true]) it(`gives the current venue and time after a partly told ${name} change${urgent ? ", sent at once" : ""}`, async () => {
+      const m = m0();
+      const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+      const quiet = lastPlayer();
+      const end = at(m.startsAt, 4 * HOUR);
+      const change = (c: { venue?: string | null; end?: boolean }) => ({
+        ...(c.venue === undefined ? {} : { venue: c.venue }),
+        ...(c.end === undefined ? {} : { endsAt: c.end ? end : null }),
+      });
+      for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+      await updateEvent(db, a.team.id, m.id, inputFrom(m, { venue: "Aspen Club" }), { now: at(t0, -DAY) });
+      await sendDueScheduleNotices(db, at(t0, -HOUR));
+      let down = true;
+      resend((to) => down && to === quiet.email);
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), change(heard)), { now: t0 });
+      await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+      down = false;
+      const before = await count();
+      const now = urgent ? at(m.startsAt, -12 * HOUR) : at(t0, 5 * MINUTE);
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), change(then)), { now });
+      if (!urgent) await sendDueScheduleNotices(db, at(t0, HOUR));
+      const msgs = await since(before);
+      expect(msgs).toHaveLength(a.players.length);
+      const ends = (await current(m)).endsAt ? "–" : ".";
+      for (const d of msgs) {
+        expect(d.body).toContain(expected);
+        expect(d.body).toContain(`time is now ${shortWhen(m.startsAt, a.team.timezone)}${ends}`);
+      }
+    });
+  }
+
+  it("still says it's back on after a cancel and reopen while a move is being refused", async () => {
+    const { m, t0 } = await movedMatch();
+    const fetchMock = resend();
+    let edited = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (edited) return resendReply(url, init, () => "Down");
+      edited = true;
+      fetchMock.mockImplementation(async (u, i) => resendReply(u, i));
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { status: "cancelled" }), { now: at(t0, 5 * MINUTE) });
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { status: "scheduled", startsAt: m.startsAt }), { now: at(t0, 6 * MINUTE) });
+      fetchMock.mockImplementation(async (u, i) => resendReply(u, i, () => "Down"));
+      return resendReply(url, init, () => "Down");
+    });
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    expect(await rowFor(m)).toMatchObject({ status: "cancelled" });
+    fetchMock.mockImplementation(async (u, i) => resendReply(u, i));
+    const before = await count();
+    await sendDueScheduleNotices(db, at(t0, HOUR));
+    const msgs = await since(before);
+    expect(msgs).toHaveLength(a.players.length);
+    expect(msgs.every((d) => d.body.includes("is back on for"))).toBe(true);
+  });
+
+  it("marks a notice partly told when a newer edit is sent at once while every message is refused", async () => {
+    const m = m0();
+    const t0 = new Date(m.startsAt.getTime() - DAY - HOUR);
+    for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { venue: "Birch Club" }), { now: t0 });
+    const fetchMock = resend();
+    let edited = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (edited) return resendReply(url, init);
+      edited = true;
+      fetchMock.mockImplementation(async (u, i) => resendReply(u, i));
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { venue: "Cedar Club" }), { now: at(t0, 2 * HOUR) });
+      return resendReply(url, init, () => "Down");
+    });
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    expect(await rowFor(m)).toMatchObject({ partlyTold: true, owedPersonIds: null });
+  });
+
+  it("asks an unanswered player once when an RSVP push flushes a \"still on\" notice", async () => {
+    const m = m0();
+    const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+    const quiet = lastPlayer();
+    await sendAsks(db, a.team.id, { matchIds: [m.id], now: at(t0, -HOUR) });
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { startsAt: later(m) }), { now: t0 });
+    let down = true;
+    resend((to) => down && to === quiet.email);
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    down = false;
+    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: m.startsAt }), { now: at(t0, 5 * MINUTE) });
+    const before = await count();
+    await saveBroadcast(db, a.team.id, { kind: "rsvp", title: "Answers", body: "", channels: ["email"], matchId: m.id }, { intent: "send", now: at(t0, 6 * MINUTE) });
+    const got = (await since(before)).filter((d) => d.personId === quiet.id);
+    expect(got).toHaveLength(1);
+    expect(got[0].body).toContain("is still on for");
+  });
+
+  it("sends at once when the time some players heard is within a day, though the baseline and the new time aren't", async () => {
+    const m = m0();
+    const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+    const sooner = at(m.startsAt, -2 * DAY);
+    const quiet = lastPlayer();
+    for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { startsAt: sooner }), { now: t0 });
+    let down = true;
+    resend((to) => down && to === quiet.email);
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    down = false;
+    const r = await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: later(m) }), { now: at(sooner, -12 * HOUR) });
+    expect(r).not.toHaveProperty("pending");
+    expect(r).toMatchObject({ notified: a.players.length });
+    expect(await rowFor(m)).toBeUndefined();
+  });
+
+  it("says it's still on in the lineup messages that carry a partly told undo", async () => {
+    const quiet = lastPlayer();
+    let down = true;
+    resend((to) => down && to === quiet.email);
+    const { m, t0 } = await movedMatch();
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    down = false;
+    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: m.startsAt }), { now: at(t0, 5 * MINUTE) });
+    const before = await count();
+    await publishLineup(db, m.id, await lineupFor(m), at(t0, 6 * MINUTE));
+    const msgs = (await since(before)).filter((d) => d.kind === "lineup");
+    expect(msgs.length).toBeGreaterThan(0);
+    for (const d of msgs) expect(d.body).toContain("is still on for");
+    expect(await rowFor(m)).toBeUndefined();
   });
 
   it("counts players a waiting notice asked in the RSVP push that flushed it", async () => {
