@@ -94,7 +94,8 @@ async function firefox(): Promise<Engine> {
     installed("Firefox", [process.env.FIREFOX_PATH, "/Applications/Firefox.app/Contents/MacOS/firefox", "/usr/bin/firefox"]),
     (profile) => ["--headless", "--remote-debugging-port=0", "--no-remote", "--profile", profile],
     // Several windows are open at once, and none of them should slow down for being behind.
-    `user_pref("dom.min_background_timeout_value", 4);\nuser_pref("dom.timeout.enable_budget_timer_throttling", false);\n`,
+    // Firefox also keeps spare processes ready for sites nobody here will open.
+    `user_pref("dom.min_background_timeout_value", 4);\nuser_pref("dom.timeout.enable_budget_timer_throttling", false);\nuser_pref("dom.ipc.processPrelaunch.enabled", false);\n`,
   );
   const { call, close } = await connect(`${browser.address}/session`);
   await call("session.new", { capabilities: {} });
