@@ -178,9 +178,9 @@ describe("broadcasts", () => {
       { intent: "schedule" },
     );
     expect(row.status).toBe("scheduled");
-    expect(await sendDueBroadcasts(db, new Date(at.getTime() - 1000))).toEqual({ sent: 0 });
-    expect(await sendDueBroadcasts(db, at)).toEqual({ sent: 1 });
-    expect(await sendDueBroadcasts(db, at)).toEqual({ sent: 0 });
+    expect(await sendDueBroadcasts(db, new Date(at.getTime() - 1000))).toEqual({ sent: 0, failed: 0 });
+    expect(await sendDueBroadcasts(db, at)).toEqual({ sent: 1, failed: 0 });
+    expect(await sendDueBroadcasts(db, at)).toEqual({ sent: 0, failed: 0 });
     const [b2] = await db.select().from(broadcast).where(eq(broadcast.id, row.id));
     expect(b2.status).toBe("sent");
     const emails = await db.select().from(delivery).where(eq(delivery.kind, "broadcast"));

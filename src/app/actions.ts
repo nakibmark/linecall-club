@@ -547,7 +547,7 @@ export async function stopAutoAsksAction(_: FormState, fd: FormData): Promise<Fo
 export type SetAnswerResult = {
   /** Names this entry for undoAnswerAction. Null when the answer was already that. */
   eventId: string | null;
-  /** The published lineup spot a No just gave up. Captains have been messaged about it. */
+  /** The published lineup spot a No just gave up. Captains get a message about it in a few minutes. */
   dropoutLine: string | null;
 };
 
@@ -980,7 +980,7 @@ export async function runSchedulerAction(): Promise<FormState> {
   const r = await runScheduled(db, new Date(), { ignoreSendWindow: true });
   revalidatePath("/", "layout");
   return {
-    message: `Scheduler ran: ${r.askMessages} ask message(s), ${r.reminders} reminder(s), ${r.captainAlerts} captain alert(s).`,
+    message: `Scheduler ran: ${r.askMessages} ask message(s), ${r.reminders} reminder(s), ${r.captainAlerts + r.spotAlerts} captain alert(s).`,
   };
 }
 

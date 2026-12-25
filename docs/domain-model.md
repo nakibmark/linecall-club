@@ -89,8 +89,8 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 - Championship matches (`match.stage` other than `local`) also need each player's qualifying matches for that stage. Suggested lineups and available subs use the same check (`isCandidateEligible`).
 - No published slot holds a player whose availability answer for the match is "no". If they can play after all, the captain changes the answer first. (No answer or "maybe" is a warning, not a block.)
 - A published lineup changes only by publishing a new version (the builder locks it until the captain chooses Edit lineup); drafts are separate. Players' links always show the current published lineup.
-- Availability and a place in the lineup are separate. A "no" from a player with a published place gives the place up and alerts the captains, so the page and text replies ask first. A later "yes" changes availability only: it never puts them back, and tells them to check with the captain. A captain can put them back by publishing, which asks them to confirm again.
-- Captains can undo the latest answer one of them entered for a player. It restores the previous answer, note and source, and a place that entry gave up. It is refused once a newer answer exists, or when it would restore a "no" for someone now in the published lineup. Alerts already sent are not recalled.
+- Availability and a place in the lineup are separate. A "no" from a player with a published place gives the place up and the captains hear about it, so the page and text replies ask first. A later "yes" changes availability only: it never puts them back, and tells them to check with the captain. A captain can put them back by publishing, which asks them to confirm again.
+- Captains can undo the latest answer one of them entered for a player. It restores the previous answer, note and source, and a place that entry gave up. It is refused once a newer answer exists, or when it would restore a "no" for someone now in the published lineup. A message already sent can't be recalled, so captains who got one are told the player is back.
 - A lineup with nobody in it is never published as the first version. Open positions need the captain to accept them by name; fewer lines than the format needs is a warning they see in the review. The shared publish service enforces both.
 - Confirmation means "I'll play that day", so it belongs to the player for the match, not to a line. A confirmed player who is moved stays confirmed and is told their new line; a newly added player starts pending. Confirming records availability "yes".
 - A published revision is immutable. Version numbers are gapless per lineup.
@@ -105,6 +105,7 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 - Automatic requests and reminders go to players only after a captain has approved them for that team (`team.auto_asks_since`). Captain alerts don't need it.
 - The first publish of a lineup also tells players sitting out, except those whose current answer for the match is No. Players given a spot or taken out of one are told whatever they answered. `publishAudience` decides this for both the captain's review and the send.
 - A button in an email opens a page and the browser records the answer, never the request that opens the link ([ADR 0006](decisions/0006-player-access-links.md)). A survey's button names its choice by a hash of the words, so it can't come to mean another choice, and it does nothing once that choice is gone.
+- Captains hear about places given up or taken back in one message each, covering every change since the last one, 10 minutes after the first (2 when a match starts within a day). It says where each player ended up, compared with what that captain was last told, and nothing goes out when nothing is different. See [ADR 0014](decisions/0014-captain-alert-batching.md).
 - An email opt-out belongs to the address, on every team, and only the link in an email lifts it. See [ADR 0012](decisions/0012-player-outreach.md).
 
 **External data**
@@ -124,4 +125,4 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 | RSVP history | present: `availability` + `availabilityEvent` (keep) |
 | lineup revisions | `lineup.version` counter; slots overwritten in place |
 | results, ratings, audit log, consent, jobs | not present |
-| notification dedupe | `delivery` log has no uniqueness key; lineup notices are unique per lineup, version and player (`lineup_notice`) and are claimed before sending |
+| notification dedupe | `delivery` log has no uniqueness key; lineup notices are unique per lineup, version and player (`lineup_notice`) and are claimed before sending; `spot_alert` holds what each captain was last told about each player's place |

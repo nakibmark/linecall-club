@@ -7,7 +7,7 @@ import { LINE_COMPLETIONS } from "@/db/schema";
 import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/championship-rules";
 import { effectiveCompletion } from "@/lib/eligibility";
 import { lineupDrafts, lineupNoticeStatus, lineupReviewKey, savedSlots } from "@/lib/lineup-service";
-import { availableSubs, matchContext, rosterWithAnswers } from "@/lib/match-context";
+import { availableSubs, matchContext, rosterWithAnswers, withSuggestedSub } from "@/lib/match-context";
 import { deliverySummary } from "@/lib/messaging/outcomes";
 import { settingsOf } from "@/lib/availability";
 import { getSeason, getTeam } from "@/lib/team-data";
@@ -26,7 +26,13 @@ import { LineupBuilder } from "./builder";
 import { captainOrRedirect } from "@/lib/auth";
 
 /** One match's lineup, results and answers. The Lineups tab shows the next match's; the rest have their own page. */
-export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string; matchId: string; draftId?: string | string[] }) {
+export async function MatchLineup({ teamId, matchId, draftId, suggested }: {
+  teamId: string;
+  matchId: string;
+  draftId?: string | string[];
+  /** From a sub's button in an email about someone dropping out. */
+  suggested?: { spot?: string | string[]; sub?: string | string[] };
+}) {
   // Both pages check access through this, before anything is read.
   const user = await captainOrRedirect(teamId);
   const db = await getDb();
@@ -55,12 +61,15 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
   const draft = drafts.find((d) => d.id === draftId) ?? null;
   // Someone who left the team can't be saved back in, so their spot is really open.
   const onRoster = new Set(ctx.candidates.map((c) => c.personId));
-  const initial: Slots = Object.fromEntries(Object.entries(draft ? draft.slots : ctx.slots).filter(([, id]) => id && onRoster.has(id)));
+  const rostered = (slots: Slots): Slots => Object.fromEntries(Object.entries(slots).filter(([, id]) => id && onRoster.has(id)));
+  const initial = rostered(draft ? draft.slots : ctx.slots);
   const confirmations: Record<string, "pending" | "confirmed" | "declined"> = {};
   for (const r of ctx.slotRows) if (r.notifiedVersion != null) confirmations[`${r.line}-${r.position}:${r.personId}`] = r.confirmation;
   const myResults = stats.perMatch.find((x) => x.match.id === m.id);
   const outcome = myResults?.outcome ?? matchOutcome(fmt, []);
   const locked = outcome.entered > 0;
+  // Only fills in the builder. Nothing is saved until the captain publishes.
+  const withSub = suggested && !draft && !locked ? withSuggestedSub(ctx, suggested) : null;
   const utrOf = new Map(ctx.candidates.map((c) => [c.personId, c.utr]));
   const rec = (pid: string, kind: "singles" | "doubles") => {
     const r = stats.players.get(pid)?.[kind];
@@ -286,6 +295,8 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
         </nav>
       )}
 
+      {withSub && "problem" in withSub && <p role="status" className="muted">{withSub.problem}</p>}
+
       <LineupBuilder
         key={draft?.id ?? ""}
         teamId={teamId}
@@ -302,6 +313,7 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
         format={fmt}
         players={players}
         initial={initial}
+        suggested={withSub && "slots" in withSub ? rostered(withSub.slots) : null}
         reviewKey={lineupReviewKey(ctx)}
         lineupRevision={ctx.lineup?.revision ?? 0}
         draft={draft ? { id: draft.id, name: draft.name, revision: draft.revision } : null}

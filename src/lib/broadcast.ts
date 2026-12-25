@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -93,6 +93,9 @@ export async function saveBroadcast(
     status: opts.intent === "schedule" ? ("scheduled" as const) : opts.intent === "send" ? ("sending" as const) : ("draft" as const),
     // A draft keeps the time the captain picked. Only a scheduled one goes out at it.
     scheduledFor: opts.intent === "send" ? null : input.scheduledFor ?? null,
+    // Whatever stopped it before may be what the captain just fixed.
+    sendAttempts: 0,
+    retryAfter: null,
     updatedAt: now,
   };
   let row: Broadcast;
@@ -277,7 +280,7 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
   }
   const [row] = await db
     .update(broadcast)
-    .set({ status: "sent", sentAt: b.sentAt ?? now, updatedAt: now })
+    .set({ status: "sent", sentAt: b.sentAt ?? now, retryAfter: null, updatedAt: now })
     .where(eq(broadcast.id, b.id))
     .returning();
   return { broadcast: row, sent: reached.length, outcomes: results.flatMap(outcomesOf) };
@@ -361,20 +364,53 @@ export async function pingNonResponders(
   return { pinged: results.filter((r) => r.channels.length).length, outcomes: results.flatMap(outcomesOf) };
 }
 
-/** Scheduled broadcasts whose time has come. Called by the scheduler. */
+/** Tries at sending a scheduled broadcast before leaving it to the captain. scripts/supabase-cron.sql has the same number. */
+export const MAX_BROADCAST_ATTEMPTS = 8;
+/** The wait after the first failed try. Each one after that is twice as long, so the last try is about four hours after the first. */
+export const BROADCAST_RETRY_MS = 2 * 60_000;
+
+/** Its time came and every try failed. It stays as it is until the captain saves or sends it again. */
+export const gaveUpSending = (b: Pick<Broadcast, "status" | "sendAttempts">) => b.status === "scheduled" && b.sendAttempts >= MAX_BROADCAST_ATTEMPTS;
+
+/**
+ * Scheduled broadcasts whose time has come. In production the database asks
+ * for this every minute that one is (docs/dispatch.md), and the scheduler does
+ * it on every run. One that fails doesn't hold up the others, and is tried
+ * again less and less often. Returns how many went out and how many failed.
+ */
 export async function sendDueBroadcasts(db: DB, now = new Date()) {
-  // Claim each due broadcast first so overlapping scheduler runs don't both send it.
-  const due = await db
-    .update(broadcast)
-    .set({ status: "sending", updatedAt: now })
-    .where(and(eq(broadcast.status, "scheduled"), lte(broadcast.scheduledFor, now)))
-    .returning({ id: broadcast.id, teamId: broadcast.teamId });
-  let sent = 0;
-  for (const b of due) {
-    await sendBroadcast(db, b.teamId, b.id, now);
-    sent++;
+  const dueAt = sql`coalesce(${broadcast.retryAfter}, ${broadcast.scheduledFor})`;
+  const isDue = and(eq(broadcast.status, "scheduled"), lt(broadcast.sendAttempts, MAX_BROADCAST_ATTEMPTS), sql`${dueAt} <= ${now.toISOString()}::timestamptz`);
+  const due = await db.select({ id: broadcast.id }).from(broadcast).where(isDue).orderBy(dueAt, asc(broadcast.id));
+  const count = { sent: 0, failed: 0 };
+  for (const { id } of due) {
+    let b: Broadcast | undefined;
+    try {
+      // Claimed one at a time, so overlapping runs don't both send it and a run that stops leaves the rest due.
+      [b] = await db.update(broadcast).set({ status: "sending", updatedAt: now }).where(and(eq(broadcast.id, id), isDue)).returning();
+      if (!b) continue;
+      await sendBroadcast(db, b.teamId, b.id, now);
+      count.sent++;
+    } catch (error) {
+      count.failed++;
+      console.error("Couldn't send a scheduled broadcast", id, error);
+      if (b) await tryAgainLater(db, b, now);
+    }
   }
-  return { sent };
+  return count;
+}
+
+/**
+ * Trying again can't send it to anyone twice, because everyone is claimed
+ * before it goes out to them. That also means it won't reach people who were
+ * claimed but not sent to when it failed.
+ */
+async function tryAgainLater(db: DB, b: Broadcast, now: Date) {
+  await db
+    .update(broadcast)
+    .set({ status: "scheduled", sendAttempts: b.sendAttempts + 1, retryAfter: new Date(now.getTime() + BROADCAST_RETRY_MS * 2 ** b.sendAttempts) })
+    .where(and(eq(broadcast.id, b.id), eq(broadcast.status, "sending")))
+    .catch((error) => console.error("Couldn't put a scheduled broadcast back", b.id, error));
 }
 
 /** The player opened their broadcast link (recorded from the browser, not on GET). */

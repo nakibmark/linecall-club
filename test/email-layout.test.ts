@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
+import { afterWait, setClock } from "./captain-alerts";
 import { createTestDb } from "./db";
 import { emailsIn, resendReply, type SentEmail } from "./resend";
 import type { DB } from "@/db";
 import { lineupSlot, match, type Match } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
-import { alertCaptainsOfDropout, alertCaptainsOfReconfirm, recordResponse, sendAsks, sendCaptainAlerts, sendReminders } from "@/lib/availability";
+import { recordResponse, sendAsks, sendCaptainAlerts, sendReminders, setSlotConfirmation } from "@/lib/availability";
 import { choiceFor, saveBroadcast } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
@@ -204,12 +205,30 @@ describe("team emails", () => {
   });
 
   it("have a button for captain alerts", async () => {
-    const alerts = [
-      () => alertCaptainsOfDropout(db, m.id, a.players[0].id, "S1"),
-      () => alertCaptainsOfReconfirm(db, m.id, a.players[0].id, "S1"),
-      () => sendCaptainAlerts(db, a.team.id, new Date(m.startsAt.getTime() - 58 * HOUR)),
-    ];
-    for (const alert of alerts) expect(labels((await sentBy(alert))[0])).toEqual(["Open the lineup", STOP]);
+    expect(labels((await sentBy(() => sendCaptainAlerts(db, a.team.id, new Date(m.startsAt.getTime() - 58 * HOUR))))[0])).toEqual(["Open the lineup", STOP]);
+  });
+
+  it("have buttons for the subs who could take a spot, and one for the lineup", async () => {
+    setClock(asking());
+    const slots = await lineupFor();
+    await publishLineup(db, m.id, slots, asking());
+    const change = (key: string, confirmation: "confirmed" | "declined") => setSlotConfirmation(db, m.id, slots[key]!, confirmation, "web");
+    const sent = (...changes: [string, "confirmed" | "declined"][]) => sentBy(async () => {
+      for (const c of changes) await change(...c);
+      await afterWait(db, a.team.id);
+    });
+    // The sample team has two who could step in.
+    const [one] = await sent(["S1-1", "declined"]);
+    expect(labels(one)).toEqual(["Put Joe Ferraro at S1", "Put Kevin Liu at S1", "Open the lineup", STOP]);
+    const [back] = await sent(["S1-1", "confirmed"]);
+    expect(labels(back)).toEqual(["Open the lineup", STOP]);
+    const [several] = await sent(["S1-1", "declined"], ["D3-2", "declined"], ["S2-1", "declined"]);
+    expect(labels(several)).toEqual([
+      ...["S1", "S2", "D3"].flatMap((line) => [`Put Joe Ferraro at ${line}`, `Put Kevin Liu at ${line}`]),
+      "Open the lineup", STOP,
+    ]);
+    // One ink pill, for the thing most captains will do.
+    expect(several.html!.match(/class="btn primary"/g)).toHaveLength(1);
   });
 
   it("have a button for messages from a captain", async () => {

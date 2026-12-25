@@ -32,7 +32,7 @@ import type { Outcome } from "./messaging/outcomes";
 import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
-import { availableSubs, loadMatchContext } from "./match-context";
+import { noteSpotChange, sendDueSpotAlerts } from "./spot-alerts";
 import { inTz, shortWhen } from "./time";
 import { getFormat, totalSlots } from "./usta";
 import { eventLine } from "./events";
@@ -101,6 +101,9 @@ export function responseUrl(token: string) {
 // ---------------------------------------------------------------------------
 
 type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+
+/** What noteSpotChange needs to know about the match. */
+const SPOT_MATCH = { id: match.id, teamId: match.teamId, startsAt: match.startsAt };
 
 type ResponseInput = {
   matchId: string;
@@ -193,14 +196,14 @@ async function publishedSlot(db: DB | Tx, matchId: string, personId: string) {
  * Record a player's answer for a match. Keeps one current row plus an
  * append-only history in a single transaction. If a player who is in the
  * published lineup says No, their slot is marked declined in the same
- * transaction and captains are told after commit. With `askBeforeDropout`,
+ * transaction and noted for the captains. With `askBeforeDropout`,
  * that No is turned down with a SpotAtStakeError instead, so the player can
  * be told what it means first.
  */
 export async function recordResponse(db: DB, { askBeforeDropout, giveUpLine, ...input }: ResponseInput & { askBeforeDropout?: boolean; giveUpLine?: string }) {
   const result = await db.transaction(async (tx) => {
     // Serialize per-match writes with lineup edits/publishes and slot confirmations.
-    const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, input.matchId)).for("update");
+    const [m] = await tx.select(SPOT_MATCH).from(match).where(eq(match.id, input.matchId)).for("update");
     if (!m) throw new Error("Match not found");
 
     const state = await playerState(tx, input.matchId, input.personId);
@@ -208,16 +211,14 @@ export async function recordResponse(db: DB, { askBeforeDropout, giveUpLine, ...
     if (giving && (askBeforeDropout || giveUpLine !== undefined) && giving.line !== giveUpLine) throw new SpotAtStakeError(giving.line);
 
     const change = await writeResponse(tx, input, state, giving?.confirmation === "declined" ? undefined : giving?.confirmation);
-    if (!change.changed) return { changed: false as const, dropoutLine: null };
+    if (!change.changed) return { changed: false as const };
     if (giving) {
       await tx.update(lineupSlot).set({ confirmation: "declined" }).where(eq(lineupSlot.id, giving.id));
+      await noteSpotChange(tx, m, input.personId);
     }
     return { ...change, dropoutLine: giving?.line ?? null };
   });
 
-  if (result.dropoutLine) {
-    await alertCaptainsOfDropout(db, input.matchId, input.personId, result.dropoutLine);
-  }
   return result.changed
     ? { changed: true as const, previous: result.previous, eventId: result.eventId, dropoutLine: result.dropoutLine }
     : { changed: false as const };
@@ -231,8 +232,8 @@ export type UndoAnswerResult =
  * Take back an answer a captain just entered by mistake, including back to no
  * answer at all. Names the exact history entry, and only works while that is
  * still the player's latest answer: anything the player or another captain has
- * said since stays. History keeps both the entry and the correction. Messages
- * already triggered (a dropout alert) can't be recalled.
+ * said since stays. History keeps both the entry and the correction. Captains
+ * who were already told about a spot it gave up hear that the player is back.
  */
 export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string): Promise<UndoAnswerResult> {
   const newer: UndoAnswerResult = { ok: false, error: "This answer has changed since, so it was left as it is" };
@@ -246,7 +247,7 @@ export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string)
     const { event } = found;
     const { matchId, personId } = event;
     // Same lock as every other write about this match.
-    await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
+    const [m] = await tx.select(SPOT_MATCH).from(match).where(eq(match.id, matchId)).for("update");
     const [latest] = await tx
       .select({ id: availabilityEvent.id, at: availabilityEvent.createdAt })
       .from(availabilityEvent)
@@ -286,7 +287,10 @@ export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string)
       createdAt: nextEntryTime(latest.at),
     });
     const back = event.gaveUpConfirmation && slot?.confirmation === "declined" ? slot : null;
-    if (back) await tx.update(lineupSlot).set({ confirmation: event.gaveUpConfirmation! }).where(eq(lineupSlot.id, back.id));
+    if (back) {
+      await tx.update(lineupSlot).set({ confirmation: event.gaveUpConfirmation! }).where(eq(lineupSlot.id, back.id));
+      await noteSpotChange(tx, m, personId);
+    }
     return { ok: true, restored: event.previous, spotBack: back?.line ?? null };
   });
 }
@@ -367,43 +371,6 @@ export async function answerFromLink(
     db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id)),
   ]);
   return { spot: spots.get(m.id) ?? null };
-}
-
-export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: string, line: string) {
-  const [ctx, [p]] = await Promise.all([
-    loadMatchContext(db, matchId),
-    db.select().from(person).where(eq(person.id, personId)),
-  ]);
-  if (!ctx || !p) return;
-  const { match: m, team: t } = ctx;
-  const subs = availableSubs(ctx);
-  const when = shortWhen(m.startsAt, t.timezone);
-  const subText = subs.length ? `Available subs: ${subs.map((s) => s.name).join(", ")}.` : "No eligible unused players have said yes.";
-  const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
-  await alertCaptains(db, t.id, {
-    sms: `Line Call Club: ${p.name} can't make ${line} on ${when} vs ${m.opponent}. ${subText} ${link}`,
-    subject: `${p.name} dropped out of ${line} (${when})`,
-    ...composeEmail([`${p.name} can't make ${line} on ${when} vs ${m.opponent}.`, subText, openLineup(link)]),
-  });
-}
-
-export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId: string, line: string) {
-  const [[found], [p]] = await Promise.all([
-    db.select({ match, team }).from(match).innerJoin(team, eq(team.id, match.teamId)).where(eq(match.id, matchId)),
-    db.select().from(person).where(eq(person.id, personId)),
-  ]);
-  if (!found || !p) return;
-  const { match: m, team: t } = found;
-  const when = shortWhen(m.startsAt, t.timezone);
-  const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
-  await alertCaptains(db, t.id, {
-    sms: `Line Call Club: ${p.name} can play ${line} on ${when} vs ${m.opponent} after all and re-confirmed. ${link}`,
-    subject: `${p.name} re-confirmed for ${line} (${when})`,
-    ...composeEmail([
-      `${p.name} previously dropped out of ${line} on ${when} vs ${m.opponent}, and has now re-confirmed their spot.`,
-      openLineup(link),
-    ]),
-  });
 }
 
 const openLineup = (href: string) => ({ buttons: [{ label: "Open the lineup", href, primary: true }] });
@@ -814,7 +781,8 @@ export async function answerCounts(db: DB, matchId: string) {
  * local hours (start inclusive, end exclusive) in each team's time zone, so a
  * scheduler that runs every 15 minutes never texts anyone overnight. Work that
  * falls due outside the window waits for the first run after it opens.
- * Captain-triggered sends and scheduled broadcasts are not held.
+ * Captain-triggered sends, scheduled broadcasts and news about lineup spots
+ * are not held.
  */
 export const SEND_WINDOW = { startHour: 9, endHour: 20 } as const;
 
@@ -831,7 +799,9 @@ export function inSendWindow(now: Date, timezone: string) {
  */
 export async function runScheduled(db: DB, now = new Date(), opts: { ignoreSendWindow?: boolean } = {}) {
   const teams = await db.select({ id: team.id, timezone: team.timezone, autoAsksSince: team.autoAsksSince }).from(team);
-  const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0 };
+  // Not held for daytime: these answer something a player just did, and are normally sent within minutes.
+  const { sent: spotAlerts } = await sendDueSpotAlerts(db, now);
+  const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0, spotAlerts };
   for (const t of teams) {
     if (!opts.ignoreSendWindow && !inSendWindow(now, t.timezone)) {
       out.outsideWindow++;
@@ -952,9 +922,9 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
     if (!r) return "You're not in the lineup for that match anymore.";
     return reply === "yes"
       ? r.reconfirmed
-        ? `Confirmed: ${r.line} on ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. Your captain has been told you're back in.`
+        ? `Confirmed: ${r.line} on ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. You're back in the lineup.`
         : `Confirmed: ${r.line} on ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. See you there!`
-      : `Thanks for letting us know. Your captain has been told you can't make ${shortWhen(m.startsAt, t.timezone)}.`;
+      : `Thanks for letting us know. We'll tell your captain you can't make ${shortWhen(m.startsAt, t.timezone)}.`;
   }
 
   const activePairs = pairs.filter(({ m }) => m.status !== "cancelled");
@@ -987,16 +957,16 @@ export async function setSlotConfirmation(
   confirmation: "confirmed" | "declined",
   source: Source,
 ) {
-  const result = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
     // Serialize with lineup edits/publishes so confirmations are never lost across line moves.
-    const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
+    const [m] = await tx.select(SPOT_MATCH).from(match).where(eq(match.id, matchId)).for("update");
     if (!m) return null;
 
     const state = await playerState(tx, matchId, personId);
     const { slot, publishedAt } = state;
     if (!slot) return null;
 
-    let alert: "dropout" | "reconfirm" | null = null;
+    const reconfirmed = !!publishedAt && slot.confirmation === "declined" && confirmation === "confirmed";
     if (slot.confirmation !== confirmation) {
       await tx.update(lineupSlot).set({ confirmation }).where(eq(lineupSlot.id, slot.id));
       await writeResponse(tx, {
@@ -1005,10 +975,7 @@ export async function setSlotConfirmation(
         response: confirmation === "declined" ? "no" : "yes",
         source,
       }, state);
-      if (publishedAt) {
-        if (confirmation === "declined") alert = "dropout";
-        else if (slot.confirmation === "declined" && confirmation === "confirmed") alert = "reconfirm";
-      }
+      if (reconfirmed || (publishedAt && confirmation === "declined")) await noteSpotChange(tx, m, personId);
     } else {
       // The captain may have recorded this same answer. A player explicitly
       // agreeing to it makes it their own, so Undo can't take it back.
@@ -1017,15 +984,8 @@ export async function setSlotConfirmation(
         eq(availability.response, confirmation === "declined" ? "no" : "yes"), eq(availability.source, "captain"),
       ));
     }
-    return { line: slot.line, alert };
+    return { line: slot.line, reconfirmed };
   });
-  if (!result) return null;
-  if (result.alert === "dropout") {
-    await alertCaptainsOfDropout(db, matchId, personId, result.line);
-  } else if (result.alert === "reconfirm") {
-    await alertCaptainsOfReconfirm(db, matchId, personId, result.line);
-  }
-  return { line: result.line, reconfirmed: result.alert === "reconfirm" };
 }
 
 /**

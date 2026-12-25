@@ -25,7 +25,7 @@ export function AnswerUndo({ teamId }: { teamId: string }) {
         if (!r.ok) text = r.error;
         else {
           text = `${entry.label}: back to ${answerLabel(r.restored).toLowerCase()}`;
-          if (r.spotBack) text += ` and back in ${r.spotBack}. A message about it can’t be recalled, so let your co-captains know`;
+          if (r.spotBack) text += ` and back in ${r.spotBack}. Any captain who was already told gets an update`;
         }
       } catch {
         // Offline or signed out: leave Undo there to try again.
@@ -57,7 +57,7 @@ export function AnswerUndo({ teamId }: { teamId: string }) {
             {shown}
             {entry?.dropoutLine && !retry && (
               <span className="block text-muted">
-                This gave up {entry.dropoutLine}, and captains are told about it. Undo puts both back, but can’t recall a message
+                This gave up {entry.dropoutLine}, so captains get a message in a few minutes unless you undo it
               </span>
             )}
           </span>

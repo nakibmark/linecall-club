@@ -245,6 +245,8 @@ export const match = pgTable(
   },
   (t) => [
     index("match_team_starts").on(t.teamId, t.startsAt),
+    // Lets another table's foreign key prove that a match belongs to a team.
+    uniqueIndex("match_id_team").on(t.id, t.teamId),
     check("match_kind_valid", sql`${t.kind} in ('match', 'practice', 'clinic', 'social')`),
     check("match_stage_valid", sql`${t.stage} in ('local', 'district', 'sectional', 'national')`),
     check("match_price_nonneg", sql`${t.priceCents} is null or ${t.priceCents} >= 0`),
@@ -371,6 +373,47 @@ export const lineupNotice = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * What each captain knows about a player giving up, or getting back, a place
+ * in a published lineup. The place itself is in lineup_slot: this holds only
+ * what the captain was last told, and since when there may be news for them
+ * (see lib/spot-alerts.ts).
+ */
+export const spotAlert = pgTable(
+  "spot_alert",
+  {
+    id: id(),
+    teamId: uuid("team_id").notNull(),
+    matchId: uuid("match_id").notNull(),
+    /** The player whose place it is. */
+    personId: uuid("person_id").notNull(),
+    captainId: uuid("captain_id").notNull(),
+    /**
+     * The lineup version in which this captain was told the player can't play.
+     * It says nothing about a later version: publishing one gives everyone in
+     * it their place afresh.
+     */
+    toldOutVersion: integer("told_out_version"),
+    /** The first change since the captain was last told. Null when there's none. */
+    changedAt: timestamp("changed_at", { withTimezone: true }),
+    /** When to tell them. */
+    dueAt: timestamp("due_at", { withTimezone: true }),
+  },
+  (t) => [
+    unique("spot_alert_captain").on(t.matchId, t.personId, t.captainId),
+    // The match, the player and the captain all belong to this one team.
+    foreignKey({ columns: [t.matchId, t.teamId], foreignColumns: [match.id, match.teamId] }).onDelete("cascade"),
+    foreignKey({ columns: [t.teamId, t.personId], foreignColumns: [membership.teamId, membership.personId] }).onDelete("cascade"),
+    foreignKey({ columns: [t.teamId, t.captainId], foreignColumns: [membership.teamId, membership.personId] }).onDelete("cascade"),
+    index("spot_alert_player").on(t.teamId, t.personId),
+    index("spot_alert_team_captain").on(t.teamId, t.captainId),
+    index("spot_alert_due").on(t.dueAt).where(sql`${t.dueAt} is not null`),
+    check("spot_alert_waiting", sql`(${t.changedAt} is null) = (${t.dueAt} is null)`),
+    check("spot_alert_due_later", sql`${t.dueAt} > ${t.changedAt}`),
+    check("spot_alert_version_positive", sql`${t.toldOutVersion} > 0`),
+  ],
+).enableRLS();
+
 /** Result of one line of a played match. */
 export const lineResult = pgTable(
   "line_result",
@@ -434,6 +477,9 @@ export const broadcast = pgTable(
     /** sending = claimed by a sender, so a retry or a second scheduler run can't send it twice. */
     status: text("status", { enum: ["draft", "scheduled", "sending", "sent"] }).notNull().default("draft"),
     scheduledFor: timestamp("scheduled_for", { withTimezone: true }),
+    /** Times that sending it when it was due has failed, and when to try again (see sendDueBroadcasts). */
+    sendAttempts: integer("send_attempts").notNull().default(0),
+    retryAfter: timestamp("retry_after", { withTimezone: true }),
     sentAt: timestamp("sent_at", { withTimezone: true }),
     createdBy: uuid("created_by").references(() => person.id, { onDelete: "set null" }),
     createdAt: createdAt(),
@@ -441,8 +487,11 @@ export const broadcast = pgTable(
   },
   (t) => [
     index("broadcast_team").on(t.teamId, t.createdAt),
+    // What's due is looked up every minute (scripts/supabase-cron.sql).
+    index("broadcast_due").on(sql`coalesce(${t.retryAfter}, ${t.scheduledFor})`).where(sql`${t.status} = 'scheduled'`),
     check("broadcast_kind_valid", sql`${t.kind} in ('announcement', 'newsletter', 'survey', 'rsvp')`),
     check("broadcast_status_valid", sql`${t.status} in ('draft', 'scheduled', 'sending', 'sent')`),
+    check("broadcast_send_attempts_valid", sql`${t.sendAttempts} >= 0`),
     check("broadcast_scheduled_has_time", sql`${t.status} <> 'scheduled' or ${t.scheduledFor} is not null`),
   ],
 );

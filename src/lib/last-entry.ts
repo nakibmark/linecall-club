@@ -6,7 +6,7 @@ export type Entry = {
   label: string;
   from: Response | null;
   to: Response;
-  /** The lineup spot this No gave up. Captains have been messaged about it. */
+  /** The lineup spot this No gave up. Captains get a message about it in a few minutes. */
   dropoutLine: string | null;
 };
 

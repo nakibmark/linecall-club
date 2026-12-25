@@ -17,3 +17,4 @@ One file per consequential decision, numbered, never deleted (superseded ones ar
 | [0011](0011-captain-passkeys.md) | Optional passkeys for captain sign-in | Proposed |
 | [0012](0012-player-outreach.md) | Player outreach: approval, replies and email opt-out | Proposed |
 | [0013](0013-batched-team-email.md) | Team email in one request | Proposed |
+| [0014](0014-captain-alert-batching.md) | One alert per captain, sent when the database says it's due | Accepted |
