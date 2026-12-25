@@ -3,6 +3,7 @@
 import { createContext, startTransition, useActionState, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import type { FormState } from "@/app/actions";
+import { InlineScript } from "./inline-script";
 
 const FIELD_ERROR = "data-field-error";
 
@@ -158,17 +159,29 @@ export function SubmitButton({
   );
 }
 
-/** Submits its form once on mount. Used by one-tap links so bots that prefetch links don't record answers. */
+/**
+ * Submits its form once on mount. Used by one-tap links so bots that prefetch links don't record answers.
+ *
+ * Before then, the browser posts the page's other forms itself, to the address
+ * the link opened. A tap on one of those is newer than the link, so the link's
+ * answer comes out of the address, and isn't sent after it.
+ */
 export function AutoSubmit({ formId, keepUrl }: { formId: string; keepUrl?: boolean }) {
   const done = useRef(false);
   useEffect(() => {
     if (done.current) return;
     done.current = true;
+    if (!keepUrl && !window.location.search) return;
     (document.getElementById(formId) as HTMLFormElement | null)?.requestSubmit();
     // Drop ?m=&a= so a refresh doesn't replay the tap over a later change.
     if (!keepUrl) window.history.replaceState(null, "", window.location.pathname);
   }, [formId, keepUrl]);
-  return null;
+  if (keepUrl) return null;
+  return (
+    <InlineScript
+      html={`addEventListener("submit", function (e) { if (e.target.id !== ${JSON.stringify(formId)} && location.search) history.replaceState(null, "", location.pathname); }, true)`}
+    />
+  );
 }
 
 export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {

@@ -1,5 +1,5 @@
 import { createServer, request } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 
 type Prefetch = { path: string; url: string; headers: Record<string, string> };
 
@@ -23,6 +23,7 @@ export async function openGate(app: string, cookie: string) {
   // Requests the app hasn't finished answering, and when it last did.
   let waiting = 0;
   let answered = 0;
+  const posted: string[] = [];
 
   const server = createServer((req, res) => {
     const url = req.url ?? "/";
@@ -32,6 +33,7 @@ export async function openGate(app: string, cookie: string) {
       res.end("<!doctype html><title>Signed in</title>");
       return;
     }
+    if (req.method === "POST") posted.push(url);
     const isAction = "next-action" in req.headers;
     const rsc = "rsc" in req.headers && !isAction;
     const opens = rsc && !("next-router-prefetch" in req.headers);
@@ -61,6 +63,17 @@ export async function openGate(app: string, cookie: string) {
     if ((holding === "open" && opens) || (holding === "action" && isAction) || (holding === "script" && url.endsWith(".js"))) held.push(forward);
     else forward();
   });
+  // The dev server's pages wait for their WebSocket before React starts.
+  server.on("upgrade", (req, socket, head) => {
+    const passed = connect(Number(new URL(app).port), "localhost", () => {
+      const headers = req.rawHeaders.map((text, i) => (i % 2 ? `${text}\r\n` : `${text}: `)).join("");
+      passed.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n`);
+      passed.write(head);
+      passed.pipe(socket).pipe(passed);
+    });
+    passed.on("error", () => socket.destroy());
+    socket.on("error", () => passed.destroy());
+  });
   await new Promise<void>((resolve) => server.listen(0, "localhost", resolve));
   const { port } = server.address() as AddressInfo;
   const origin = `http://w${++gates}.localhost:${port}`;
@@ -82,6 +95,8 @@ export async function openGate(app: string, cookie: string) {
       held.shift()?.();
     },
     held: () => held.length,
+    /** The address of everything posted so far, oldest first. */
+    posted: () => [...posted],
     /** What was prefetched since the last call. */
     takePrefetched: () => prefetched.splice(0),
     async close() {
