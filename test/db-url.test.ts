@@ -1,10 +1,13 @@
 import { X509Certificate } from "node:crypto";
 import { rootCertificates } from "node:tls";
 import { Client } from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { postgresConfig } from "@/db/postgres";
 import { SUPABASE_ROOT_CAS } from "@/db/supabase-ca";
 import { appDatabaseUrl, migrationDatabaseUrl } from "@/db/url";
+
+// A real context can't be asked which authorities it trusts, so keep what it was made from.
+vi.mock("node:tls", async (original) => ({ ...(await original<typeof import("node:tls")>()), createSecureContext: (options: object) => options }));
 
 const supabase =
   "postgres://postgres.ref:pw@aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x";
@@ -34,7 +37,7 @@ describe("database URL selection", () => {
 describe("postgresConfig", () => {
   /** What pg makes of the settings, which the URL and the `ssl` option both feed. */
   const connection = (url: string) => new Client(postgresConfig(url));
-  const verified = { ca: [...rootCertificates, ...SUPABASE_ROOT_CAS] };
+  const verified = { secureContext: { ca: [...rootCertificates, ...SUPABASE_ROOT_CAS] } };
 
   it.each(["prefer", "require", "verify-ca", "verify-full"])("checks the server's certificate for sslmode=%s", (mode) => {
     // No checkServerIdentity or rejectUnauthorized, so Node's strict defaults hold.

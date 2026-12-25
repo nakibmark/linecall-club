@@ -17,7 +17,7 @@ import { appDatabaseUrl } from "./url";
  */
 export type DB = PgliteDatabase<typeof schema>;
 
-const g = globalThis as unknown as { __courtcallDb?: Promise<DB> };
+const g = globalThis as unknown as { __courtcallDb?: Promise<{ db: DB; ready?: () => void }> };
 
 /**
  * Every DB read is request-time data: `io()` tells Next.js (Cache Components)
@@ -25,24 +25,26 @@ const g = globalThis as unknown as { __courtcallDb?: Promise<DB> };
  */
 export async function getDb(): Promise<DB> {
   await io();
-  if (!g.__courtcallDb) g.__courtcallDb = connect();
-  return g.__courtcallDb;
+  g.__courtcallDb ??= connect();
+  const { db, ready } = await g.__courtcallDb;
+  ready?.();
+  return db;
 }
 
-async function connect(): Promise<DB> {
+async function connect(): Promise<{ db: DB; ready?: () => void }> {
   const url = appDatabaseUrl();
   if (url) {
-    const { createPostgresDb } = await import("./postgres");
+    const { createPostgresDb, openTogether } = await import("./postgres");
     const db = createPostgresDb(url, { max: 5 });
     // Vercel suspends an idle instance, and pg's idle timers with it. This keeps
     // the instance up until they have closed its connections (10 seconds), so
     // the next request doesn't start on one the pooler has since dropped.
     attachDatabasePool(db.$client);
-    return db as unknown as DB;
+    return { db: db as unknown as DB, ready: () => openTogether(db.$client) };
   }
   if (process.env.VERCEL) {
     throw new Error("No database configured. Set POSTGRES_URL (Supabase) or DATABASE_URL for this environment.");
   }
   const { createPgliteDb } = await import("./pglite");
-  return createPgliteDb(process.env.PGLITE_DIR ?? ".data/pglite");
+  return { db: await createPgliteDb(process.env.PGLITE_DIR ?? ".data/pglite") };
 }

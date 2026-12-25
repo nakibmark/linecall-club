@@ -1,8 +1,15 @@
-import { rootCertificates } from "node:tls";
+import { createSecureContext, rootCertificates, type SecureContext } from "node:tls";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool, type PoolConfig } from "pg";
 import * as schema from "./schema";
 import { SUPABASE_ROOT_CAS } from "./supabase-ca";
+
+/**
+ * Reading over a hundred certificates takes a few milliseconds of CPU. Given
+ * as a list, every new connection would do that again, so they share one.
+ */
+let trusted: SecureContext | undefined;
+const trustedAuthorities = () => (trusted ??= createSecureContext({ ca: [...rootCertificates, ...SUPABASE_ROOT_CAS] }));
 
 /** The modes pg checks the server's certificate for, `require` included. */
 const VERIFIED_SSL_MODES = ["prefer", "require", "verify-ca", "verify-full"];
@@ -21,7 +28,7 @@ export function postgresConfig(url: string): PoolConfig {
   const parsed = new URL(url);
   if (!VERIFIED_SSL_MODES.includes(parsed.searchParams.get("sslmode") ?? "")) return { connectionString: url };
   parsed.searchParams.delete("sslmode");
-  return { connectionString: parsed.toString(), ssl: { ca: [...rootCertificates, ...SUPABASE_ROOT_CAS] } };
+  return { connectionString: parsed.toString(), ssl: { secureContext: trustedAuthorities() } };
 }
 
 /**
@@ -43,4 +50,17 @@ export function createPostgresDb(url: string, { max }: { max: number }) {
   });
   pool.on("error", () => {});
   return drizzle(pool, { schema });
+}
+
+/**
+ * Opens an empty pool's connections together. A page's first query needs one
+ * and its next few need the rest, and each takes several round trips to open.
+ * One at a time, the page would wait for that twice.
+ */
+export function openTogether(pool: Pool) {
+  if (pool.totalCount) return;
+  for (let i = 0; i < pool.options.max; i++) {
+    // Whatever is wrong, the query that needs a connection reports it.
+    pool.connect().then((client) => client.release(), () => {});
+  }
 }

@@ -5,7 +5,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DB } from "@/db";
-import { createPostgresDb } from "@/db/postgres";
+import { createPostgresDb, openTogether } from "@/db/postgres";
 import { broadcast, broadcastRecipient, delivery, membership, person, responseToken } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { linkAuthUser } from "@/lib/auth-link";
@@ -66,6 +66,29 @@ describe.skipIf(!server)("Postgres through pg", () => {
   const someoneWaits = () => vi.waitFor(async () => {
     const { rows } = await db.execute(sql`select 1 from pg_stat_activity where datname = ${name} and wait_event_type = 'Lock'`);
     expect(rows).toHaveLength(1);
+  });
+
+  it("opens an empty pool's connections together, and only an empty one's", async () => {
+    const pool = createPostgresDb(server!, { max: 3 }).$client;
+    const connected = vi.fn();
+    pool.on("connect", connected);
+    openTogether(pool);
+    openTogether(pool);
+    expect((await pool.query("select 1 as one")).rows).toEqual([{ one: 1 }]);
+    await vi.waitFor(() => expect(pool.idleCount).toBe(3));
+    expect(connected).toHaveBeenCalledTimes(3);
+    const connect = vi.spyOn(pool, "connect");
+    openTogether(pool);
+    expect(connect).not.toHaveBeenCalled();
+    await pool.end();
+  });
+
+  it("leaves it to the query to say the server can't be reached", async () => {
+    const pool = createPostgresDb("postgres://u:pw@localhost:1/none", { max: 3 }).$client;
+    openTogether(pool);
+    await expect(pool.query("select 1")).rejects.toMatchObject({ code: "ECONNREFUSED" });
+    await vi.waitFor(() => expect(pool.totalCount).toBe(0));
+    await pool.end();
   });
 
   it("reads back every kind of value the schema stores", async () => {
