@@ -13,7 +13,7 @@ export default defineConfig({
     include: ["test/runtime/**/*.runtime.ts"],
     // These only talk to the server, so once, along with Firefox, is enough.
     exclude: OTHER_BROWSER ? ["**/clean-logs.runtime.ts", "**/dev-insights.runtime.ts"] : [],
-    globalSetup: base.test?.globalSetup,
+    globalSetup: ["test/global-setup.ts", "test/runtime/keeper.ts"],
     testTimeout: 60000,
     hookTimeout: 60000,
     // Safari can only be driven by one test file at a time.

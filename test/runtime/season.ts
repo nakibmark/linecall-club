@@ -1,5 +1,4 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { and, eq, gt } from "drizzle-orm";
@@ -22,7 +21,7 @@ export const TEAM_NAME = "Ace Angels";
 
 /** The app serving a mid-season team that both a real captain and a demo captain run. `theme` is how they both see it. */
 export async function serveSeason(mode: "start" | "dev", { ended = false, theme = "quiet" as Theme } = {}) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-runtime-"));
+  const dir = mkdtempSync(path.join(inject("runDir"), "season-"));
   const data = path.join(dir, "db");
   // A copy of the migrated database that test/global-setup.ts keeps.
   const client = new PGlite({ dataDir: data, loadDataDir: new Blob([readFileSync(inject("pgliteTemplate"))]) });

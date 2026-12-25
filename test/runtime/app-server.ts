@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { createRequire } from "node:module";
+import { inject } from "vitest";
 import { localEnv } from "../../scripts/local-env";
+import { keep } from "./keeper";
 
 const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
 
@@ -27,6 +29,7 @@ export async function startApp(mode: "start" | "dev", env: Record<string, string
       NODE_ENV: mode === "dev" ? "development" : "production",
     },
   });
+  keep(inject("runDir"), child);
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   await new Promise<void>((resolve, reject) => {
     for (const stream of [child.stdout, child.stderr]) {
