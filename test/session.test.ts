@@ -16,7 +16,7 @@ import { config, proxy } from "@/proxy";
 
 describe("where the proxy refreshes a session", () => {
   const proxied = (url: string) => runsOn({ config, url });
-  const routes = readdirSync("src/app", { recursive: true, encoding: "utf8" }).filter((file) => /(^|\/)(page\.tsx|route\.ts)$/.test(file));
+  const routes = readdirSync("src/app", { recursive: true, encoding: "utf8" }).filter((file) => /(^|\/)(page|route)\.[jt]sx?$/.test(file));
   const urlOf = (file: string) => `/${file.split("/").slice(0, -1).filter((part) => !part.startsWith("(")).join("/").replace(/\[\w+\]/g, "x")}`;
 
   it("is every page and download that needs a sign-in, and nothing a private link opens", () => {
@@ -90,12 +90,19 @@ describe("who is signed in", () => {
     expect(await getCurrentUser()).toBeNull();
   });
 
-  it("is nobody when the token was changed or isn't Supabase's", async () => {
+  it("is nobody when the token was changed, malformed, or isn't Supabase's", async () => {
     const { access_token, ...rest } = JSON.parse(Buffer.from(supabase.signedIn().split("base64-")[1], "base64url").toString());
     const [header, , signature] = access_token.split(".");
     const claims = Buffer.from(JSON.stringify({ sub: captain.id, email: captain.email, exp: rest.expires_at })).toString("base64url");
     const forged = { ...rest, access_token: `${header}.${claims}.${signature}` };
-    for (const value of [`base64-${Buffer.from(JSON.stringify(forged)).toString("base64url")}`, "base64-e30", "base64-%", "nonsense"]) {
+    const malformed = { ...rest, access_token: "aaaa.bbbb.cccc" };
+    for (const value of [
+      `base64-${Buffer.from(JSON.stringify(forged)).toString("base64url")}`,
+      `base64-${Buffer.from(JSON.stringify(malformed)).toString("base64url")}`,
+      "base64-e30",
+      "base64-%",
+      "nonsense",
+    ]) {
       jar.set(COOKIE, value);
       expect(await getCurrentUser(), value).toBeNull();
     }
@@ -132,25 +139,30 @@ describe("who is signed in", () => {
     expect(supabase.refreshes()).toBe(before);
   });
 
-  it("can sign out from a page left open until the session expired, without refreshing", async () => {
+  it("can sign out from a page left open until the session expired or with a malformed token, without refreshing", async () => {
     const beforeRefreshes = supabase.refreshes();
     const beforeLogouts = supabase.logouts();
     for (const { name, value } of createChunks(COOKIE, supabase.expired().slice(COOKIE.length + 1), 200)) jar.set(name, value);
+    await logout();
+    expect([...jar.keys()]).toEqual([]);
+
+    jar.set(COOKIE, `base64-${Buffer.from(JSON.stringify({ access_token: "aaaa.bbbb.cccc" })).toString("base64url")}`);
     await logout();
     expect([...jar.keys()]).toEqual([]);
     expect(supabase.refreshes()).toBe(beforeRefreshes);
     expect(supabase.logouts()).toBe(beforeLogouts);
   });
 
-  it("revokes a still-valid session on sign-out without refreshing it", async () => {
+  it("revokes only this browser's still-valid session on sign-out without refreshing it", async () => {
     for (const cookie of [supabase.signedIn(), supabase.expiring()]) {
       const beforeRefreshes = supabase.refreshes();
       const beforeLogouts = supabase.logouts();
+      const expectedToken = JSON.parse(Buffer.from(cookie.split("base64-")[1], "base64url").toString()).access_token;
       save(cookie);
       await logout();
       expect([...jar.keys()]).toEqual([]);
       expect(supabase.refreshes()).toBe(beforeRefreshes);
-      expect(supabase.logouts() - beforeLogouts).toBe(1);
+      expect(supabase.logoutCalls().slice(beforeLogouts)).toEqual([{ scope: "local", token: expectedToken }]);
     }
   });
 

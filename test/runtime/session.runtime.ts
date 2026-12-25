@@ -104,20 +104,22 @@ it("refreshes an expired session once for a captain's downloads and saves", asyn
   }
 });
 
-// Links on a page are requested ahead of time, and "/" is a captain's page.
+// Links on a page are requested ahead of time, and "/" and "/teams" are captain pages.
 it("doesn't refresh behind an open player page, and signs the captain back in when they leave it", async () => {
   const captain = await browser.window(season.app.url, season.supabase.expired(), { width: 390, height: 844 });
   try {
-    for (const page of linked) {
+    for (const page of ["/demo/wrong-code", "/no-such-page", ...linked]) {
       const spent = await refreshes(async () => {
         await captain.openInFrame(page);
         await captain.until(`React to take over ${page}`, () => {
-          const links = [...frames[0].document.querySelectorAll("main, a[href='/']")];
-          return links.length > 1 && links.slice(1).every((a) => Object.keys(a).some((key) => key.startsWith("__react")));
+          const links = [...frames[0].document.querySelectorAll("a[href='/'], a[href='/teams']")];
+          return !!frames[0].document.querySelector("main") && links.length > 0 && links.every((a) => Object.keys(a).some((key) => key.startsWith("__react")));
         }, undefined);
         await captain.settle();
       });
-      expect(captain.takePrefetched().map((p) => p.path), page).not.toContain("/");
+      const prefetched = captain.takePrefetched().map((p) => p.path);
+      expect(prefetched, page).not.toContain("/");
+      expect(prefetched, page).not.toContain("/teams");
       expect(spent, page).toBe(0);
     }
 

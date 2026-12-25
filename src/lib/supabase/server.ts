@@ -12,6 +12,16 @@ function statelessClient(cfg: SupabaseAuthConfig) {
   });
 }
 
+async function verifiedClaims(cfg: SupabaseAuthConfig, token: string) {
+  try {
+    // A client with no session of its own to refresh, nor cookies to change.
+    const { data } = await statelessClient(cfg).auth.getClaims(token);
+    return data?.claims ?? null;
+  } catch {
+    return null; // Malformed JWT or decode failure: treat as signed out.
+  }
+}
+
 /**
  * Who this request's session cookie says is signed in, once Supabase's
  * signature on the access token is checked, or null if it has expired. Never
@@ -26,10 +36,7 @@ export async function sessionClaims(cfg: SupabaseAuthConfig) {
   await io();
   const token = await accessToken(cfg, (await cookies()).getAll());
   if (!token) return null;
-  // A client with no session of its own to refresh, nor cookies to change.
-  const { auth } = statelessClient(cfg);
-  const { data } = await auth.getClaims(token);
-  return data?.claims ?? null;
+  return verifiedClaims(cfg, token);
 }
 
 /**
@@ -44,11 +51,8 @@ export async function signOutSupabase(cfg: SupabaseAuthConfig, { revoke = true }
   for (const { name } of existing) {
     if (isChunkLike(name, sessionCookie(cfg))) jar.delete(name);
   }
-  if (!token) return;
-  const { auth } = statelessClient(cfg);
-  const { data } = await auth.getClaims(token);
-  if (!data?.claims) return;
-  await auth.admin.signOut(token, "local").catch(() => {});
+  if (!token || !(await verifiedClaims(cfg, token))) return;
+  await statelessClient(cfg).auth.admin.signOut(token, "local").catch(() => {});
 }
 
 /** The name supabase-js gives the session. A long one is split over cookies with a number after the name. */
