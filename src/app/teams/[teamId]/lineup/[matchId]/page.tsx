@@ -19,6 +19,6 @@ export default async function LineupPage({ params, searchParams }: PageProps<"/t
   "use cache: private";
   openFromPrefetch();
   const { teamId, matchId } = await params;
-  const { draft } = await searchParams;
-  return <MatchLineup teamId={teamId} matchId={matchId} draftId={draft} />;
+  const { draft, spot, sub } = await searchParams;
+  return <MatchLineup teamId={teamId} matchId={matchId} draftId={draft} suggested={{ spot, sub }} />;
 }

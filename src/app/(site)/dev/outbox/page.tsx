@@ -91,7 +91,8 @@ async function OutboxContent() {
         <ActionForm action={runSchedulerAction} className="card space-y-2">
           <h2 className="h2">Scheduler</h2>
           <p className="muted">
-            Runs hourly in production to send due asks, reminders to non-responders, and captain alerts
+            Runs every 15 minutes in production to send due asks, reminders to non-responders, and captain alerts, including
+            lineup changes that have waited long enough
           </p>
           <SubmitButton className="btn">Run it now</SubmitButton>
         </ActionForm>

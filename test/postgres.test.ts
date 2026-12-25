@@ -1,19 +1,22 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { eq, sql } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { setClock, wait } from "./captain-alerts";
 import type { DB } from "@/db";
 import { createPostgresDb, openTogether } from "@/db/postgres";
-import { broadcast, broadcastRecipient, delivery, membership, person, responseToken } from "@/db/schema";
+import { broadcast, broadcastRecipient, delivery, membership, person, responseToken, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { linkAuthUser } from "@/lib/auth-link";
 import { recordResponse } from "@/lib/availability";
-import { answerBroadcast } from "@/lib/broadcast";
+import { answerBroadcast, sendDueBroadcasts } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
+import { saveMember } from "@/lib/people";
 import { deleteEvent, EVENT_HAS_HISTORY } from "@/lib/schedule";
+import { CAPTAIN_ALERT_WAIT_MS, noteSpotChange, sendDueSpotAlerts } from "@/lib/spot-alerts";
 import { ymd } from "@/lib/time";
 import { hashToken } from "@/lib/tokens";
 
@@ -153,6 +156,83 @@ describe.skipIf(!server)("Postgres through pg", () => {
     expect(results.map((r) => r.ok).sort()).toEqual([false, true]);
     expect(results.find((r) => !r.ok)).toMatchObject({ conflict: true });
     // pg warns when a transaction's connection gets a query before the last one finished.
+    expect(warnings).toEqual([]);
+  });
+
+  it("tells captains once about players who drop out while other runs are sending", async () => {
+    const published = await Promise.all([1, 2].map(async (i) => {
+      const m = seed.matches[i];
+      setClock(m.startsAt.getTime() - 14 * 86400_000);
+      for (const p of seed.players) await recordResponse(app, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
+      const ctx = (await loadMatchContext(app, m.id))!;
+      const slots = suggestLineup({
+        format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates,
+      });
+      expect(await publishLineup(app, m.id, slots, new Date())).toMatchObject({ ok: true });
+      return { m, players: Object.values(slots).filter((id) => id !== undefined) };
+    }));
+    setClock(seed.matches[1].startsAt.getTime() - 7 * 86400_000);
+    const alerts = () => db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
+    const drop = ({ m, players }: (typeof published)[number], i: number) =>
+      recordResponse(app, { matchId: m.id, personId: players[i], response: "no", source: "web" });
+    await drop(published[0], 0);
+    await drop(published[1], 0);
+    wait(CAPTAIN_ALERT_WAIT_MS);
+
+    expect((await Promise.all([1, 2, 3].map(() => sendDueSpotAlerts(app)))).sort()).toEqual([0, 0, 1]);
+    expect(await alerts()).toHaveLength(1);
+
+    // Dropouts from both matches race three runs. Each is in one message or still waiting.
+    const [, ...rest] = published[0].players;
+    await drop(published[0], 1);
+    wait(CAPTAIN_ALERT_WAIT_MS);
+    await Promise.all([
+      ...rest.slice(1).map((_, i) => drop(published[0], i + 2)),
+      ...published[1].players.slice(1).map((_, i) => drop(published[1], i + 1)),
+      ...[1, 2, 3].map(() => sendDueSpotAlerts(app)),
+    ]);
+    wait(CAPTAIN_ALERT_WAIT_MS);
+    await Promise.all([sendDueSpotAlerts(app), sendDueSpotAlerts(app)]);
+    const said = (await alerts()).flatMap((d) => d.body.match(/can't make (?:S|D)\d/g) ?? []);
+    expect(said).toHaveLength(published[0].players.length + published[1].players.length);
+    expect(await db.select().from(spotAlert).where(isNotNull(spotAlert.dueAt))).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("lets a captain edit a player who is dropping out at that moment", async () => {
+    const m = seed.matches[3];
+    setClock(m.startsAt.getTime() - 7 * 86400_000);
+    for (const p of seed.players) await recordResponse(app, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
+    const ctx = (await loadMatchContext(app, m.id))!;
+    const slots = suggestLineup({
+      format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates,
+    });
+    expect(await publishLineup(app, m.id, slots, new Date())).toMatchObject({ ok: true });
+    const personId = Object.values(slots)[0]!;
+    // The edit has the team and waits for the player, whose answer has them.
+    let edit: ReturnType<typeof saveMember>;
+    await app.transaction(async (tx) => {
+      await tx.select({ id: person.id }).from(person).where(eq(person.id, personId)).for("key share");
+      edit = saveMember(app, seed.team.id, personId, { ntrp: 3, ratingType: "C", utr: null, hand: null, courtSide: null }, { prefers: "either", ustaExpires: null, onTennisLink: true, statusNote: null });
+      await someoneWaits();
+      await noteSpotChange(tx, m, personId);
+    });
+    expect(await edit!).toEqual({ message: "Profile saved." });
+  });
+
+  it("sends each scheduled broadcast once, to each player once, when runs overlap", async () => {
+    const at = new Date("2027-01-02T14:00:00Z");
+    const titles = ["Practice", "Dinner", "Shirts", "Carpool"];
+    await db.insert(broadcast).values(titles.map((title) => ({
+      teamId: seed.team.id, kind: "announcement" as const, title, channels: ["email" as const], status: "scheduled" as const, scheduledFor: at,
+    })));
+    const runs = await Promise.all([1, 2, 3].map(() => sendDueBroadcasts(app, at)));
+    expect(runs.reduce((n, r) => n + r.sent, 0)).toBe(titles.length);
+    const sent = await db.select().from(delivery).where(eq(delivery.kind, "broadcast"));
+    const each = sent.map((d) => `${d.personId} ${d.subject}`);
+    expect(new Set(sent.map((d) => d.subject)).size).toBe(titles.length);
+    expect(new Set(each).size).toBe(each.length);
+    expect(await db.select().from(broadcast).where(eq(broadcast.status, "sent"))).toHaveLength(titles.length);
     expect(warnings).toEqual([]);
   });
 

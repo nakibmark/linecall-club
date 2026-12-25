@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, asc, eq, sql } from "drizzle-orm";
+import { afterWait, setClock } from "./captain-alerts";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import {
@@ -57,6 +58,12 @@ const now = new Date("2027-01-01T12:00:00Z");
 let seed: Awaited<ReturnType<typeof seedNct>>;
 let other: Awaited<ReturnType<typeof seedNct>>;
 
+/** Every alert captains have once the wait for any new one is over. */
+async function alerts() {
+  await afterWait(db, seed.team.id);
+  return db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
+}
+
 async function everyoneSaysYes(matchId: string) {
   for (const p of seed.players) {
     await recordResponse(db, { matchId, personId: p.id, response: "yes", source: "web" });
@@ -82,6 +89,7 @@ beforeEach(async () => {
   seed = await seedNct(db);
   other = await seedNct(db, { captainEmail: "other@example.com", captainPhone: "+18605550199" });
   auth.revalidatePath.mockReset();
+  setClock(now);
 });
 
 afterEach(async () => {
@@ -254,8 +262,7 @@ describe("concurrent and stale lineup edits", () => {
       // Publish committed first, so the dropout must have marked the published slot declined and alerted the captain.
       const [slot] = await db.select().from(lineupSlot).where(eq(lineupSlot.personId, targetId));
       expect(slot.confirmation).toBe("declined");
-      const alerts = await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
-      expect(alerts).toHaveLength(1);
+      expect(await alerts()).toHaveLength(1);
     } else {
       // Dropout committed first, so publish must have refused with the "can't play" rule error.
       expect(pub.errors.some((e) => e.message.includes("can't play"))).toBe(true);
@@ -386,7 +393,7 @@ describe("atomic RSVP history and lineup publication rollbacks", () => {
     await setSlotConfirmation(db, m.id, s1Id, "confirmed", "web");
 
     const eventsBefore = (await db.select().from(availabilityEvent).where(eq(availabilityEvent.personId, s1Id))).length;
-    const alertsBefore = (await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).length;
+    const alertsBefore = (await alerts()).length;
 
     const cleanup = await installFailTrigger("lineup_slot", "UPDATE");
     try {
@@ -404,7 +411,7 @@ describe("atomic RSVP history and lineup publication rollbacks", () => {
     expect(ans.response).toBe("yes");
     expect(await db.select().from(availabilityEvent).where(eq(availabilityEvent.personId, s1Id))).toHaveLength(eventsBefore);
     expect((await db.select().from(lineupSlot).where(eq(lineupSlot.personId, s1Id)))[0].confirmation).toBe("confirmed");
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(alertsBefore);
+    expect(await alerts()).toHaveLength(alertsBefore);
   });
 
   it("rolls back slot confirmation when availability_event insert fails inside setSlotConfirmation", async () => {
@@ -430,7 +437,7 @@ describe("atomic RSVP history and lineup publication rollbacks", () => {
       .from(availability)
       .where(and(eq(availability.matchId, m.id), eq(availability.personId, s1Id)));
     expect(ans.response).toBe("yes");
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(0);
+    expect(await alerts()).toHaveLength(0);
   });
 
   it("rolls back lineup version and slots when lineup_notice insert fails during publish", async () => {
@@ -476,7 +483,7 @@ describe("atomic RSVP history and lineup publication rollbacks", () => {
       [null, "yes"],
       ["yes", "no"],
     ]);
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(1);
+    expect(await alerts()).toHaveLength(1);
   });
 });
 
@@ -499,24 +506,23 @@ describe("dropout then re-confirm captain alerts", () => {
     // Normal first-time confirmation does NOT alert captains.
     const firstConfirm = await setSlotConfirmation(db, m.id, s1.id, "confirmed", "web");
     expect(firstConfirm).toEqual({ line: "S1", reconfirmed: false });
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(0);
+    expect(await alerts()).toHaveLength(0);
 
     // Player drops out -> alerts both captain and co-captain.
     await setSlotConfirmation(db, m.id, s1.id, "declined", "web");
-    const afterDrop = await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
-    expect(afterDrop).toHaveLength(2);
+    expect(await alerts()).toHaveLength(2);
 
     // Player re-confirms -> alerts both captain and co-captain, updates availability & history.
     const reconfirm = await setSlotConfirmation(db, m.id, s1.id, "confirmed", "web");
     expect(reconfirm).toEqual({ line: "S1", reconfirmed: true });
-    const allAlerts = await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
+    const allAlerts = await alerts();
     expect(allAlerts).toHaveLength(4);
     const reconfirmAlerts = allAlerts.slice(2);
     expect(new Set(reconfirmAlerts.map((a) => a.personId))).toEqual(new Set([seed.captain.id, coCaptain.id]));
     for (const alert of reconfirmAlerts) {
       expect(alert.body).toContain(s1.name);
       expect(alert.body).toContain("S1");
-      expect(alert.body).toMatch(/re-confirmed/i);
+      expect(alert.body).toMatch(/after all and is confirmed again/);
       expect(alert.body).toContain(`/teams/${seed.team.id}/lineup/${m.id}`);
     }
 
@@ -531,7 +537,7 @@ describe("dropout then re-confirm captain alerts", () => {
     // Clicking Confirm a second time is idempotent and sends no extra alert.
     const dup = await setSlotConfirmation(db, m.id, s1.id, "confirmed", "web");
     expect(dup).toEqual({ line: "S1", reconfirmed: false });
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(4);
+    expect(await alerts()).toHaveLength(4);
   });
 
   it("alerts captains when a player drops out via availability and re-confirms via lineup SMS", async () => {
@@ -543,15 +549,15 @@ describe("dropout then re-confirm captain alerts", () => {
 
     // Drop out through availability (marks published slot declined and alerts captain).
     await recordResponse(db, { matchId: m.id, personId: s1.id, response: "no", source: "web" });
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(1);
+    expect(await alerts()).toHaveLength(1);
 
     // Re-confirm by replying Y to the lineup text.
     const reply = await handleInboundSms(db, s1.phone!, "Y", now);
-    expect(reply).toMatch(/^Confirmed: S1.*captain has been told/i);
-    const alerts = await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
-    expect(alerts).toHaveLength(2);
-    expect(alerts[1].body).toContain(s1.name);
-    expect(alerts[1].body).toMatch(/re-confirmed/i);
+    expect(reply).toMatch(/^Confirmed: S1.*You're back in the lineup/);
+    const told = await alerts();
+    expect(told).toHaveLength(2);
+    expect(told[1].body).toContain(s1.name);
+    expect(told[1].body).toMatch(/after all and is confirmed again/);
   });
 
   it("does not alert captains if the player was already replaced before trying to re-confirm", async () => {
@@ -562,7 +568,7 @@ describe("dropout then re-confirm captain alerts", () => {
     const s1 = seed.players.find((p) => p.id === slots["S1-1"])!;
 
     await setSlotConfirmation(db, m.id, s1.id, "declined", "web");
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(1);
+    expect(await alerts()).toHaveLength(1);
 
     // Captain replaces S1 with sub and publishes v2.
     const v2 = await publishLineup(db, m.id, { ...slots, "S1-1": sub.personId }, now);
@@ -570,6 +576,6 @@ describe("dropout then re-confirm captain alerts", () => {
 
     // S1 tries to re-confirm -> no longer in lineup, no alert.
     expect(await setSlotConfirmation(db, m.id, s1.id, "confirmed", "web")).toBeNull();
-    expect(await db.select().from(delivery).where(eq(delivery.kind, "captain-alert"))).toHaveLength(1);
+    expect(await alerts()).toHaveLength(1);
   });
 });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
+import { setClock, wait } from "./captain-alerts";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { availabilityRequest, delivery, lineupNotice, match, person, team } from "@/db/schema";
@@ -15,6 +16,7 @@ import {
 } from "@/lib/availability";
 import { loadMatchContext, publishLineup, retryLineupNotices } from "@/lib/lineup-service";
 import { suggestLineup } from "@/lib/lineup";
+import { CAPTAIN_ALERT_WAIT_MS } from "@/lib/spot-alerts";
 import { ymd } from "@/lib/time";
 
 // Retries and overlapping runs must never send the same logical message twice
@@ -187,6 +189,21 @@ describe("captain alerts", () => {
     expect(new Set(alerts.map((d) => d.personId)).size).toBe(alerts.length);
     const [row] = await db.select().from(match).where(eq(match.id, m.id));
     expect(row.captainAlertedAt).toEqual(now);
+  });
+
+  it("tells captains once about a dropout when two whole scheduler runs overlap", async () => {
+    const m = seed.matches[0];
+    setClock(m.startsAt.getTime() - 9 * DAY);
+    for (const p of seed.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const ctx = (await loadMatchContext(db, m.id))!;
+    const slots = suggestLineup({ format: ctx.format, teamLevel: ctx.team.level, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates });
+    expect(await publishLineup(db, m.id, slots, new Date())).toMatchObject({ ok: true });
+    await recordResponse(db, { matchId: m.id, personId: slots["D1-1"]!, response: "no", source: "web" });
+    wait(CAPTAIN_ALERT_WAIT_MS);
+    const [a, b] = await Promise.all([runScheduled(db), runScheduled(db)]);
+    expect(a.spotAlerts + b.spotAlerts).toBe(1);
+    expect(await sent("captain-alert")).toHaveLength(1);
+    expect((await runScheduled(db)).spotAlerts).toBe(0);
   });
 });
 

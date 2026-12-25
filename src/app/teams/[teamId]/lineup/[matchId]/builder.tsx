@@ -23,7 +23,7 @@ import { AnswerBadge, AnswerMark, Badge, ConfirmationBadge, cn } from "@/compone
 import { Menu } from "@/components/menu";
 import { isUndoKey } from "@/components/undo-key";
 import { useUnsavedWarning } from "@/components/unsaved";
-import { useLineupEdits } from "./edits";
+import { useLineupEdits, useSpentLink } from "./edits";
 import { PlayerPicker, playerStats } from "./picker";
 import { LineupReview } from "./review";
 
@@ -44,6 +44,8 @@ type Props = {
   format: Format;
   players: BuilderPlayer[];
   initial: Slots;
+  /** The lineup to start from instead, as an unsaved change to `initial`. */
+  suggested: Slots | null;
   /** Current revision of the real lineup (0 if none saved yet). */
   lineupRevision: number;
   reviewKey: string;
@@ -67,7 +69,8 @@ export function LineupBuilder(p: Props) {
   const initialKey = `${p.lineupRevision}:${p.draft?.revision ?? 0}:${initialSlotsKey}`;
   // A published lineup is locked until the captain chooses to edit it, so a
   // stray drag can't change what players were asked to confirm.
-  const { slots, undo, editing, edit } = useLineupEdits(`${p.teamId}:${p.matchId}:${p.draft?.id ?? ""}`, initialKey, p.initial);
+  const { slots, undo, editing, edit } = useLineupEdits(`${p.teamId}:${p.matchId}:${p.draft?.id ?? ""}`, initialKey, p.initial, p.suggested);
+  useSpentLink();
   const sent = !!p.published && !p.draft;
   const frozen = p.locked || (sent && !editing);
   const [picked, setPicked] = useState<string | null>(null);

@@ -361,18 +361,28 @@ export async function pingNonResponders(
   return { pinged: results.filter((r) => r.channels.length).length, outcomes: results.flatMap(outcomesOf) };
 }
 
-/** Scheduled broadcasts whose time has come. Called by the scheduler. */
+/**
+ * Scheduled broadcasts whose time has come. In production the database asks
+ * for this every minute that one is (docs/dispatch.md), and the scheduler does
+ * it on every run. One that fails doesn't hold up the others, and is due again.
+ */
 export async function sendDueBroadcasts(db: DB, now = new Date()) {
-  // Claim each due broadcast first so overlapping scheduler runs don't both send it.
-  const due = await db
-    .update(broadcast)
-    .set({ status: "sending", updatedAt: now })
-    .where(and(eq(broadcast.status, "scheduled"), lte(broadcast.scheduledFor, now)))
-    .returning({ id: broadcast.id, teamId: broadcast.teamId });
+  const isDue = and(eq(broadcast.status, "scheduled"), lte(broadcast.scheduledFor, now));
+  const due = await db.select({ id: broadcast.id, teamId: broadcast.teamId }).from(broadcast).where(isDue).orderBy(asc(broadcast.scheduledFor), asc(broadcast.id));
   let sent = 0;
   for (const b of due) {
-    await sendBroadcast(db, b.teamId, b.id, now);
-    sent++;
+    try {
+      // Claimed one at a time, so overlapping runs don't both send it and a run that stops leaves the rest due.
+      const claimed = await db.update(broadcast).set({ status: "sending", updatedAt: now }).where(and(eq(broadcast.id, b.id), isDue)).returning({ id: broadcast.id });
+      if (!claimed.length) continue;
+      await sendBroadcast(db, b.teamId, b.id, now);
+      sent++;
+    } catch (error) {
+      console.error("Couldn't send a scheduled broadcast", b.id, error);
+      // Nobody gets it twice when it's tried again: everyone it was sent to is claimed.
+      await db.update(broadcast).set({ status: "scheduled" }).where(and(eq(broadcast.id, b.id), eq(broadcast.status, "sending")))
+        .catch((e) => console.error("Couldn't put a scheduled broadcast back", b.id, e));
+    }
   }
   return { sent };
 }

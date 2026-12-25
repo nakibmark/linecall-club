@@ -10,6 +10,7 @@ import { broadcast, broadcastRecipient, delivery, lineup, lineupSlot, match, mem
 import { issueTokens } from "@/lib/availability";
 import { createSubscription } from "@/lib/calendar/subscriptions";
 import { createDemoTeam, demoPlayerLink } from "@/lib/demo";
+import { loadMatchContext, subsForLine, suggestedSubPath } from "@/lib/match-context";
 import { hashToken } from "@/lib/tokens";
 import { startApp } from "./app-server";
 import { startSupabaseStub } from "./supabase-stub";
@@ -50,6 +51,10 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
   const expiresAt = new Date(Date.now() + 86400_000);
   const [spot] = await db.select({ personId: lineupSlot.personId, matchId: lineup.matchId }).from(lineupSlot)
     .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId)).where(and(eq(lineup.matchId, matches[3].id), eq(lineupSlot.confirmation, "pending"))).limit(1);
+  // The button captains would get for a sub if that player dropped out.
+  const ctx = (await loadMatchContext(db, spot.matchId))!;
+  const { line, position } = ctx.slotRows.find((s) => s.personId === spot.personId)!;
+  const [stepsIn] = subsForLine(ctx, line);
   const messages = await db.insert(broadcast).values([
     { teamId: team.id, kind: "survey" as const, title: "Practice night?", channels: [], options: ["Tuesday", "Wednesday"], status: "sent" as const, sentAt: new Date() },
     { teamId: team.id, kind: "announcement" as const, title: "Bring water", channels: [], status: "sent" as const, sentAt: new Date() },
@@ -87,6 +92,7 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
       account: ["/", "/teams", "/preferences", "/teams/new"],
       open: ["/", player, "/unsubscribe/stop-email", "/demo/local-season", "/auth/confirm?token_hash=x&type=email", "/auth/old-link"],
     },
+    sub: { name: stepsIn.name, line, link: suggestedSubPath(team.id, spot.matchId, { spot: `${line}-${position}`, sub: stepsIn.personId }) },
     links: { lineup: lineupLink, survey: surveyLink, announcement: announcementLink },
     files: { roster: `${home}/roster/export`, calendar: `/api/calendar/${calendar}.ics`, manifest: `${player}/manifest.webmanifest` },
     oldMatchLink: { from: `${home}/matches/${matchId}`, to: `${home}/lineup/${matchId}` },

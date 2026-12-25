@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { and, asc, eq } from "drizzle-orm";
+import { afterWait, setClock } from "./captain-alerts";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { availability, availabilityEvent, availabilityRequest, broadcastRecipient, delivery, lineupNotice, lineupSlot, match, membership, person } from "@/db/schema";
@@ -40,9 +41,14 @@ beforeEach(async () => {
   a = await seedNct(db);
   b = await seedNct(db, { captainEmail: "other@example.com", captainPhone: "+18605550199" });
   now = new Date(m().startsAt.getTime() - 5 * DAY);
+  setClock(now);
 });
 
-const alerts = () => db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
+/** Every alert the captain has once the wait for any new one is over. */
+const alerts = async () => {
+  await afterWait(db, a.team.id);
+  return db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
+};
 const answerOf = async (personId: string) =>
   (await db.select().from(availability).where(and(eq(availability.matchId, m().id), eq(availability.personId, personId))))[0] ?? null;
 const planned = async () =>
@@ -100,6 +106,8 @@ describe("a player's place in the lineup", () => {
     expect(await answerFromLink(db, { token, matchId: m().id, response: "yes" })).toEqual({ spot: { state: "gave-up", line: "D2" } });
     expect((await slotOf(id))!.confirmation).toBe("declined");
     // The captain hears about the dropout once, and isn't told they're back.
+    expect(await alerts()).toMatchObject([{ body: expect.stringContaining("can't make D2") }]);
+    await answerFromLink(db, { token, matchId: m().id, response: "maybe" });
     expect(await alerts()).toHaveLength(1);
     // The page says the same after it loads again.
     expect(await spot(id)).toEqual({ state: "gave-up", line: "D2" });
@@ -222,8 +230,20 @@ describe("taking back a captain's mistaken entry", () => {
     expect(r.dropoutLine).toBe("D2");
     expect(await undoCaptainAnswer(db, a.team.id, r.eventId)).toEqual({ ok: true, restored: "yes", spotBack: "D2" });
     expect((await slotOf(id))!.confirmation).toBe("confirmed");
-    // The alert that went out stays in the record.
+    // Undone before the captains were told, so there's nothing to tell them.
+    expect(await alerts()).toHaveLength(0);
+  });
+
+  it("tells captains a player is back when the mistake is undone after they heard about it", async () => {
+    const { id } = await published();
+    const r = await enter(id, "no");
     expect(await alerts()).toHaveLength(1);
+    expect(await undoCaptainAnswer(db, a.team.id, r.eventId)).toMatchObject({ ok: true, spotBack: "D2" });
+    // The first alert stays in the record. They never confirmed, and the second one says so.
+    expect((await alerts()).map((d) => d.body)).toEqual([
+      expect.stringContaining("can't make D2"),
+      expect.stringMatching(/can play D2 .* after all but hasn't confirmed yet/),
+    ]);
   });
 
   it("won't put back a No for someone who has been published since", async () => {

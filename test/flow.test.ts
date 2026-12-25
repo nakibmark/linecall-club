@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
+import { afterWait, setClock } from "./captain-alerts";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
 import { availability, availabilityEvent, delivery, lineup, lineupSlot, person, DEFAULT_TEAM_SETTINGS } from "@/db/schema";
@@ -172,9 +173,11 @@ describe("lineups", () => {
     let [slot] = await db.select().from(lineupSlot).where(eq(lineupSlot.personId, s1.id));
     expect(slot.confirmation).toBe("confirmed");
 
-    expect(await handleInboundSms(db, s1.phone!, "N")).toMatch(/captain has been told/);
+    setClock(new Date("2027-01-01T13:00:00Z"));
+    expect(await handleInboundSms(db, s1.phone!, "N", new Date())).toMatch(/We'll tell your captain you can't make Fri 1\/8/);
     [slot] = await db.select().from(lineupSlot).where(eq(lineupSlot.personId, s1.id));
     expect(slot.confirmation).toBe("declined");
+    await afterWait(db, seed.team.id);
     const alert = (await db.select().from(delivery).where(and(eq(delivery.kind, "captain-alert"), eq(delivery.personId, seed.captain.id))))[0];
     expect(alert.body).toContain(`${s1.name} can't make S1`);
     expect(alert.body).toMatch(/Available subs: /);

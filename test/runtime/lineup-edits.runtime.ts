@@ -129,6 +129,112 @@ it("keeps an unsaved score out of a different match when the last match changes"
   }
 });
 
+it("puts a sub in from a captain's email, for the captain to review", async () => {
+  const { name, line, link } = season.sub;
+  const lineup = link.split("?")[0];
+  const removes = (w: typeof mine, player: string) => w.run((label) => [...document.querySelectorAll("#main button")].some((b) => b.checkVisibility() && b.getAttribute("aria-label")?.startsWith(label)), `Remove ${player} from ${line}`);
+
+  // While the spot is taken, an old email's button only says so.
+  await mine.open(link);
+  await says(mine, `${line} isn’t open anymore, so ${name} wasn’t added`);
+  await mine.settle();
+  expect(await mine.text()).toContain("8 of 8 spots filled · Version");
+
+  const player = await browser.window(season.app.url, "");
+  try {
+    await player.open(season.links.lineup);
+    await player.settle();
+    await tap(player, "Can't make it");
+    await says(player, `out of ${line}`);
+  } finally {
+    await player.close();
+  }
+
+  await mine.open(link);
+  await says(mine, "8 of 8 spots filled · Unsaved changes");
+  expect(await removes(mine, name)).toBe(true);
+  // Nothing is saved by opening it.
+  await theirs.open(lineup);
+  await says(theirs, "7 of 8 spots filled · Version");
+  await theirs.settle();
+  expect(await theirs.text()).not.toContain("Unsaved changes");
+
+  // The match's other pages have it, and undoing it lasts.
+  await tab(mine, "Lineups");
+  await says(mine, "Unsaved changes");
+  // Back to the saved lineup, where the player who dropped out still holds the spot.
+  await tap(mine, "Undo");
+  await says(mine, "8 of 8 spots filled · Version");
+  expect(await removes(mine, name)).toBe(false);
+  await tap(mine, "Stop editing");
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await tap(mine, "Open lineup");
+  await heading(mine, "Lineup vs");
+  await mine.settle();
+  expect(await mine.text()).not.toContain("Unsaved changes");
+});
+
+/** Loads the page again where it is, as the browser's own button does. */
+async function reload(w: typeof mine) {
+  await w.run(() => {
+    document.documentElement.dataset.old = "";
+    setTimeout(() => location.reload());
+  }, undefined);
+  await w.until("the page to load again", () => document.readyState === "complete" && !("old" in document.documentElement.dataset) && !!document.querySelector("#main h1"), undefined);
+  await w.settle();
+}
+const search = (w: typeof mine) => w.run(() => location.search, undefined);
+
+it("uses a sub's link once, so taking the sub out lasts through a reload", async () => {
+  const { link } = season.sub;
+  for (const back of ["Undo", "Discard changes"]) {
+    // Only the sub comes out of the address.
+    await mine.open(`${link}&draft=gone`);
+    await says(mine, "Unsaved changes");
+    await mine.settle();
+    expect(await search(mine)).toBe("?draft=gone");
+    expect(await mine.text()).toContain("8 of 8 spots filled · Unsaved changes");
+
+    await tap(mine, back);
+    await says(mine, "spots filled · Version");
+    await reload(mine);
+    expect(await mine.text()).toContain("7 of 8 spots filled · Version");
+    expect(await mine.text()).not.toContain("Unsaved changes");
+  }
+});
+
+it("publishes a sub from a captain's email without then saying they're already in", async () => {
+  const { name, line, link } = season.sub;
+  const problem = /already in the lineup|open anymore/;
+  await mine.open(link);
+  await says(mine, "8 of 8 spots filled · Unsaved changes");
+  await tap(mine, "Review");
+  await tap(mine, "Publish changes (v2)");
+  await says(mine, "Published");
+  await mine.settle();
+  expect(await mine.text()).toContain(name);
+  expect(await mine.text()).not.toMatch(problem);
+
+  // Nor after looking at another page, coming back, or loading it again.
+  await tab(mine, "Overview");
+  await heading(mine, "Sample Team");
+  await mine.run(() => history.back(), undefined);
+  await heading(mine, "Lineup vs");
+  await mine.settle();
+  expect(await mine.text()).not.toMatch(problem);
+  await reload(mine);
+  expect(await mine.text()).toContain("8 of 8 spots filled · Version");
+  expect(await mine.text()).not.toMatch(problem);
+
+  // The email's button still says so, for as long as the captain is reading it.
+  await mine.open(link);
+  await says(mine, `${name} is already in the lineup at ${line}`);
+  await mine.settle();
+  expect(await search(mine)).toBe("");
+  expect(await mine.text()).toContain(`${name} is already in the lineup at ${line}`);
+});
+
 it("swaps in a co-captain's change, and keeps lineup edits made on top of it", async () => {
   // Without the published match, the next lineup is one that can just be saved.
   await theirs.open(`${home}/schedule`);
