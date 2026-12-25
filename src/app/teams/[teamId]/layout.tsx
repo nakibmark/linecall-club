@@ -77,7 +77,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   return (
     <div data-theme={user.theme} data-color-mode={user.colorMode} data-whimsy={!!court || undefined} data-team-frame className="flex min-h-screen">
       <RememberTeam teamId={t.id} />
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) px-4 py-6 lg:flex">
+      <aside className="sticky top-0 hidden h-screen w-[calc(15rem+env(safe-area-inset-left))] shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) py-6 pr-4 pl-[calc(1rem+env(safe-area-inset-left))] lg:flex">
         <div className="px-2.5">
           <Logo href={`/teams/${t.id}`} />
         </div>
@@ -90,7 +90,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {t.demo && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-subtle px-4 py-2 text-sm sm:px-6 lg:px-16">
+          <div className="team-gutter flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-subtle py-2 text-sm">
             <span className="min-w-[min(12rem,100%)] flex-1">
               <span className="font-medium">Demo team</span>{" "}
               <span className="text-muted">· fake players, nothing gets sent</span>
@@ -105,13 +105,13 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
           {/* Above lg the sidebar has the wordmark. Below it, the wordmark scrolls away and
               only the toolbar and tabs stay: 6rem in all, or just the toolbar on a short
               screen. globals.css keeps the same room clear when something scrolls into view. */}
-          <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
+          <div className="team-gutter pt-3 lg:hidden short:hidden">
             <Logo href={`/teams/${t.id}`} />
           </div>
           {/* The toolbar and tabs share one blur. Blurred one by one, each stops at its own edge,
               which shows as a line between them. On a short screen only the toolbar is pinned. */}
           <TeamHeader teamId={t.id} className="sticky top-0 z-20 bg-background/95 backdrop-blur max-lg:short:contents lg:static lg:bg-transparent lg:backdrop-blur-none">
-            <div className="flex h-13 items-center gap-2 px-2 sm:gap-3 sm:px-4 max-lg:short:sticky max-lg:short:top-0 max-lg:short:z-20 max-lg:short:bg-background/95 max-lg:short:backdrop-blur lg:h-auto lg:@3xl/team:px-16 lg:pt-6">
+            <div className="flex h-13 items-center gap-2 pr-[calc(0.5rem+env(safe-area-inset-right))] pl-[calc(0.5rem+env(safe-area-inset-left))] sm:gap-3 sm:pr-[calc(1rem+env(safe-area-inset-right))] sm:pl-[calc(1rem+env(safe-area-inset-left))] max-lg:short:sticky max-lg:short:top-0 max-lg:short:z-20 max-lg:short:bg-background/95 max-lg:short:backdrop-blur lg:h-auto lg:pt-6 lg:pr-[calc(1rem+env(safe-area-inset-right))] lg:pl-4 lg:@3xl/team:pr-[calc(4rem+env(safe-area-inset-right))] lg:@3xl/team:pl-16">
               <div className="min-w-0 flex-1 lg:hidden">
                 <div className="flex">{switcher}</div>
               </div>
@@ -133,11 +133,11 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
               )}
               <AccountMenu name={user.name} role={role} outbox={outboxAllowedFor(user.email)} />
             </div>
-            <div className="border-b border-line pb-1.5 lg:hidden print:hidden">
+            <div className="border-b border-line pr-[env(safe-area-inset-right)] pb-1.5 pl-[env(safe-area-inset-left)] lg:hidden print:hidden">
               <TeamNav teamId={t.id} variant="bar" />
             </div>
           </TeamHeader>
-          <main id="main" className="w-full max-w-[1240px] flex-1 space-y-10 px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
+          <main id="main" className="team-gutter w-full max-w-[1240px] flex-1 space-y-10 py-6 lg:py-8">
             {children}
           </main>
         </div>

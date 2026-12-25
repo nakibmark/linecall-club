@@ -35,7 +35,7 @@ export function TeamBodySkeleton() {
 export function TeamFrameSkeleton() {
   return (
     <div className="flex min-h-screen" role="status" aria-label="Loading">
-      <div className="hidden h-screen w-60 shrink-0 flex-col gap-6 border-r border-line px-4 py-6 lg:flex">
+      <div className="hidden h-screen w-[calc(15rem+env(safe-area-inset-left))] shrink-0 flex-col gap-6 border-r border-line py-6 pr-4 pl-[calc(1rem+env(safe-area-inset-left))] lg:flex">
         <div className="px-2.5">
           <Logo />
         </div>
@@ -47,17 +47,17 @@ export function TeamFrameSkeleton() {
         </div>
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
+        <div className="team-gutter pt-3 lg:hidden short:hidden">
           <Logo />
         </div>
-        <div className="flex h-13 items-center justify-between px-4 sm:px-6 lg:h-auto lg:justify-end lg:px-16 lg:pt-6">
+        <div className="team-gutter flex h-13 items-center justify-between lg:h-auto lg:justify-end lg:pt-6">
           <Bone className="h-8 w-40 lg:hidden" />
           <Bone className="h-9 w-28" />
         </div>
-        <div className="border-b border-line px-4 pb-3 sm:px-6 lg:hidden">
+        <div className="team-gutter border-b border-line pb-3 lg:hidden">
           <Bone className="h-7 w-full max-w-md" />
         </div>
-        <div className="w-full max-w-[1240px] px-4 py-6 sm:px-6 lg:px-16 lg:py-8">
+        <div className="team-gutter w-full max-w-[1240px] py-6 lg:py-8">
           <TeamBodySkeleton />
         </div>
       </div>

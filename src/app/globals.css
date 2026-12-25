@@ -244,6 +244,27 @@ html:has(dialog:modal) {
 }
 
 @layer components {
+  /* Team page horizontal gutters, clear of iPhone landscape safe areas so .team-bleed can reach both edges. */
+  .team-gutter {
+    --pad-l: calc(1rem + env(safe-area-inset-left));
+    --pad-r: calc(1rem + env(safe-area-inset-right));
+    padding-left: var(--pad-l);
+    padding-right: var(--pad-r);
+    @variant sm {
+      --pad-l: calc(1.5rem + env(safe-area-inset-left));
+      --pad-r: calc(1.5rem + env(safe-area-inset-right));
+    }
+    @variant lg {
+      --pad-l: 4rem;
+      --pad-r: calc(4rem + env(safe-area-inset-right));
+    }
+  }
+  .team-bleed {
+    margin-left: calc(-1 * var(--pad-l));
+    margin-right: calc(-1 * var(--pad-r));
+    padding-left: var(--pad-l);
+    padding-right: var(--pad-r);
+  }
   /* A section, not a box: content sits on the page under a hairline. */
   .card {
     @apply border-t border-line pt-4;
