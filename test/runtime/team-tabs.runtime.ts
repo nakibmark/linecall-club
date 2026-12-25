@@ -104,6 +104,31 @@ it("shows the default channels a co-captain saved, not the ones it was prefetche
   expect(await ticked(mine)).toBe(!before);
 });
 
+it("opens on the last team, and shows the list of teams only when asked", async () => {
+  const captain = await browser.window(season.app.url, season.demoCookie);
+  const at = (path: string) => captain.until(path, (path) => location.pathname === path, path);
+  try {
+    // Nothing chosen yet.
+    await captain.open("/");
+    await at("/teams");
+    await heading(captain, "Your teams");
+    await captain.open(home);
+    await captain.settle();
+
+    await captain.open("/");
+    await at(home);
+    await heading(captain, "Sample Team");
+    await tap(captain, "All teams", "[data-team-frame]");
+    await at("/teams");
+    await heading(captain, "Your teams");
+    await captain.open("/preferences");
+    await tap(captain, TEAM_NAME);
+    await at(home);
+  } finally {
+    await captain.close();
+  }
+});
+
 it("shows nothing kept from before signing out", async () => {
   const captain = await browser.window(season.app.url, season.supabase.signedIn());
   await captain.open(home);

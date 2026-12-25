@@ -12,6 +12,7 @@ import { getTeam, getTeamStats } from "@/lib/team-data";
 import { demoPlayerViewAction } from "@/app/actions";
 import { AccountMenu } from "@/components/account-menu";
 import { ScorePlates } from "@/components/court";
+import { RememberTeam } from "@/components/last-team";
 import { Logo } from "@/components/logo";
 import { Menu } from "@/components/menu";
 import { TeamFrameSkeleton } from "@/components/skeleton";
@@ -75,9 +76,10 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
 
   return (
     <div data-theme={user.theme} data-color-mode={user.colorMode} data-whimsy={!!court || undefined} data-team-frame className="flex min-h-screen">
+      <RememberTeam teamId={t.id} />
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-line bg-(--sidebar) px-4 py-6 lg:flex">
         <div className="px-2.5">
-          <Logo href="/" />
+          <Logo href={`/teams/${t.id}`} />
         </div>
         {switcher}
         <TeamNav teamId={t.id} variant="sidebar" ball={!!court} />
@@ -104,7 +106,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
               only the toolbar and tabs stay: 6rem in all, or just the toolbar on a short
               screen. globals.css keeps the same room clear when something scrolls into view. */}
           <div className="px-4 pt-3 sm:px-6 lg:hidden short:hidden">
-            <Logo href="/" />
+            <Logo href={`/teams/${t.id}`} />
           </div>
           {/* The toolbar and tabs share one blur. Blurred one by one, each stops at its own edge,
               which shows as a line between them. On a short screen only the toolbar is pinned. */}

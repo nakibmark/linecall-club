@@ -53,6 +53,10 @@ export function ForgetPlayerPage() {
   return null;
 }
 
+let resuming = false;
+/** Whether the start page is already on its way back to a player's page. */
+export const resumingPlayerPage = () => resuming;
+
 /** On the start page: go back if the app was closed while on a player's page. */
 export function ResumePlayerPage() {
   useLayoutEffect(() => {
@@ -61,7 +65,10 @@ export function ResumePlayerPage() {
       if (sessionStorage.getItem(RUNNING)) return;
       sessionStorage.setItem(RUNNING, "1");
       const last = localStorage.getItem(LAST);
-      if (last && PLAYER_PATH.test(last)) window.location.replace(last);
+      if (last && PLAYER_PATH.test(last)) {
+        resuming = true;
+        window.location.replace(last);
+      }
     } catch {
       // Storage is blocked: stay here.
     }

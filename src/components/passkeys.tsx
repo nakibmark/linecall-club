@@ -34,7 +34,7 @@ export function PasskeySignIn({ config }: { config: PasskeyConfig }) {
         const { signInWithPasskey } = await import("@/lib/supabase/passkeys");
         if (await signInWithPasskey(config, checkPasskeyLoginAction)) {
           // Discard any prefetched pages and layouts from the signed-out session.
-          window.location.replace("/");
+          window.location.replace("/teams");
           return;
         }
       } catch {

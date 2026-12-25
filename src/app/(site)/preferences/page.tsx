@@ -8,6 +8,7 @@ import { Bone } from "@/components/skeleton";
 import { WhimsyToggle } from "@/components/whimsy-toggle";
 import { COLOR_MODES, THEMES, type ColorMode, type Theme } from "@/db/schema";
 import { userOrRedirect } from "@/lib/auth";
+import { getLastTeam } from "@/lib/last-team";
 import { PLACES } from "@/lib/courts";
 
 export const metadata = { title: "Preferences · Line Call Club" };
@@ -22,9 +23,9 @@ export default function Preferences() {
   return (
     <div className="mx-auto max-w-2xl space-y-7">
       <div>
-        <Link href="/" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted hover:text-foreground">
-          <ArrowLeft aria-hidden className="size-4" /> All teams
-        </Link>
+        <Suspense fallback={<Bone className="mb-4 h-5 w-32" />}>
+          <BackLink />
+        </Suspense>
         <h1 className="h1">Preferences</h1>
       </div>
       {/* The heading opens at once; the choices need the signed-in account. */}
@@ -32,6 +33,16 @@ export default function Preferences() {
         <Choices />
       </Suspense>
     </div>
+  );
+}
+
+/** Back to the team they came from, or the list of teams if they haven't opened one. */
+async function BackLink() {
+  const last = await getLastTeam();
+  return (
+    <Link href={last ? `/teams/${last.id}` : "/teams"} className="mb-4 inline-flex max-w-full items-center gap-1.5 text-sm text-muted hover:text-foreground">
+      <ArrowLeft aria-hidden className="size-4 shrink-0" /> <span className="truncate">{last?.name ?? "All teams"}</span>
+    </Link>
   );
 }
 
