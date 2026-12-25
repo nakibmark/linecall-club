@@ -245,25 +245,24 @@ async function loadAffectedRecipients(
   matchId: string,
   includeNoResponders: boolean,
 ): Promise<{ recipients: AffectedRecipient[]; lineupId: string | null; lineupPublished: boolean }> {
-  const [members, answers, reqs, rsvpBroadcasts, [l]] = await Promise.all([
-    tx
-      .select({ person })
-      .from(membership)
-      .innerJoin(person, eq(person.id, membership.personId))
-      .where(and(eq(membership.teamId, teamId), eq(membership.active, true)))
-      .orderBy(asc(person.name)),
-    tx.select().from(availability).where(eq(availability.matchId, matchId)),
-    tx
-      .select({ personId: availabilityRequest.personId })
-      .from(availabilityRequest)
-      .where(eq(availabilityRequest.matchId, matchId)),
-    tx
-      .select({ personId: broadcastRecipient.personId })
-      .from(broadcastRecipient)
-      .innerJoin(broadcast, eq(broadcast.id, broadcastRecipient.broadcastId))
-      .where(and(eq(broadcast.teamId, teamId), eq(broadcast.kind, "rsvp"), eq(broadcast.matchId, matchId))),
-    tx.select().from(lineup).where(eq(lineup.matchId, matchId)),
-  ]);
+  // One at a time: a transaction has a single connection.
+  const members = await tx
+    .select({ person })
+    .from(membership)
+    .innerJoin(person, eq(person.id, membership.personId))
+    .where(and(eq(membership.teamId, teamId), eq(membership.active, true)))
+    .orderBy(asc(person.name));
+  const answers = await tx.select().from(availability).where(eq(availability.matchId, matchId));
+  const reqs = await tx
+    .select({ personId: availabilityRequest.personId })
+    .from(availabilityRequest)
+    .where(eq(availabilityRequest.matchId, matchId));
+  const rsvpBroadcasts = await tx
+    .select({ personId: broadcastRecipient.personId })
+    .from(broadcastRecipient)
+    .innerJoin(broadcast, eq(broadcast.id, broadcastRecipient.broadcastId))
+    .where(and(eq(broadcast.teamId, teamId), eq(broadcast.kind, "rsvp"), eq(broadcast.matchId, matchId)));
+  const [l] = await tx.select().from(lineup).where(eq(lineup.matchId, matchId));
 
   const lineupPublished = !!l?.publishedAt;
   const slots = l && lineupPublished ? await tx.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id)) : [];

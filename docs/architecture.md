@@ -81,7 +81,7 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | Area | Today |
 | --- | --- |
 | Packages | npm, single package, no workspaces |
-| Database | Supabase Postgres in production via the transaction pooler and `postgres.js`; previews on a Neon branch; PGlite locally and in tests. Drizzle schema and migrations; `vercel-build` runs migrations |
+| Database | Supabase Postgres in production via the transaction pooler and `pg`, which checks the server's certificate (`src/db/postgres.ts`); previews on a Neon branch; PGlite locally and in tests, apart from `test/postgres.test.ts`, which runs `pg` against a real server. Drizzle schema and migrations; `vercel-build` runs migrations |
 | Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
 | Calendars | A read-only iCalendar snapshot at `/api/calendar/[file]` for each subscription. Clients poll on their own schedules. See [ADR 0009](decisions/0009-calendar-subscriptions.md). |
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |

@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { DB } from "@/db";
+import { readAll } from "@/db/read-all";
 import {
   availability,
   lineResult,
@@ -41,17 +42,17 @@ export async function matchesPlayed(db: DB, teamId: string, before: Date) {
 export async function loadMatchContext(db: DB, matchId: string) {
   const [m] = await db.select().from(match).where(eq(match.id, matchId));
   if (!m) return null;
-  const [[t], roster, answers, { byPerson }, [l]] = await Promise.all([
-    db.select().from(team).where(eq(team.id, m.teamId)),
-    db
+  const [[t], roster, answers, { byPerson }, [l]] = await readAll(db, [
+    () => db.select().from(team).where(eq(team.id, m.teamId)),
+    () => db
       .select({ person, membership })
       .from(membership)
       .innerJoin(person, eq(person.id, membership.personId))
       .where(and(eq(membership.teamId, m.teamId), eq(membership.active, true)))
       .orderBy(asc(person.name)),
-    db.select().from(availability).where(eq(availability.matchId, m.id)),
-    loadMatchAppearances(db, m.teamId, { before: m.startsAt, excludeMatchId: m.id }),
-    db.select().from(lineup).where(eq(lineup.matchId, m.id)),
+    () => db.select().from(availability).where(eq(availability.matchId, m.id)),
+    () => loadMatchAppearances(db, m.teamId, { before: m.startsAt, excludeMatchId: m.id }),
+    () => db.select().from(lineup).where(eq(lineup.matchId, m.id)),
   ]);
   const rules = resolveChampionshipRules(t);
   const answerBy = new Map(answers.map((a) => [a.personId, a]));

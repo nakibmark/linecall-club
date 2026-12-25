@@ -228,15 +228,13 @@ export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string)
     const { matchId, personId } = event;
     // Same lock as every other write about this match.
     await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
-    const [[latest], [current]] = await Promise.all([
-      tx
-        .select({ id: availabilityEvent.id })
-        .from(availabilityEvent)
-        .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)))
-        .orderBy(desc(availabilityEvent.createdAt))
-        .limit(1),
-      tx.select().from(availability).where(and(eq(availability.matchId, matchId), eq(availability.personId, personId))),
-    ]);
+    const [latest] = await tx
+      .select({ id: availabilityEvent.id })
+      .from(availabilityEvent)
+      .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)))
+      .orderBy(desc(availabilityEvent.createdAt))
+      .limit(1);
+    const [current] = await tx.select().from(availability).where(and(eq(availability.matchId, matchId), eq(availability.personId, personId)));
     if (event.source !== "captain" || !event.response || latest?.id !== event.id || (event.previous && !event.previousSource)) return newer;
     if (!current || current.source !== "captain" || current.response !== event.response) return newer;
 

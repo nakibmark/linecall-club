@@ -3,7 +3,6 @@
  *   CAPTAIN_EMAIL=you@example.com CAPTAIN_NAME="Your Name" npm run seed
  * Sign in with CAPTAIN_EMAIL to manage the team.
  */
-import * as schema from "../src/db/schema";
 import { seedNct } from "../src/db/seed-data";
 import type { DB } from "../src/db";
 
@@ -11,11 +10,10 @@ async function main() {
   let db: DB;
   let close = async () => {};
   if (process.env.DATABASE_URL) {
-    const { default: postgres } = await import("postgres");
-    const { drizzle } = await import("drizzle-orm/postgres-js");
-    const client = postgres(process.env.DATABASE_URL, { max: 1 });
-    db = drizzle(client, { schema }) as unknown as DB;
-    close = async () => void (await client.end());
+    const { createPostgresDb } = await import("../src/db/postgres");
+    const pg = createPostgresDb(process.env.DATABASE_URL, { max: 1 });
+    db = pg as unknown as DB;
+    close = () => pg.$client.end();
   } else {
     const { createPgliteDb } = await import("../src/db/pglite");
     db = (await createPgliteDb(process.env.PGLITE_DIR ?? ".data/pglite")) as DB;

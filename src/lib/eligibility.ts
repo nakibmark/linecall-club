@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
+import { readAll } from "@/db/read-all";
 import {
   DEFAULT_TEAM_SETTINGS,
   lineResult,
@@ -437,9 +438,9 @@ export async function loadMatchAppearances(
 
   const ids = matches.map((m) => m.id);
   const [results, slots] = ids.length
-    ? await Promise.all([
-        db.select().from(lineResult).where(inArray(lineResult.matchId, ids)),
-        db
+    ? await readAll(db, [
+        () => db.select().from(lineResult).where(inArray(lineResult.matchId, ids)),
+        () => db
           .select({
             matchId: lineup.matchId,
             line: lineupSlot.line,
