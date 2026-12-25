@@ -34,22 +34,25 @@ jobs:
           - name: Type check
             run: npx next typegen && npx tsc --noEmit
           # Vitest gives each shard its share of the test files, new ones included.
-          - name: Test (1/3)
-            run: npm test -- --shard=1/3
-          - name: Test (2/3)
-            run: npm test -- --shard=2/3
-          - name: Test (3/3)
-            run: npm test -- --shard=3/3
+          - name: Test (1/2)
+            run: npm test -- --shard=1/2
+          - name: Test (2/2)
+            run: npm test -- --shard=2/2
           # Build on each runner, which takes seconds, so none waits for another.
+          # Compiling every page on the dev server slows down whatever runs beside
+          # it, so that check has a runner to itself.
+          - name: Firefox (dev server)
+            build: true
+            run: npm run test:runtime -- dev-insights
           - name: Firefox (1/3)
             build: true
-            run: npm run test:runtime -- --shard=1/3
+            run: npm run test:runtime -- --exclude '**/dev-insights.*' --shard=1/3
           - name: Firefox (2/3)
             build: true
-            run: npm run test:runtime -- --shard=2/3
+            run: npm run test:runtime -- --exclude '**/dev-insights.*' --shard=2/3
           - name: Firefox (3/3)
             build: true
-            run: npm run test:runtime -- --shard=3/3
+            run: npm run test:runtime -- --exclude '**/dev-insights.*' --shard=3/3
           - name: Chrome (1/2)
             build: true
             run: npm run test:chrome -- --shard=1/2
