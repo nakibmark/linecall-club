@@ -266,6 +266,14 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
       : new Set<string>();
   const audience = reviewed && new Map(reviewed.map((r) => [r.id, r.channels]));
   const pending = members.filter((p) => !answered.has(p.id) && !flushedReAsked.has(p.id));
+  // The notice asked these players, so they count as sent to and a nudge can reach them.
+  const askedByNotice = members.flatMap((p) => {
+    const channel = !answered.has(p.id) && flushedReAsked.has(p.id) ? flushed!.channelByPerson.get(p.id) : undefined;
+    return channel ? [{ broadcastId: b.id, personId: p.id, channels: [channel], sentAt: now }] : [];
+  });
+  const viaNotice = askedByNotice.length
+    ? await db.insert(broadcastRecipient).values(askedByNotice).onConflictDoNothing().returning({ personId: broadcastRecipient.personId })
+    : [];
   const claims = pending.length
     ? await db
         .insert(broadcastRecipient)
@@ -291,7 +299,11 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
     .set({ status: "sent", sentAt: b.sentAt ?? now, retryAfter: null, updatedAt: now })
     .where(eq(broadcast.id, b.id))
     .returning();
-  return { broadcast: row, sent: reached.length, outcomes: results.flatMap(outcomesOf) };
+  return {
+    broadcast: row,
+    sent: viaNotice.length + reached.length,
+    outcomes: [...viaNotice.map((r) => flushed!.outcomesByPerson.get(r.personId)!), ...results.flatMap(outcomesOf)],
+  };
 }
 
 /** Someone a message was claimed for but not tried for was skipped. */

@@ -255,5 +255,11 @@ describe("editing an event two captains have open", () => {
     await mine.until("the pending notice to clear", () => !document.querySelector("#main")?.textContent?.includes("Schedule update goes out around"), undefined);
     // Delivery outcome remains visible after revalidation clears the pending row.
     await says(mine, "Simulated for");
+    // A newer edit waiting on the same row replaces that result.
+    await type(mine, "[name=venue]", "Second Notice Club");
+    await tap(mine, "Save changes");
+    await says(mine, "Schedule update goes out around");
+    await mine.settle();
+    expect(await mine.text()).not.toContain("Simulated for");
   });
 });

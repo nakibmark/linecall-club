@@ -12,7 +12,7 @@ import { getAnswersAndAsks, getPendingScheduleNotices, getRoster, getSeason, get
 import { teamStats } from "@/lib/stats";
 import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
-import { eventVersion, gaveUpScheduleNotice, MAX_SCHEDULE_NOTICE_ATTEMPTS } from "@/lib/schedule";
+import { eventVersion, scheduleNoticeStatus } from "@/lib/schedule";
 import { STAGE_LABEL } from "@/lib/championship-rules";
 import { countAnswers, scoreAction } from "@/lib/dashboard";
 import { getFormat, totalSlots } from "@/lib/usta";
@@ -364,14 +364,7 @@ function EventRow({
           eventLabel={eventName(e)}
           pending={
             pendingNotice
-              ? {
-                  isError: pendingNotice.sendAttempts > 0,
-                  text: gaveUpScheduleNotice(pendingNotice)
-                    ? `Couldn’t send schedule update after ${MAX_SCHEDULE_NOTICE_ATTEMPTS} tries`
-                    : pendingNotice.sendAttempts > 0 && pendingNotice.retryAfter
-                      ? `Couldn’t send schedule update yet, retrying around ${format(inTz(pendingNotice.retryAfter, tz), "h:mm a")}`
-                      : `Schedule update goes out around ${format(inTz(pendingNotice.dueAt, tz), "h:mm a")}`,
-                }
+              ? { ...scheduleNoticeStatus(pendingNotice, tz, now), changedAt: pendingNotice.lastChangedAt.getTime() }
               : null
           }
         />

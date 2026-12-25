@@ -1,12 +1,14 @@
 "use client";
 
-import { startTransition, useActionState } from "react";
+import { startTransition, useActionState, useState } from "react";
 import { sendScheduleNoticeNowAction } from "@/app/actions";
 import { cn } from "@/components/kit";
 
 export type PendingNoticeInfo = {
   text: string;
   isError: boolean;
+  /** The last edit the notice covers. */
+  changedAt: number;
 };
 
 /**
@@ -26,7 +28,10 @@ export function PendingScheduleNotice({
   pending: PendingNoticeInfo | null;
 }) {
   const [state, formAction, busy] = useActionState(sendScheduleNoticeNowAction, undefined);
-  if (!pending && !state) return null;
+  const [sentFor, setSentFor] = useState<number>();
+  // A newer edit is waiting, so the last result no longer describes this row.
+  const result = !busy && (!pending || pending.changedAt === sentFor) ? state : undefined;
+  if (!pending && !result) return null;
 
   return (
     <div className="mb-3 space-y-1 pl-15 text-xs @min-[55rem]:pl-19">
@@ -39,6 +44,7 @@ export function PendingScheduleNotice({
             onSubmit={(e) => {
               e.preventDefault();
               if (busy) return;
+              setSentFor(pending.changedAt);
               const fd = new FormData(e.currentTarget);
               startTransition(() => formAction(fd));
             }}
@@ -56,9 +62,9 @@ export function PendingScheduleNotice({
           </form>
         </div>
       )}
-      {!busy && state && (
-        <p role="status" className={cn("text-sm", state.error ? "text-no" : "text-muted")}>
-          {state.error ?? state.message}
+      {result && (
+        <p role="status" className={cn("text-sm", result.error ? "text-no" : "text-muted")}>
+          {result.error ?? result.message}
         </p>
       )}
     </div>

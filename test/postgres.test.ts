@@ -7,13 +7,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { setClock, wait } from "./captain-alerts";
 import type { DB } from "@/db";
 import { createPostgresDb, openTogether } from "@/db/postgres";
-import { broadcast, broadcastRecipient, delivery, membership, person, responseToken, scheduleNotice, spotAlert } from "@/db/schema";
+import { broadcast, broadcastRecipient, delivery, lineup, lineupNotice, lineupSlot, membership, person, responseToken, scheduleNotice, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { linkAuthUser } from "@/lib/auth-link";
 import { recordResponse, sendAsks } from "@/lib/availability";
 import { answerBroadcast, sendDueBroadcasts } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
-import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
+import { loadMatchContext, publishLineup, retryLineupNotices } from "@/lib/lineup-service";
 import { saveMember } from "@/lib/people";
 import {
   deleteEvent,
@@ -268,6 +268,39 @@ describe.skipIf(!server)("Postgres through pg", () => {
     const sent = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).slice(before);
     expect(sent).toHaveLength(activeCount);
     expect(new Set(sent.map((d) => d.personId)).size).toBe(activeCount);
+    expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("tells each player a waiting change once when lineup resends and dispatch overlap", async () => {
+    const m = seed.matches[5];
+    const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    for (const p of seed.players) await recordResponse(app, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const ctx = (await loadMatchContext(app, m.id))!;
+    const slots = suggestLineup({ format: ctx.format, teamLevel: 3, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates });
+    expect((await publishLineup(app, m.id, slots, t0)).ok).toBe(true);
+    // As if the provider had refused every lineup message.
+    const [published] = await db.select().from(lineup).where(eq(lineup.matchId, m.id));
+    await db.update(lineupNotice).set({ status: "failed" }).where(eq(lineupNotice.lineupId, published.id));
+    await db.update(lineupSlot).set({ notifiedVersion: null }).where(eq(lineupSlot.lineupId, published.id));
+    const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+    await updateEvent(
+      app,
+      seed.team.id,
+      m.id,
+      { kind, stage, title, opponent, homeAway, venue: "Overlap Club", notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status },
+      { now: t0 },
+    );
+    const dueAt = new Date(t0.getTime() + SCHEDULE_NOTICE_QUIET_MS);
+    const before = (await db.select().from(delivery)).length;
+    await Promise.all([
+      retryLineupNotices(app, seed.team.id, m.id, published.version, dueAt),
+      sendDueScheduleNotices(app, dueAt),
+      retryLineupNotices(app, seed.team.id, m.id, published.version, dueAt),
+    ]);
+    const told = (await db.select().from(delivery)).slice(before).filter((d) => d.body.includes("Location is now Overlap Club")).map((d) => d.personId);
+    expect(told.length).toBeGreaterThanOrEqual(seed.players.length);
+    expect(new Set(told).size).toBe(told.length);
     expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
     expect(warnings).toEqual([]);
   });

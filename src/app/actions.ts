@@ -434,12 +434,19 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   }
   revalidatePath(`/teams/${teamId}`, "layout");
   if (r.reverted) return { message: "Saved, and nobody needs a message because it’s back to what they were told" };
-  if (r.unreachableOnly) return { message: "Saved, and no reachable players need a message" };
+  if (r.unreachable) {
+    const who = r.unreachable === 1 ? "1 affected player has" : `${r.unreachable} affected players have`;
+    return { message: `Saved, but ${who} no working phone or email, so let them know yourself` };
+  }
   if (r.pending) {
     const who = r.pending.recipients === 1 ? "1 player" : `${r.pending.recipients} players`;
     return { message: `Saved, and ${who} will hear about it around ${format(inTz(r.pending.dueAt, t.timezone), "h:mm a")}` };
   }
-  const summary = sendSummary({ outcomes: r.outcomes, unreachable: [] });
+  // Nothing retries a notice that went out right away, so name who it missed.
+  const summary = [
+    sendSummary({ outcomes: r.outcomes.filter((o) => o !== "failed"), unreachable: [] }),
+    r.missed && `Couldn’t reach ${r.missed.join(", ")}, so let them know yourself`,
+  ].filter(Boolean).join(". ");
   if (!summary) return { message: "Saved" };
   return { message: `Saved. ${summary}` };
 }
@@ -450,8 +457,12 @@ export async function sendScheduleNoticeNowAction(_: FormState, fd: FormData): P
   const db = await getDb();
   const r = await sendScheduleNoticeNow(db, teamId, str(fd, "matchId"));
   revalidatePath(`/teams/${teamId}`, "layout");
-  if (r.failed) return { error: "Couldn’t deliver the schedule update, so try again in a moment" };
-  const summary = sendSummary({ outcomes: r.outcomes, unreachable: [] });
+  const summary = [
+    sendSummary({ outcomes: r.outcomes.filter((o) => o !== "failed"), unreachable: [] }),
+    r.refused.length && `Couldn’t reach ${r.refused.join(", ")} yet, so we’ll keep trying`,
+    r.unreachable.length && `${r.unreachable.join(", ")} ${r.unreachable.length === 1 ? "has" : "have"} no working phone or email, so let them know yourself`,
+  ].filter(Boolean).join(". ");
+  if (r.failed && !r.notified && !r.outcomes.includes("unknown")) return { error: summary };
   return { message: summary || "Nothing waiting to send" };
 }
 

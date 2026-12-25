@@ -34,7 +34,7 @@ import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
 import { noteSpotChange, sendDueSpotAlerts } from "./spot-alerts";
-import { flushScheduleNotice, MAX_SCHEDULE_NOTICE_ATTEMPTS, sendDueScheduleNotices } from "./schedule";
+import { flushScheduleNotice, gaveUpScheduleNotice, MAX_SCHEDULE_NOTICE_ATTEMPTS, sendDueScheduleNotices } from "./schedule";
 import { inTz, shortWhen } from "./time";
 import { getFormat, totalSlots } from "./usta";
 import { eventLine } from "./events";
@@ -953,12 +953,17 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
       const [pending] = await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id));
       const pendingTimeChange =
         pending &&
+        // Players the change already reached can answer it.
+        (pending.owedPersonIds?.includes(p.id) ?? true) &&
         (pending.lineupReset ||
           pending.startsAt.getTime() !== m.startsAt.getTime() ||
           (pending.status === "cancelled" && m.status === "scheduled"));
       if (pendingTimeChange) {
         await log("lineup-reschedule-pending");
-        return `This match was just updated to ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}. A fresh confirmation message is on its way — reply Y once you get it to confirm for the new time.`;
+        const updated = `This match was just updated to ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}.`;
+        return gaveUpScheduleNotice(pending)
+          ? `${updated} Your Y wasn't recorded, so please tell your captain whether you can make it.`
+          : `${updated} A fresh confirmation message is on its way — reply Y once you get it to confirm for the new time.`;
       }
     }
     const r = await setSlotConfirmation(db, m.id, p.id, reply === "yes" ? "confirmed" : "declined", "sms");

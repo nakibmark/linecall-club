@@ -125,6 +125,14 @@ describe("POST /api/dispatch", () => {
     expect(await sent("other")).toHaveLength(seed.players.length + 1);
   });
 
+  it("sends due schedule notices before broadcasts, so an RSVP push finds nothing left to flush", async () => {
+    const event = seed.matches[1];
+    await saveBroadcast(db, teamId, { kind: "rsvp", title: "Answers", body: "", channels: ["email"], matchId: event.id, scheduledFor: new Date(Date.now() + SCHEDULE_NOTICE_QUIET_MS) }, { intent: "schedule" });
+    await editLaterMatch(1);
+    wait(SCHEDULE_NOTICE_QUIET_MS);
+    expect(await dispatch()).toEqual([200, { spotAlerts: 0, broadcasts: 1, scheduleNotices: 1, failed: NONE_FAILED }]);
+  });
+
   it("sends once for two calls at the same time, and says only how many", async () => {
     await schedule("Practice");
     await editLaterMatch(1);

@@ -50,6 +50,33 @@ export const SCHEDULE_NOTICE_RETRY_MS = 2 * MINUTE;
 /** Its time came and every try failed. It stays until the captain saves again or clicks Send now. */
 export const gaveUpScheduleNotice = (n: Pick<ScheduleNotice, "sendAttempts">) => n.sendAttempts >= MAX_SCHEDULE_NOTICE_ATTEMPTS;
 
+/** What the Schedule page says about a waiting notice. */
+export function scheduleNoticeStatus(
+  n: Pick<ScheduleNotice, "sendAttempts" | "retryAfter" | "dueAt" | "owedPersonIds">,
+  tz: string,
+  now: Date,
+) {
+  const around = (d: Date) => format(inTz(d > now ? d : now, tz), "h:mm a");
+  if (!n.sendAttempts) return { isError: false, text: `Schedule update goes out around ${around(n.dueAt)}` };
+  const owed = n.owedPersonIds?.length;
+  const players = owed === 1 ? "1 player" : `${owed} players`;
+  const retryAt = around(n.retryAfter ?? n.dueAt);
+  if (gaveUpScheduleNotice(n)) {
+    return {
+      isError: true,
+      text: owed
+        ? `Couldn’t reach ${players} with the schedule update after ${MAX_SCHEDULE_NOTICE_ATTEMPTS} tries, so let them know yourself`
+        : `Couldn’t send schedule update after ${MAX_SCHEDULE_NOTICE_ATTEMPTS} tries`,
+    };
+  }
+  return {
+    isError: true,
+    text: owed
+      ? `Schedule update hasn’t reached ${players} yet, retrying around ${retryAt}`
+      : `Couldn’t send schedule update yet, retrying around ${retryAt}`,
+  };
+}
+
 const canReach = (t: Team, p: Person) => channelsFor(p, deliveryMode(p.demo || t.demo)).length > 0;
 
 type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
@@ -102,8 +129,10 @@ export type ScheduleChangeResult =
       pending?: { dueAt: Date; recipients: number };
       /** True when this edit brought the event back to what players were last told, cancelling a waiting notice. */
       reverted?: boolean;
-      /** True when affected players exist but none have a reachable channel, so nothing was queued. */
-      unreachableOnly?: boolean;
+      /** Set when players are affected but none has a working phone or email, so nothing was queued. */
+      unreachable?: number;
+      /** Players an immediate notice didn't reach. Nothing retries it, so the captain has to tell them. */
+      missed?: string[];
     };
 
 type PublishedSlotInfo = {
@@ -415,7 +444,10 @@ async function sendScheduleNotices(
   outcomes: Outcome[];
   toldPersonIds: string[];
   outcomesByPerson: Map<string, Outcome>;
-  allReachableRefused: boolean;
+  channelByPerson: Map<string, "sms" | "email">;
+  /** Reachable players every channel definitely refused. */
+  refused: Person[];
+  unreachable: Person[];
 }> {
   const tz = t.timezone;
   const oldWhen = timeRange(before, tz);
@@ -498,12 +530,12 @@ async function sendScheduleNotices(
       return {
         kind: "lineup",
         context: { type: "lineup", matchIds: [after.id] },
-        sms: `Line Call Club (${t.name}): ${eventName(after)} is back at ${newWhen}${where}. You're on ${slot.line}${partner} — reply Y to re-confirm or N if you can't make it: ${url}`,
+        sms: `Line Call Club (${t.name}): ${eventName(after)} is still on for ${newWhen}${where}. Your captain changed the time and then changed it back, so please confirm your spot again. You're on ${slot.line}${partner} — reply Y to confirm or N if you can't make it: ${url}`,
         subject: `Please re-confirm: ${newWhen} ${eventName(after)} (${slot.line})`,
         ...composeEmail([
           `Hi ${first},`,
-          `${eventLine(after)} is back at ${newWhen}${where}.`,
-          `You're on ${slot.line}${partner}. Please re-confirm your spot:`,
+          `${eventLine(after)} is still on for ${newWhen}${where}. Your captain changed the time and then changed it back, so please confirm your spot again.`,
+          `You're on ${slot.line}${partner}.`,
           { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
         ]),
       };
@@ -521,12 +553,12 @@ async function sendScheduleNotices(
       return {
         kind: "lineup",
         context: { type: "lineup", matchIds: [after.id] },
-        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. You're on ${slot.line}${partner} — reply Y to re-confirm or N if you can't make it: ${url}`,
+        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. Your captain also changed the start time at one point, so please confirm your spot again. You're on ${slot.line}${partner} — reply Y to confirm or N if you can't make it: ${url}`,
         subject: `Schedule update: ${newWhen} ${eventName(after)} (${slot.line})`,
         ...composeEmail([
           `Hi ${first},`,
           `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`,
-          `You're on ${slot.line}${partner}. Please re-confirm your spot:`,
+          `You're on ${slot.line}${partner}. Your captain also changed the start time at one point, so please confirm your spot again:`,
           { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
         ]),
       };
@@ -548,16 +580,18 @@ async function sendScheduleNotices(
   const sent = await notifyAll(db, t.id, recipients.map((r, i) => ({ person: r.person, msg: { ...compose(r, links[i]), at: now } })));
   const outcomes = sent.map((r): Outcome => r?.status ?? "failed");
   const outcomesByPerson = new Map(recipients.map((r, i) => [r.person.id, outcomes[i]]));
+  const channelByPerson = new Map(recipients.flatMap((r, i) => (sent[i] ? [[r.person.id, sent[i].channel] as const] : [])));
   const confirmed = recipients.filter((_, i) => outcomes[i] === "sent" || outcomes[i] === "outbox");
   // Non-refused includes "unknown" (provider may have accepted), so we don't double-ask them.
   const nonRefused = recipients.filter((_, i) => sent[i] !== null);
-  const reachableCount = recipients.filter((r) => canReach(t, r.person)).length;
-  const anyAcceptedOrUnknown = sent.some((r, i) => canReach(t, recipients[i].person) && r !== null);
-  const allReachableRefused = reachableCount > 0 && !anyAcceptedOrUnknown;
+  const missed = recipients.filter((_, i) => sent[i] === null).map((r) => r.person);
 
-  if (!allReachableRefused && analysis.suppressReminders) {
-    // Replace old ask/reminder clocks only once the reschedule/reopen notice goes out.
-    await db.delete(availabilityRequest).where(eq(availabilityRequest.matchId, after.id));
+  if (analysis.suppressReminders && nonRefused.length) {
+    // Replace old ask/reminder clocks only for players the notice reached. Others keep
+    // theirs, and clocks a lineup email just started for someone else stay.
+    await db.delete(availabilityRequest).where(
+      and(eq(availabilityRequest.matchId, after.id), inArray(availabilityRequest.personId, nonRefused.map((r) => r.person.id))),
+    );
     // If a rescheduled/reopened event is already inside the ask window (or flushed by
     // a captain's ask/nudge/RSVP broadcast), start a fresh reminder clock from now for
     // every non-refused unanswered player so they aren't double-asked by the next run.
@@ -570,7 +604,9 @@ async function sendScheduleNotices(
     outcomes,
     toldPersonIds: nonRefused.map((r) => r.person.id),
     outcomesByPerson,
-    allReachableRefused,
+    channelByPerson,
+    refused: missed.filter((p) => canReach(t, p)),
+    unreachable: missed.filter((p) => !canReach(t, p)),
   };
 }
 
@@ -582,6 +618,8 @@ export type ClaimedScheduleNotice = {
   analysis: ChangeAnalysis;
   recipients: AffectedRecipient[];
   lineupReset: boolean;
+  /** Players still owed the notice who stayed queued when these were taken out of it. */
+  leftBehind?: string[];
 };
 
 /**
@@ -593,7 +631,7 @@ export async function claimScheduleNoticeInTx(
   tx: Tx,
   t: Team,
   after: Match,
-  opts: { now: Date; onlyIfDue?: boolean; excludePersonIds?: Set<string>; resetAttempts?: boolean },
+  opts: { now: Date; onlyIfDue?: boolean; resetAttempts?: boolean },
 ): Promise<ClaimedScheduleNotice | null> {
   const [existing] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, after.id));
   if (!existing) return null;
@@ -614,49 +652,53 @@ export async function claimScheduleNoticeInTx(
   const onlySlottedReconfirm = !analysis.notify && existing.lineupReset && after.status === "scheduled" && after.startsAt > opts.now;
   if (!analysis.notify && !onlySlottedReconfirm) return null;
 
-  const exclude = new Set(opts.excludePersonIds ?? []);
-  if (existing.skipLineupVersion != null) {
-    const [l] = await tx.select({ id: lineup.id }).from(lineup).where(eq(lineup.matchId, after.id));
-    if (l) {
-      const alreadyTold = await tx
-        .select({ personId: lineupNotice.personId })
-        .from(lineupNotice)
-        .where(
-          and(
-            eq(lineupNotice.lineupId, l.id),
-            eq(lineupNotice.version, existing.skipLineupVersion),
-            inArray(lineupNotice.status, ["sent", "outbox", "unknown"]),
-          ),
-        );
-      for (const r of alreadyTold) exclude.add(r.personId);
-    }
-  }
-
   const includeNoResponders = analysis.change === "rescheduled" || analysis.change === "reopened";
   const affected = await loadAffectedRecipients(tx, after.teamId, after.id, includeNoResponders);
-  const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || r.slot !== null) && !exclude.has(r.person.id));
+  const owed = existing.owedPersonIds && new Set(existing.owedPersonIds);
+  const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || r.slot !== null) && (!owed || owed.has(r.person.id)));
   const notice = opts.resetAttempts ? { ...existing, sendAttempts: 0, retryAfter: null } : existing;
   return { team: t, notice, told, after, analysis, recipients, lineupReset: existing.lineupReset };
 }
 
 /**
- * Put back a schedule notice whose send failed before external delivery began
- * or when every reachable channel definitively refused, with exponential
- * backoff. Bails out if the event was cancelled, played, started, or superseded
- * by an immediate edit in the meantime. If a concurrent batched edit arrived,
- * keeps the newer edit's timer while restoring the older "last told" snapshot.
+ * Take some players out of a waiting notice because another message, a lineup
+ * resend, is about to tell them. The others stay queued with the same timing.
+ * Needs the same `match ... FOR UPDATE` lock as claiming.
+ */
+export async function takeFromScheduleNoticeInTx(
+  tx: Tx,
+  t: Team,
+  after: Match,
+  personIds: Set<string>,
+  now: Date,
+): Promise<ClaimedScheduleNotice | null> {
+  const claimed = await claimScheduleNoticeInTx(tx, t, after, { now });
+  if (!claimed) return null;
+  const taken = claimed.recipients.filter((r) => personIds.has(r.person.id));
+  const leftBehind = claimed.recipients.filter((r) => !personIds.has(r.person.id)).map((r) => r.person.id);
+  if (!taken.length) await tx.insert(scheduleNotice).values(claimed.notice);
+  else if (leftBehind.length) await tx.insert(scheduleNotice).values({ ...claimed.notice, owedPersonIds: leftBehind });
+  return taken.length ? { ...claimed, recipients: taken, leftBehind } : null;
+}
+
+/**
+ * Keep a notice queued for the players it didn't reach, with exponential
+ * backoff. Bails out if the event was cancelled, played, started, or has
+ * changed in a way players are told about, which means a newer message covers
+ * it. If a newer edit queued its own notice meanwhile, that one stands: it
+ * already owes everyone affected. Only when nobody at all was told does it go
+ * back to comparing with what they heard before.
  */
 async function putBackScheduleNotice(
   db: DB,
   claimed: ClaimedScheduleNotice,
   now: Date,
-  opts: { skipLineupVersion?: number } = {},
+  owed: string[],
+  nobodyTold: boolean,
 ) {
   const { notice } = claimed;
-  const nextAttempts = notice.sendAttempts + 1;
   const exp = Math.min(notice.sendAttempts, MAX_SCHEDULE_NOTICE_ATTEMPTS);
   const retryAfter = new Date(now.getTime() + SCHEDULE_NOTICE_RETRY_MS * 2 ** exp);
-  const skipLineupVersion = opts.skipLineupVersion ?? notice.skipLineupVersion ?? null;
   await db.transaction(async (tx) => {
     const [current] = await tx
       .select()
@@ -664,10 +706,10 @@ async function putBackScheduleNotice(
       .where(and(eq(match.id, notice.matchId), eq(match.teamId, notice.teamId)))
       .for("update");
     if (!current || current.status === "played" || current.status === "cancelled" || current.startsAt <= now) return;
-    const [concurrent] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, notice.matchId));
-    if (!concurrent) {
+    const [queued] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, notice.matchId));
+    if (!queued) {
       // Another edit changed the event and already sent immediately while we failed.
-      if (snapshotChanged(claimed.after, current)) return;
+      if (classifyScheduleChange(claimed.after, current, now).notify) return;
       await tx.insert(scheduleNotice).values({
         teamId: notice.teamId,
         matchId: notice.matchId,
@@ -675,94 +717,92 @@ async function putBackScheduleNotice(
         firstChangedAt: notice.firstChangedAt,
         lastChangedAt: notice.lastChangedAt,
         dueAt: notice.dueAt,
-        sendAttempts: nextAttempts,
+        sendAttempts: notice.sendAttempts + 1,
         retryAfter,
         lineupReset: notice.lineupReset,
-        skipLineupVersion,
+        owedPersonIds: nobodyTold && !claimed.leftBehind?.length ? null : owed,
       });
       return;
     }
-    const mergedTold = matchAsTold(current, notice);
-    const mergedAnalysis = classifyScheduleChange(mergedTold, current, now);
-    const mergedLineupReset = concurrent.lineupReset || notice.lineupReset;
-    if (!mergedAnalysis.notify && !(mergedLineupReset && current.status === "scheduled" && current.startsAt > now)) {
-      await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, concurrent.id));
+    const lineupReset = queued.lineupReset || notice.lineupReset;
+    const sameBatch = !snapshotChanged(matchAsTold(current, queued), claimed.told);
+    if (sameBatch) {
+      const owedPersonIds = nobodyTold || !queued.owedPersonIds ? null : [...new Set([...queued.owedPersonIds, ...owed])];
+      await tx.update(scheduleNotice).set({ owedPersonIds, lineupReset }).where(eq(scheduleNotice.id, queued.id));
+      return;
+    }
+    if (!nobodyTold) {
+      await tx.update(scheduleNotice).set({ lineupReset }).where(eq(scheduleNotice.id, queued.id));
+      return;
+    }
+    const merged = classifyScheduleChange(matchAsTold(current, notice), current, now);
+    if (!merged.notify && !(lineupReset && current.status === "scheduled")) {
+      await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, queued.id));
       return;
     }
     await tx
       .update(scheduleNotice)
       .set({
         ...snapshotOf(claimed.told),
-        firstChangedAt: concurrent.firstChangedAt < notice.firstChangedAt ? concurrent.firstChangedAt : notice.firstChangedAt,
-        lineupReset: mergedLineupReset,
-        skipLineupVersion: null,
+        firstChangedAt: queued.firstChangedAt < notice.firstChangedAt ? queued.firstChangedAt : notice.firstChangedAt,
+        lineupReset,
+        owedPersonIds: null,
       })
-      .where(eq(scheduleNotice.id, concurrent.id));
+      .where(eq(scheduleNotice.id, queued.id));
   });
 }
 
-/** Send a previously claimed schedule notice outside its transaction. */
+/**
+ * Send a previously claimed schedule notice outside its transaction, and keep
+ * it queued for anyone it didn't reach. `alsoOwed` are players another message
+ * was meant to tell and didn't; `toldElsewhere` says it told someone.
+ */
 export async function deliverClaimedScheduleNotice(
   db: DB,
   claimed: ClaimedScheduleNotice,
   now: Date,
-  opts: { retryOnFailure?: boolean; markAsked?: boolean; skipLineupVersion?: number } = {},
-): Promise<{
-  sent: boolean;
-  failed: boolean;
-  notified: number;
-  outcomes: Outcome[];
-  toldPersonIds: string[];
-  outcomesByPerson: Map<string, Outcome>;
-}> {
-  const retryOnFailure = opts.retryOnFailure ?? true;
-  if (!claimed.recipients.length) {
-    if (claimed.analysis.suppressReminders) {
-      await db.delete(availabilityRequest).where(eq(availabilityRequest.matchId, claimed.after.id));
-    }
-    return { sent: false, failed: false, notified: 0, outcomes: [], toldPersonIds: [], outcomesByPerson: new Map() };
-  }
+  opts: { markAsked?: boolean; alsoOwed?: string[]; toldElsewhere?: boolean } = {},
+) {
+  const alsoOwed = opts.alsoOwed ?? [];
+  const neverTold = claimed.notice.owedPersonIds === null && !opts.toldElsewhere;
+  const putBack = async (owed: string[], nobodyTold: boolean) => {
+    if (!owed.length) return;
+    await putBackScheduleNotice(db, claimed, now, owed, nobodyTold).catch((e) =>
+      console.error("Couldn't put a schedule notice back", claimed.notice.matchId, e),
+    );
+  };
   let deliveryStarted = false;
+  let res: Awaited<ReturnType<typeof sendScheduleNotices>> | undefined;
   try {
-    const res = await sendScheduleNotices(db, claimed.team, claimed.told, claimed.after, claimed.analysis, claimed.recipients, now, {
-      markAsked: opts.markAsked,
-      lineupReset: claimed.lineupReset,
-      onBeforeSend: () => {
-        deliveryStarted = true;
-      },
-    });
-    if (res.allReachableRefused) {
-      if (retryOnFailure) {
-        await putBackScheduleNotice(db, claimed, now, { skipLineupVersion: opts.skipLineupVersion }).catch((e) =>
-          console.error("Couldn't put a schedule notice back", claimed.notice.matchId, e),
-        );
-      }
-      return {
-        sent: false,
-        failed: true,
-        notified: 0,
-        outcomes: res.outcomes,
-        toldPersonIds: [],
-        outcomesByPerson: res.outcomesByPerson,
-      };
+    if (claimed.recipients.length) {
+      res = await sendScheduleNotices(db, claimed.team, claimed.told, claimed.after, claimed.analysis, claimed.recipients, now, {
+        markAsked: opts.markAsked,
+        lineupReset: claimed.lineupReset,
+        onBeforeSend: () => {
+          deliveryStarted = true;
+        },
+      });
     }
-    return {
-      sent: res.notified > 0 || res.outcomes.includes("unknown"),
-      failed: false,
-      notified: res.notified,
-      outcomes: res.outcomes,
-      toldPersonIds: res.toldPersonIds,
-      outcomesByPerson: res.outcomesByPerson,
-    };
   } catch (error) {
-    // Only put back if the error happened BEFORE external delivery started.
-    if (retryOnFailure && !deliveryStarted) {
-      await putBackScheduleNotice(db, claimed, now, { skipLineupVersion: opts.skipLineupVersion }).catch((e) =>
-        console.error("Couldn't put a schedule notice back", claimed.notice.matchId, e),
-      );
-    }
+    // Once delivery has started, nobody it covered goes back: they may have it.
+    await putBack(deliveryStarted ? alsoOwed : [...claimed.recipients.map((r) => r.person.id), ...alsoOwed], neverTold);
     throw error;
   }
+  const refused = res?.refused ?? [];
+  const toldPersonIds = res?.toldPersonIds ?? [];
+  await putBack([...refused.map((p) => p.id), ...alsoOwed], neverTold && !toldPersonIds.length);
+  return {
+    sent: !!res && (res.notified > 0 || res.outcomes.includes("unknown")),
+    /** Someone who can be reached wasn't, so the notice is queued for them again. */
+    failed: refused.length > 0 || alsoOwed.length > 0,
+    notified: res?.notified ?? 0,
+    outcomes: res?.outcomes ?? [],
+    toldPersonIds,
+    outcomesByPerson: res?.outcomesByPerson ?? new Map<string, Outcome>(),
+    channelByPerson: res?.channelByPerson ?? new Map<string, "sms" | "email">(),
+    refused: refused.map((p) => p.name),
+    unreachable: (res?.unreachable ?? []).map((p) => p.name),
+  };
 }
 
 /**
@@ -773,7 +813,7 @@ export async function flushScheduleNotice(
   db: DB,
   teamId: string,
   matchId: string,
-  opts: { now?: Date; excludePersonIds?: Set<string>; markAsked?: boolean; resetAttempts?: boolean } = {},
+  opts: { now?: Date; markAsked?: boolean; resetAttempts?: boolean } = {},
 ) {
   const now = opts.now ?? new Date();
   await eventOnTeam(db, teamId, matchId);
@@ -788,21 +828,26 @@ export async function flushScheduleNotice(
     if (!t) return null;
     return claimScheduleNoticeInTx(tx, t, m, {
       now,
-      onlyIfDue: false,
-      excludePersonIds: opts.excludePersonIds,
       resetAttempts: opts.resetAttempts,
     });
   });
   if (!claimed) return null;
-  const result = await deliverClaimedScheduleNotice(db, claimed, now, { retryOnFailure: true, markAsked: opts.markAsked });
+  const result = await deliverClaimedScheduleNotice(db, claimed, now, { markAsked: opts.markAsked });
   return { change: claimed.analysis.change, ...result };
 }
 
 /** Captain clicks "Send now" on a pending schedule notice. Restarts backoff cleanly on failure. */
 export async function sendScheduleNoticeNow(db: DB, teamId: string, matchId: string, now = new Date()) {
   const r = await flushScheduleNotice(db, teamId, matchId, { now, resetAttempts: true });
-  if (!r) return { ok: true as const, sent: false, failed: false, notified: 0, outcomes: [] as Outcome[] };
-  return { ok: true as const, sent: r.sent, failed: r.failed, notified: r.notified, outcomes: r.outcomes };
+  return {
+    ok: true as const,
+    sent: r?.sent ?? false,
+    failed: r?.failed ?? false,
+    notified: r?.notified ?? 0,
+    outcomes: r?.outcomes ?? [],
+    refused: r?.refused ?? [],
+    unreachable: r?.unreachable ?? [],
+  };
 }
 
 /**
@@ -838,7 +883,7 @@ export async function sendDueScheduleNotices(db: DB, now = new Date()) {
         return claimScheduleNoticeInTx(tx, t, m, { now, onlyIfDue: true });
       });
       if (!claimed) continue;
-      const res = await deliverClaimedScheduleNotice(db, claimed, now, { retryOnFailure: true });
+      const res = await deliverClaimedScheduleNotice(db, claimed, now);
       if (res.failed) {
         count.failed++;
         console.error("Couldn't deliver a due schedule notice", row.matchId, res.outcomes);
@@ -890,8 +935,12 @@ export async function updateEvent(
     if (opts.expectedVersion !== undefined && ![opts.expectedVersion, nextVer].includes(beforeVer)) return "stale";
 
     const [existing] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, matchId));
-    const told = existing ? matchAsTold(before, existing) : before;
     const stepAnalysis = classifyScheduleChange(before, nextCandidate, now);
+    // Once some players have been told, a new change is compared with how the event
+    // stood just now and owed to everyone, so those who heard it hear it change.
+    const restart = !!existing?.owedPersonIds && stepAnalysis.notify;
+    const told = existing && !restart ? matchAsTold(before, existing) : before;
+    const owedPersonIds = restart ? null : (existing?.owedPersonIds ?? null);
     const netAnalysis = classifyScheduleChange(told, nextCandidate, now);
 
     const [after] = await tx
@@ -966,22 +1015,23 @@ export async function updateEvent(
 
     if (after.status === "played") {
       if (existing) await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
-      return { mode: "none" as const, change: netAnalysis.change, reverted: false, unreachableOnly: false };
+      return { mode: "none" as const, change: netAnalysis.change, reverted: false, unreachable: 0 };
     }
 
     const onlySlottedReconfirm = !netAnalysis.notify && nextLineupReset && after.status === "scheduled" && after.startsAt > now;
     if (!netAnalysis.notify && !onlySlottedReconfirm) {
       if (existing) await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
-      return { mode: "none" as const, change: netAnalysis.change, reverted: !!existing, unreachableOnly: false };
+      return { mode: "none" as const, change: netAnalysis.change, reverted: !!existing, unreachable: 0 };
     }
 
     const includeNoResponders = netAnalysis.change === "rescheduled" || netAnalysis.change === "reopened";
     const affected = await loadAffectedRecipients(tx, teamId, matchId, includeNoResponders);
-    const recipients = onlySlottedReconfirm ? affected.recipients.filter((r) => r.slot !== null) : affected.recipients;
+    const owed = owedPersonIds && new Set(owedPersonIds);
+    const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || r.slot !== null) && (!owed || owed.has(r.person.id)));
     const reachable = recipients.filter((r) => canReach(t, r.person)).length;
     if (!recipients.length || reachable === 0) {
       if (existing) await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
-      return { mode: "none" as const, change: netAnalysis.change, reverted: false, unreachableOnly: recipients.length > 0 };
+      return { mode: "none" as const, change: netAnalysis.change, reverted: false, unreachable: recipients.length };
     }
 
     const urgent =
@@ -1001,7 +1051,7 @@ export async function updateEvent(
         const dueAt = new Date(now.getTime() + SCHEDULE_NOTICE_QUIET_MS);
         await tx
           .update(scheduleNotice)
-          .set({ firstChangedAt: now, lastChangedAt: now, dueAt, sendAttempts: 0, retryAfter: null, skipLineupVersion: null })
+          .set({ firstChangedAt: now, lastChangedAt: now, dueAt, sendAttempts: 0, retryAfter: null })
           .where(eq(scheduleNotice.id, existing.id));
         return { mode: "pending" as const, change: netAnalysis.change, dueAt, recipients: reachable };
       }
@@ -1014,7 +1064,7 @@ export async function updateEvent(
     }
 
     let dueAt: Date;
-    if (existing && existing.sendAttempts === 0) {
+    if (existing && !restart && existing.sendAttempts === 0) {
       const firstChangedAt = existing.firstChangedAt;
       const lastChangedAt = now > firstChangedAt ? now : firstChangedAt;
       dueAt = new Date(
@@ -1025,22 +1075,23 @@ export async function updateEvent(
       );
       await tx
         .update(scheduleNotice)
-        .set({ lastChangedAt, dueAt, lineupReset: nextLineupReset, skipLineupVersion: null })
+        .set({ ...snapshotOf(told), owedPersonIds, lastChangedAt, dueAt, lineupReset: nextLineupReset })
         .where(eq(scheduleNotice.id, existing.id));
     } else if (existing) {
-      // Previously failed/retrying or exhausted: keep what players were last told,
-      // restart firstChangedAt/dueAt from now so dueAt is never in the past.
+      // Partly delivered, retrying or exhausted: restart the wait and the attempts
+      // from now, so dueAt is never in the past.
       dueAt = new Date(now.getTime() + SCHEDULE_NOTICE_QUIET_MS);
       await tx
         .update(scheduleNotice)
         .set({
+          ...snapshotOf(told),
+          owedPersonIds,
           firstChangedAt: now,
           lastChangedAt: now,
           dueAt,
           sendAttempts: 0,
           retryAfter: null,
           lineupReset: nextLineupReset,
-          skipLineupVersion: null,
         })
         .where(eq(scheduleNotice.id, existing.id));
     } else {
@@ -1068,7 +1119,7 @@ export async function updateEvent(
       notified: 0,
       outcomes: [],
       ...(committed.reverted ? { reverted: true } : {}),
-      ...(committed.unreachableOnly ? { unreachableOnly: true } : {}),
+      ...(committed.unreachable ? { unreachable: committed.unreachable } : {}),
     };
   }
   if (committed.mode === "pending") {
@@ -1077,11 +1128,12 @@ export async function updateEvent(
       change: committed.change,
       notified: 0,
       outcomes: [],
-      pending: { dueAt: committed.dueAt, recipients: committed.recipients },
+      // A wait that has already run out goes on the next dispatch, not in the past.
+      pending: { dueAt: committed.dueAt > now ? committed.dueAt : now, recipients: committed.recipients },
     };
   }
 
-  const { notified, outcomes } = await sendScheduleNotices(
+  const { notified, outcomes, refused, unreachable } = await sendScheduleNotices(
     db,
     t,
     committed.told,
@@ -1091,7 +1143,8 @@ export async function updateEvent(
     now,
     { lineupReset: committed.lineupReset },
   );
-  return { ok: true, change: committed.analysis.change, notified, outcomes };
+  const missed = [...refused, ...unreachable].map((p) => p.name);
+  return { ok: true, change: committed.analysis.change, notified, outcomes, ...(missed.length ? { missed } : {}) };
 }
 
 export const EVENT_HAS_HISTORY =
@@ -1136,7 +1189,8 @@ export async function deleteEvent(
       if (opts.expectedVersion !== undefined && eventVersion(before) !== opts.expectedVersion) return "stale";
 
       const [existing] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, matchId));
-      const told = existing ? matchAsTold(before, existing) : before;
+      // A partly delivered notice means most players have the current details.
+      const told = existing && !existing.owedPersonIds ? matchAsTold(before, existing) : before;
 
       const shouldNotify = told.status === "scheduled" && told.startsAt > now;
       const affected = shouldNotify

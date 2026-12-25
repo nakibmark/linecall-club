@@ -449,11 +449,10 @@ export const scheduleNotice = pgTable(
      */
     lineupReset: boolean("lineup_reset").notNull().default(false),
     /**
-     * Set when a lineup publish already notified its recipients while remaining
-     * schedule notices failed and were queued for retry, so retries skip players
-     * who already got that published version's email.
+     * Who is still owed this notice. Null means everyone the change affects;
+     * otherwise others have already been told, and only these players haven't.
      */
-    skipLineupVersion: integer("skip_lineup_version"),
+    owedPersonIds: uuid("owed_person_ids").array(),
   },
   (t) => [
     unique("schedule_notice_match").on(t.matchId),
@@ -469,7 +468,7 @@ export const scheduleNotice = pgTable(
     check("schedule_notice_due_order", sql`${t.dueAt} >= ${t.firstChangedAt}`),
     check("schedule_notice_send_attempts_valid", sql`${t.sendAttempts} >= 0`),
     check("schedule_notice_retry_has_attempts", sql`${t.retryAfter} is null or ${t.sendAttempts} > 0`),
-    check("schedule_notice_skip_version_positive", sql`${t.skipLineupVersion} is null or ${t.skipLineupVersion} > 0`),
+    check("schedule_notice_owed_not_empty", sql`${t.owedPersonIds} is null or cardinality(${t.owedPersonIds}) > 0`),
   ],
 ).enableRLS();
 
