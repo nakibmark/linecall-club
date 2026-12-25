@@ -9,7 +9,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { format } from "date-fns";
 import { and, asc, eq, gt } from "drizzle-orm";
-import { getDb } from "@/db";
+import { getDb, type DB } from "@/db";
 import { getCurrentUser } from "@/lib/auth";
 import { courtOf } from "@/lib/preferences";
 import { availability, broadcast, broadcastRecipient, lineup, lineupSlot, match, person, team, RESPONSES, type Response } from "@/db/schema";
@@ -61,11 +61,23 @@ function RespondSkeleton() {
   );
 }
 
+/** The team's events still to come, with this player's answer and place in each lineup. */
+async function upcomingEvents(db: DB, { personId, teamId }: { personId: string; teamId: string }) {
+  const rows = await db
+    .select({ match, answer: availability })
+    .from(match)
+    .leftJoin(availability, and(eq(availability.matchId, match.id), eq(availability.personId, personId)))
+    .where(and(eq(match.teamId, teamId), eq(match.status, "scheduled"), gt(match.startsAt, new Date())))
+    .orderBy(asc(match.startsAt));
+  const spots = await playerSpots(db, personId, rows.map((r) => r.match.id));
+  return rows.map((r) => ({ ...r, spot: spots.get(r.match.id) ?? null }));
+}
+
 async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">) {
   await io();
   const { token } = await params;
   const sp = await searchParams;
-  const db = await getDb();
+  const db = await getDb({ manyQueries: true });
   const tok = await resolveToken(db, token);
   if (!tok) {
     return (
@@ -76,9 +88,13 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       </div>
     );
   }
-  const [[p], [t]] = await Promise.all([
+  const forBroadcast = tok.kind === "broadcast" && !!tok.broadcastId;
+  const forLineup = tok.kind === "lineup" && !!tok.matchId;
+  const [[p], [t], upcoming, links] = await Promise.all([
     db.select().from(person).where(eq(person.id, tok.personId)),
     db.select().from(team).where(eq(team.id, tok.teamId)),
+    forBroadcast || forLineup ? null : upcomingEvents(db, tok),
+    !forBroadcast && !forLineup && tok.calendarAccessHash ? subscriptions(db, { invitation: token }) : null,
   ]);
   const first = p.name.split(" ")[0];
   const remember = <RememberPlayerPage />;
@@ -103,7 +119,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     </form>
   ) : null;
 
-  if (tok.kind === "broadcast" && tok.broadcastId) {
+  if (forBroadcast && tok.broadcastId) {
     const [[b], [mine]] = await Promise.all([
       db.select().from(broadcast).where(eq(broadcast.id, tok.broadcastId)),
       db
@@ -149,7 +165,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     );
   }
 
-  if (tok.kind === "lineup" && tok.matchId) {
+  if (forLineup && tok.matchId) {
     const [m] = await db.select().from(match).where(eq(match.id, tok.matchId));
     if (!m || m.status === "cancelled") {
       return (
@@ -229,17 +245,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
     );
   }
 
-  const [links, rows] = await Promise.all([
-    tok.calendarAccessHash ? subscriptions(db, { invitation: token }) : null,
-    db
-      .select({ match, answer: availability })
-      .from(match)
-      .leftJoin(availability, and(eq(availability.matchId, match.id), eq(availability.personId, p.id)))
-      .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, new Date())))
-      .orderBy(asc(match.startsAt)),
-  ]);
-  const spots = await playerSpots(db, p.id, rows.map((r) => r.match.id));
-  const cards: AnswerCard[] = rows.map(({ match: m, answer }) => {
+  const cards: AnswerCard[] = (upcoming ?? []).map(({ match: m, answer, spot }) => {
     const at = inTz(m.startsAt, t.timezone);
     return {
       id: m.id,
@@ -251,7 +257,7 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
       name: eventName(m),
       place: [m.kind === "match" ? (m.homeAway === "home" ? "Home" : "Away") : null, m.venue].filter(Boolean).join(", "),
       answer: answer?.response ?? null,
-      spot: spots.get(m.id) ?? null,
+      spot,
     };
   });
   const tapped = cards.find((c) => c.id === tapMatch);

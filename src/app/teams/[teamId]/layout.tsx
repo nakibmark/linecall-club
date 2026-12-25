@@ -1,14 +1,15 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { and, asc, eq } from "drizzle-orm";
 import { ChevronsUpDown, Inbox, Plus } from "lucide-react";
 import { getDb } from "@/db";
-import { membership, team } from "@/db/schema";
-import { captainOrRedirect } from "@/lib/auth";
+import type { Team } from "@/db/schema";
+import { captainOrRedirect, getSignedIn } from "@/lib/auth";
 import { courtOf } from "@/lib/preferences";
 import { outboxAllowedFor } from "@/lib/outbox-access";
-import { getTeam, getTeamStats } from "@/lib/team-data";
+import { seasonRecord } from "@/lib/stats";
+import { getTeam } from "@/lib/team-data";
+import { getFormat } from "@/lib/usta";
 import { demoPlayerViewAction } from "@/app/actions";
 import { AccountMenu } from "@/components/account-menu";
 import { ScorePlates } from "@/components/court";
@@ -31,17 +32,9 @@ export default function TeamLayout(props: LayoutProps<"/teams/[teamId]">) {
 async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   const { teamId } = await params;
   const user = await captainOrRedirect(teamId);
-  const db = await getDb();
-  const [t, myTeams] = await Promise.all([
-    getTeam(teamId),
-    db
-      .select({ team: { id: team.id, name: team.name, league: team.league, flight: team.flight }, role: membership.role })
-      .from(membership)
-      .innerJoin(team, eq(team.id, membership.teamId))
-      .where(and(eq(membership.personId, user.id), eq(membership.active, true)))
-      .orderBy(asc(team.name)),
-  ]);
+  const t = await getTeam(teamId);
   if (!t) notFound();
+  const myTeams = (await getSignedIn())?.teams ?? [];
   const subtitle = `USTA ${t.level.toFixed(1)} ${t.gender === "men" ? "Men" : "Women"}`;
   const court = courtOf(user);
   const role = myTeams.find((x) => x.team.id === t.id)?.role ?? "captain";
@@ -84,7 +77,7 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
         {switcher}
         <TeamNav teamId={t.id} variant="sidebar" ball={!!court} />
         <Suspense>
-          <SeasonRecord teamId={t.id} plates={!!court} />
+          <SeasonRecord team={t} plates={!!court} />
         </Suspense>
       </aside>
 
@@ -146,10 +139,9 @@ async function TeamFrame({ children, params }: LayoutProps<"/teams/[teamId]">) {
   );
 }
 
-async function SeasonRecord({ teamId, plates }: { teamId: string; plates: boolean }) {
-  const { record, perMatch } = await getTeamStats(teamId);
+async function SeasonRecord({ team, plates }: { team: Team; plates: boolean }) {
+  const { record, matches } = await seasonRecord(await getDb(), team.id, getFormat(team.formatKey));
   const played = record.w + record.l;
-  const total = perMatch.length;
   return (
     <div className="mt-auto px-2.5 text-sm">
       <div className="text-muted">Season</div>
@@ -163,7 +155,7 @@ async function SeasonRecord({ teamId, plates }: { teamId: string; plates: boolea
             </div>
           )}
           <div className={`text-xs text-muted ${plates ? "mt-3" : ""}`}>
-            Lines {record.linesWon}–{record.linesLost} · {played} of {total} played
+            Lines {record.linesWon}–{record.linesLost} · {played} of {matches} played
           </div>
         </>
       ) : (

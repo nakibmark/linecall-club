@@ -75,6 +75,13 @@ jobs:
             nextjs-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
             nextjs-${{ runner.os }}-
       - run: npm ci
+      # The runner image comes with Postgres, switched off. With this set,
+      # test/postgres.test.ts checks the driver production uses against it.
+      - if: startsWith(matrix.name, 'Test')
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -c "alter user postgres password 'postgres'"
+          echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       - if: matrix.build
         run: npm run build
       - run: ${{ matrix.run }}

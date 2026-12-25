@@ -1,21 +1,22 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { asc, eq } from "drizzle-orm";
 import { format } from "date-fns";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
 import { getDb } from "@/db";
-import { LINE_COMPLETIONS, lineupDraft } from "@/db/schema";
+import { LINE_COMPLETIONS } from "@/db/schema";
 import { LINE_COMPLETION_LABEL, STAGE_LABEL } from "@/lib/championship-rules";
 import { effectiveCompletion } from "@/lib/eligibility";
-import { lineupNoticeStatus, lineupReviewKey, loadMatchContext, savedSlots } from "@/lib/lineup-service";
+import { lineupDrafts, lineupNoticeStatus, lineupReviewKey, savedSlots } from "@/lib/lineup-service";
+import { availableSubs, matchContext, rosterWithAnswers } from "@/lib/match-context";
 import { deliverySummary } from "@/lib/messaging/outcomes";
-import { availableSubs, settingsOf } from "@/lib/availability";
-import { getEvents, getTeamStats } from "@/lib/team-data";
+import { settingsOf } from "@/lib/availability";
+import { getSeason, getTeam } from "@/lib/team-data";
 import { courtOf } from "@/lib/preferences";
-import { headToHead, matchOutcome } from "@/lib/stats";
+import { headToHead, matchOutcome, teamStats } from "@/lib/stats";
 import { inTz, longWhen, scheduleWindowWarning, shortWhen, ymd } from "@/lib/time";
 import { formatNtrp } from "@/lib/usta";
 import type { Slots } from "@/lib/lineup";
+import { countedMatches } from "@/lib/season";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { AnswerBadge, cn } from "@/components/kit";
 import { ParisCat } from "@/components/paris-cat";
@@ -29,21 +30,25 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
   // Both pages check access through this, before anything is read.
   const user = await captainOrRedirect(teamId);
   const db = await getDb();
-  const ctx = await loadMatchContext(db, matchId);
-  if (!ctx || ctx.team.id !== teamId || ctx.match.kind !== "match") notFound();
-  const { match: m, team: t, format: fmt } = ctx;
+  // The match id comes from the address, so each of these finds it through the team.
+  const [t, season, roster, notices, drafts] = await Promise.all([
+    getTeam(teamId),
+    getSeason(teamId),
+    rosterWithAnswers(db, teamId, matchId),
+    lineupNoticeStatus(db, teamId, matchId),
+    lineupDrafts(db, teamId, matchId),
+  ]);
+  const m = season.events.find((e) => e.id === matchId && e.kind === "match");
+  if (!t || !m) notFound();
+  const ctx = matchContext({ match: m, team: t, season, roster });
+  const fmt = ctx.format;
+  const stats = teamStats(season, fmt);
+  const subs = ctx.lineup?.publishedAt ? availableSubs(ctx) : [];
   const tz = t.timezone;
   const s = settingsOf(t);
   const now = new Date();
 
-  const [notices, events, drafts, stats, subs] = await Promise.all([
-    lineupNoticeStatus(db, m.id),
-    getEvents(teamId),
-    db.select().from(lineupDraft).where(eq(lineupDraft.matchId, m.id)).orderBy(asc(lineupDraft.updatedAt)),
-    getTeamStats(teamId),
-    ctx.lineup?.publishedAt ? availableSubs(db, m) : [],
-  ]);
-  const matches = events.filter((e) => e.kind === "match" && e.status !== "cancelled");
+  const matches = countedMatches(season);
   const idx = matches.findIndex((x) => x.id === m.id);
   const prev = idx > 0 ? matches[idx - 1] : undefined;
   const next = idx >= 0 && idx < matches.length - 1 ? matches[idx + 1] : undefined;
@@ -133,7 +138,7 @@ export async function MatchLineup({ teamId, matchId, draftId }: { teamId: string
       {subs.length > 0 && (
         <section>
           <h3 className="h2">Available subs</h3>
-          <ul className="mt-1">{subs.map((x) => <li key={x.id}>{x.name}</li>)}</ul>
+          <ul className="mt-1">{subs.map((x) => <li key={x.personId}>{x.name}</li>)}</ul>
         </section>
       )}
     </div>

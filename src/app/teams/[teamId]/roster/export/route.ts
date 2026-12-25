@@ -1,25 +1,23 @@
 import { getDb } from "@/db";
-import { getCurrentUser } from "@/lib/auth";
-import { getRoster, getTeam, getTeamStats } from "@/lib/team-data";
-import { isCaptainOf } from "@/lib/guards";
+import { captainOf } from "@/lib/auth";
+import { loadSeason } from "@/lib/season";
+import { teamStats } from "@/lib/stats";
+import { getRoster } from "@/lib/team-data";
 import { teamChampionshipEligibility } from "@/lib/eligibility";
 import { rosterCsv, rosterFlags, rosterRow } from "@/lib/roster";
 import { ymd } from "@/lib/time";
+import { getFormat } from "@/lib/usta";
 
 /** Roster and season stats as CSV, for the team's captains only. */
 export async function GET(_req: Request, ctx: RouteContext<"/teams/[teamId]/roster/export">) {
   const { teamId } = await ctx.params;
-  const user = await getCurrentUser();
-  const db = await getDb();
-  if (!user || !(await isCaptainOf(db, teamId, user.id))) return new Response("Not found", { status: 404 });
-  const t = await getTeam(teamId);
-  if (!t) return new Response("Not found", { status: 404 });
+  const mine = await captainOf(teamId);
+  if (!mine) return new Response("Not found", { status: 404 });
+  const { team: t } = mine;
   const now = new Date();
-  const [members, stats, champ] = await Promise.all([
-    getRoster(teamId),
-    getTeamStats(teamId),
-    teamChampionshipEligibility(db, t, now),
-  ]);
+  const [members, season] = await Promise.all([getRoster(t.id), loadSeason(await getDb(), t.id)]);
+  const stats = teamStats(season, getFormat(t.formatKey));
+  const champ = teamChampionshipEligibility(t, members, season, now);
   const today = ymd(now, t.timezone);
   const rows = members.map(({ person: p, membership: ms }) => {
     const eligibility = champ.players.get(p.id);

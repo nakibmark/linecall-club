@@ -7,13 +7,12 @@ async function main() {
   const folder = path.join(process.cwd(), "drizzle");
   const url = migrationDatabaseUrl();
   if (url) {
-    const { default: postgres } = await import("postgres");
-    const { drizzle } = await import("drizzle-orm/postgres-js");
-    const { migrate } = await import("drizzle-orm/postgres-js/migrator");
-    // prepare: false because Supabase's transaction pooler can't hold prepared statements.
-    const client = postgres(url, { max: 1, prepare: false, onnotice: (notice) => logMigrationNotice(notice) });
-    await migrate(drizzle(client), { migrationsFolder: folder });
-    await client.end();
+    const { createPostgresDb } = await import("../src/db/postgres");
+    const { migrate } = await import("drizzle-orm/node-postgres/migrator");
+    const db = createPostgresDb(url, { max: 1 });
+    db.$client.on("connect", (client) => client.on("notice", (notice) => logMigrationNotice(notice)));
+    await migrate(db, { migrationsFolder: folder });
+    await db.$client.end();
   } else if (process.env.VERCEL) {
     throw new Error("No database configured. Set POSTGRES_URL (Supabase) or DATABASE_URL for this environment, then redeploy.");
   } else {

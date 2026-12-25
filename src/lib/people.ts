@@ -1,4 +1,4 @@
-import { and, eq, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
 import { membership, person, team, type EligibilityStatus, type Membership, type Person } from "@/db/schema";
@@ -45,13 +45,21 @@ async function teamsFor(db: DB, personId: string) {
     .from(membership).where(eq(membership.personId, personId));
 }
 
-// Count inactive memberships too. A previous team's captain can still view the roster.
-function editable(p: Person, teams: Pick<Membership, "teamId">[], teamId: string) {
-  return !p.authUserId && teams.length === 1 && teams[0].teamId === teamId;
+/** Every team each person on this roster is or was on, by person. */
+export async function rosterTeams(db: DB, teamId: string) {
+  const onRoster = db.select({ id: membership.personId }).from(membership).where(eq(membership.teamId, teamId));
+  const rows = await db.select({ personId: membership.personId, teamId: membership.teamId })
+    .from(membership).where(inArray(membership.personId, onRoster));
+  return Map.groupBy(rows, (r) => r.personId);
 }
 
-export async function canEditContact(db: DB, teamId: string, p: Person) {
-  return editable(p, await teamsFor(db, p.id), teamId);
+/**
+ * Whether this team's captains may change someone's contact details, given
+ * every team they're on. Inactive memberships count too: a previous team's
+ * captain can still view the roster.
+ */
+export function canEditContact(p: Person, teams: Pick<Membership, "teamId">[], teamId: string) {
+  return !p.authUserId && teams.length === 1 && teams[0].teamId === teamId;
 }
 
 /** Caller has checked the captain's team. Serialize profile edits and roster attachments on the person. */
@@ -99,7 +107,7 @@ export async function importRoster(db: DB, teamId: string, rows: RosterRow[], so
         conflicts++;
         continue;
       }
-      const canEdit = editable(p, teams, teamId);
+      const canEdit = canEditContact(p, teams, teamId);
       // An import cannot assign a rating to a protected profile to reactivate it.
       if (!canEdit && !current.active && p.ntrp == null) {
         conflicts++;
@@ -163,7 +171,7 @@ export async function saveMember(db: DB, teamId: string, personId: string, profi
     }
     if (!playerRating.safeParse(profile).success) return { error: "Choose a valid NTRP rating", field: "ntrp" };
     const { contact, ...other } = profile;
-    const allowContact = editable(p, teams, teamId);
+    const allowContact = canEditContact(p, teams, teamId);
     const optOut = allowContact && contact && contact.email !== p.email ? await existingOptOut(tx, contact.email, p.demo) : null;
     if (fields.eligibilityStatus !== undefined && !eligibilityStatusSchema.safeParse(fields.eligibilityStatus).success) {
       return { error: "Choose a valid eligibility status." };

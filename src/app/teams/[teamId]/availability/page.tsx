@@ -6,7 +6,7 @@ import { format } from "date-fns";
 import { MoreHorizontal, Send } from "lucide-react";
 import { getDb } from "@/db";
 import { delivery } from "@/db/schema";
-import { getEventData, getEvents, getRoster, getTeam } from "@/lib/team-data";
+import { getAnswersAndAsks, getEvents, getRoster, getTeam } from "@/lib/team-data";
 import { SEND_WINDOW, askPlan, requestPlan, seasonEventIds, settingsOf } from "@/lib/availability";
 import { channelsFor, optedOutOf } from "@/lib/messaging/channels";
 import { teamPageTitle } from "@/lib/page-title";
@@ -45,7 +45,7 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   await captainOrRedirect(teamId);
   const sp = await searchParams;
   const now = new Date();
-  const [t, members, events] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId)]);
+  const [t, members, events, data] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId), getAnswersAndAsks(teamId)]);
   if (!t) notFound();
   const tz = t.timezone;
   const roster = members.filter((m) => m.membership.active);
@@ -75,15 +75,14 @@ export default async function AvailabilityPage({ params, searchParams }: PagePro
   // "auto" is the review before turning on automatic requests.
   const range = sp.ask === "window" || sp.ask === "season" || sp.ask === "auto" ? sp.ask : null;
   const db = await getDb();
-  const [data, log, plan, bulk] = await Promise.all([
-    getEventData([...new Set([...matrixEvents, ...next, ...past].map((e) => e.id))]),
+  const plan = requestPlan({ team: t, match: selected, members: roster, ...data }, now);
+  const [log, bulk] = await Promise.all([
     // Messages that asked about the selected event (asks, reminders, RSVP pushes).
     db
       .select({ personId: delivery.personId, createdAt: delivery.createdAt })
       .from(delivery)
       .where(and(eq(delivery.teamId, teamId), inArray(delivery.kind, ["ask", "reminder", "broadcast"]), inArray(delivery.status, ["outbox", "sent"]), sql`${delivery.context} -> 'matchIds' @> ${JSON.stringify([selected.id])}::jsonb`))
       .orderBy(desc(delivery.createdAt)),
-    requestPlan(db, teamId, selected.id, now),
     range && askPlan(db, teamId, { matchIds: range === "season" ? await seasonEventIds(db, teamId) : undefined, now }),
   ]);
 

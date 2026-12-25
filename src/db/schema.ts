@@ -292,7 +292,10 @@ export const availabilityEvent = pgTable("availability_event", {
   /** Set when this No gave up a published lineup spot: its confirmation before. */
   gaveUpConfirmation: text("gave_up_confirmation", { enum: ["pending", "confirmed"] }),
   createdAt: createdAt(),
-});
+}, (t) => [
+  // Every new answer looks up this player's last entry for the match, and this table only grows.
+  index("availability_event_match_person").on(t.matchId, t.personId, t.createdAt),
+]);
 
 /** One "can you play?" ask per player per match; drives reminders to non-responders only. */
 export const availabilityRequest = pgTable(

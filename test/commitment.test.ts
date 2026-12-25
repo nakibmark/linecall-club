@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { and, asc, eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import type { DB } from "@/db";
-import { availability, availabilityEvent, broadcastRecipient, delivery, lineupNotice, lineupSlot, person } from "@/db/schema";
+import { availability, availabilityEvent, availabilityRequest, broadcastRecipient, delivery, lineupNotice, lineupSlot, match, membership, person } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import {
   AnswerRefusedError,
@@ -45,6 +45,14 @@ beforeEach(async () => {
 const alerts = () => db.select().from(delivery).where(eq(delivery.kind, "captain-alert"));
 const answerOf = async (personId: string) =>
   (await db.select().from(availability).where(and(eq(availability.matchId, m().id), eq(availability.personId, personId))))[0] ?? null;
+const planned = async () =>
+  requestPlan({
+    team: a.team,
+    match: m(),
+    members: await db.select({ person, membership }).from(membership).innerJoin(person, eq(person.id, membership.personId)).where(eq(membership.teamId, a.team.id)),
+    answers: await db.select().from(availability),
+    asks: await db.select().from(availabilityRequest),
+  }, now);
 const slotOf = async (personId: string) => (await db.select().from(lineupSlot).where(eq(lineupSlot.personId, personId)))[0] ?? null;
 const historyOf = (personId: string) =>
   db.select().from(availabilityEvent).where(eq(availabilityEvent.personId, personId)).orderBy(asc(availabilityEvent.createdAt));
@@ -263,21 +271,47 @@ describe("publishing", () => {
   });
 });
 
+describe("an answer on its own", () => {
+  it("is refused, not an error, when the match id isn't one", async () => {
+    for (const token of [await invite(a.players[0].id), "expired"]) {
+      await expect(answerFromLink(db, { token, matchId: "nope", response: "yes" })).rejects.toBeInstanceOf(AnswerRefusedError);
+    }
+  });
+
+  it("leaves a spot in an unpublished lineup alone, and tells nobody", async () => {
+    const p = a.players[0];
+    await saveLineup(db, m().id, { "S1-1": p.id });
+    expect(await recordResponse(db, { matchId: m().id, personId: p.id, response: "no", source: "web" })).toMatchObject({ changed: true, dropoutLine: null });
+    expect((await slotOf(p.id))?.confirmation).toBe("pending");
+    expect(await alerts()).toHaveLength(0);
+  });
+
+  it("goes after the player's last one in their history, whatever the clock says", async () => {
+    const p = a.players[0];
+    await recordResponse(db, { matchId: m().id, personId: p.id, response: "yes", source: "web" });
+    const ahead = new Date(Date.now() + 60_000);
+    await db.update(availabilityEvent).set({ createdAt: ahead });
+    await recordResponse(db, { matchId: m().id, personId: p.id, response: "no", source: "web" });
+    expect((await historyOf(p.id)).map((e) => [e.response, e.createdAt.getTime() - ahead.getTime()])).toEqual([["yes", 0], ["no", 1]]);
+  });
+});
+
 describe("looking over a request before it goes out", () => {
   it("plans exactly what the send does, and names who can't be reached", async () => {
-    const [first, answered, maybe, unreachable, optedOut] = a.players;
+    const [first, answered, maybe, unreachable, optedOut, gone] = a.players;
     await recordResponse(db, { matchId: m().id, personId: answered.id, response: "no", source: "web" });
     await recordResponse(db, { matchId: m().id, personId: maybe.id, response: "maybe", source: "web" });
     await db.update(person).set({ phone: null, email: null }).where(eq(person.id, unreachable.id));
     await db.update(person).set({ smsOptOut: true, email: null }).where(eq(person.id, optedOut.id));
+    await db.update(membership).set({ active: false }).where(eq(membership.personId, gone.id));
     await nudgePlayers(db, a.team.id, m().id, { personIds: [first.id], now: new Date(now.getTime() - DAY) });
     expect(await db.select().from(delivery)).toHaveLength(1);
 
-    const plan = (await requestPlan(db, a.team.id, m().id, now))!;
+    const plan = (await planned())!;
     expect(plan.again.map((p) => p.name)).toEqual([first.name]);
     expect(plan.ifNeeded.map((p) => p.name)).toEqual([maybe.name]);
     expect(plan.unreachable.map((p) => p.name).sort()).toEqual([unreachable.name, optedOut.name].sort());
-    expect(plan.first).toHaveLength(a.players.length + 1 - 5); // the captain plays too
+    expect(plan.first).toHaveLength(a.players.length + 1 - 6); // the captain plays too
     expect(await db.select().from(delivery)).toHaveLength(1);
 
     const sent = await nudgePlayers(db, a.team.id, m().id, { includeMaybe: true, now });
@@ -285,7 +319,7 @@ describe("looking over a request before it goes out", () => {
     expect(sent.unreachable.sort()).toEqual(plan.unreachable.map((p) => p.name).sort());
     expect(new Set(sent.outcomes)).toEqual(new Set(["outbox"]));
     // Asked a moment ago, so another request reaches nobody.
-    expect((await requestPlan(db, a.team.id, m().id, now))!).toMatchObject({ first: [], again: [], justAsked: expect.arrayContaining([first.name]) });
+    expect((await planned())!).toMatchObject({ first: [], again: [], justAsked: expect.arrayContaining([first.name]) });
   });
 
   it("never expands a reviewed request or nudges somebody who answered meanwhile", async () => {
@@ -311,10 +345,18 @@ describe("looking over a request before it goes out", () => {
   });
 
   it("doesn't plan for, or send about, another team's event", async () => {
-    expect(await requestPlan(db, a.team.id, b.matches[0].id, now)).toBeNull();
+    expect((await nudgePlayers(db, a.team.id, b.matches[0].id, { now })).messages).toBe(0);
     expect(await askPlan(db, a.team.id, { matchIds: [b.matches[0].id], now })).toMatchObject({ events: 0, ask: [] });
     await expect(previewBroadcast(db, a.team.id, { kind: "rsvp", channels: ["sms"], matchId: b.matches[0].id })).rejects.toThrow(/isn't on this team/);
     expect(await db.select().from(delivery)).toHaveLength(0);
+  });
+
+  it("plans nothing for an event that has started or isn't on", async () => {
+    now = m().startsAt;
+    expect(await planned()).toBeNull();
+    now = new Date(m().startsAt.getTime() - DAY);
+    a.matches[0] = (await db.update(match).set({ status: "cancelled" }).where(eq(match.id, m().id)).returning())[0];
+    expect(await planned()).toBeNull();
   });
 
   it("previews a message's distinct recipients and exclusions, then sends to just those", async () => {

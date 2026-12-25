@@ -22,6 +22,7 @@ import { suggestLineup } from "@/lib/lineup";
 import { saveLineResults, validScore } from "@/lib/results";
 import { matchOutcome, teamStats } from "@/lib/stats";
 import { rosterCsv } from "@/lib/roster";
+import { loadSeason } from "@/lib/season";
 import { captainActions, scoreAction } from "@/lib/dashboard";
 import { getFormat } from "@/lib/usta";
 import { ymd } from "@/lib/time";
@@ -91,7 +92,7 @@ describe("results and stats", () => {
 
   it("only offers score entry for started matches with a published lineup", async () => {
     const { m } = await publishFor(a);
-    const [published, unpublished] = (await teamStats(db, a.team.id, fmt)).perMatch;
+    const [published, unpublished] = teamStats(await loadSeason(db, a.team.id), fmt).perMatch;
     expect(scoreAction(published, fmt, new Date(+m.startsAt - 1))).toBeNull();
     expect(scoreAction(published, fmt, m.startsAt)).toBe("Enter scores");
     expect(scoreAction(unpublished, fmt, unpublished.match.startsAt)).toBeNull();
@@ -119,7 +120,7 @@ describe("results and stats", () => {
       fmt.lines.map((l, i) => ({ line: l.key, outcome: i < 3 ? ("won" as const) : ("lost" as const), score: null, byDefault: false })),
       after,
     );
-    const stats = await teamStats(db, a.team.id, fmt);
+    const stats = teamStats(await loadSeason(db, a.team.id), fmt);
     expect(stats.record).toMatchObject({ w: 1, l: 0, linesWon: 3, linesLost: 2 });
     expect(stats.players.get(slots["S1-1"]!)?.singles).toEqual({ w: 1, l: 0 });
     expect(stats.players.get(slots["D3-2"]!)?.doubles).toEqual({ w: 0, l: 1 });

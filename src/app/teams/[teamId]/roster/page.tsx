@@ -5,12 +5,13 @@ import { format } from "date-fns";
 import { Download, Mail, MailX, MessageSquare, MoreHorizontal, Phone, Plus } from "lucide-react";
 import { getDb } from "@/db";
 import { ELIGIBILITY_STATUSES } from "@/db/schema";
-import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
+import { getAnswers, getRoster, getSeason, getTeam } from "@/lib/team-data";
+import { teamStats } from "@/lib/stats";
 import { ELIGIBILITY_STATUS_LABEL } from "@/lib/championship-rules";
 import { type StageEligibility, teamChampionshipEligibility } from "@/lib/eligibility";
 import { rosterFlags, rosterRow } from "@/lib/roster";
 import { emailOptedOut } from "@/lib/messaging/channels";
-import { formatNtrp, NTRP_TYPES, PLAYER_NTRP_LEVELS } from "@/lib/usta";
+import { formatNtrp, getFormat, NTRP_TYPES, PLAYER_NTRP_LEVELS } from "@/lib/usta";
 import { eventName } from "@/lib/events";
 import { handLabel, sideLabel } from "@/lib/play-style";
 import { inTz, shortWhen, ymd } from "@/lib/time";
@@ -23,7 +24,7 @@ import { ScrollableTable } from "@/components/scrollable-table";
 import { NotesForm } from "./notes-form";
 import { ProfileNav } from "./profile-nav";
 import { RosterTable } from "./roster-table";
-import { canEditContact } from "@/lib/people";
+import { canEditContact, rosterTeams } from "@/lib/people";
 import { captainOrRedirect } from "@/lib/auth";
 import { teamPageTitle } from "@/lib/page-title";
 import { openFromPrefetch } from "@/lib/tab-cache";
@@ -48,17 +49,15 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
   const sp = await searchParams;
   const now = new Date();
   const db = await getDb();
-  const [t, members, events] = await Promise.all([getTeam(teamId), getRoster(teamId), getEvents(teamId)]);
+  const [t, members, season, upcomingAnswers, teamsOf] = await Promise.all([
+    getTeam(teamId), getRoster(teamId), getSeason(teamId), getAnswers(teamId, now), rosterTeams(db, teamId),
+  ]);
   if (!t) notFound();
   const today = ymd(now, t.timezone);
-  const nextMatch = events.find((e) => e.kind === "match" && e.startsAt > now && e.status === "scheduled");
+  const nextMatch = season.events.find((e) => e.kind === "match" && e.startsAt > now && e.status === "scheduled");
   const shown = (members.find((m) => m.person.id === sp.player) ?? members.find((m) => m.membership.active) ?? members[0])?.person;
-  const [stats, champ, nextData, contactEditable] = await Promise.all([
-    getTeamStats(teamId),
-    teamChampionshipEligibility(db, t, now),
-    getEventData(nextMatch ? [nextMatch.id] : []),
-    shown ? canEditContact(db, teamId, shown) : true,
-  ]);
+  const stats = teamStats(season, getFormat(t.formatKey));
+  const champ = teamChampionshipEligibility(t, members, season, now);
 
   const enriched = members.map(({ person: p, membership: ms }) => {
     const eligibility = champ.players.get(p.id);
@@ -76,11 +75,11 @@ export default async function RosterPage({ params, searchParams }: RosterProps) 
   const optedOut = active.filter((e) => e.row.optedOut);
   const levels = [...new Set(members.map((m) => (m.person.ntrp != null ? m.person.ntrp.toFixed(1) : null)).filter((x): x is string => !!x))].sort();
   const selected = enriched.find((e) => e.p.id === shown?.id);
-  const contactLocked = !contactEditable;
+  const contactLocked = !!shown && !canEditContact(shown, teamsOf.get(shown.id) ?? [], teamId);
   const ptab = sp.tab === "history" || sp.tab === "contact" ? sp.tab : "overview";
   const ntrps = active.map((e) => e.p.ntrp).filter((x): x is number => x != null);
   const utrs = active.map((e) => e.p.utr).filter((x): x is number => x != null);
-  const yesNext = nextMatch ? nextData.answers.filter((a) => a.response === "yes" && active.some((e) => e.p.id === a.personId)).length : 0;
+  const yesNext = nextMatch ? upcomingAnswers.filter((a) => a.matchId === nextMatch.id && a.response === "yes" && active.some((e) => e.p.id === a.personId)).length : 0;
   const showAdd = sp.add === "1" || !members.length;
 
   return (

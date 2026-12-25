@@ -1,14 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { z } from "zod";
-import type { DB } from "@/db";
 import {
   DEFAULT_TEAM_SETTINGS,
-  lineResult,
-  lineup,
-  lineupSlot,
-  match,
-  membership,
-  person,
   type LineResult,
   type Membership,
   type Person,
@@ -28,6 +20,7 @@ import {
   type MatchStage,
   type RatingCheck,
 } from "./championship-rules";
+import { countedMatches, publishedSlots, type Season } from "./season";
 import { USTA_DISTRICTS, USTA_SECTIONS } from "./usta-directory";
 import { ymd } from "./time";
 
@@ -421,41 +414,16 @@ export function evaluatePlayerEligibility(opts: {
 }
 
 /**
- * Load each player's match appearances on a team before `before` (or with results entered).
+ * Each player's match appearances on a team before `before` (or with results entered).
  * Used by both roster eligibility tracking and championship lineup validation.
  */
-export async function loadMatchAppearances(
-  db: DB,
-  teamId: string,
+export function matchAppearances(
+  season: Season,
   opts: { before?: Date; includeWithResults?: boolean; excludeMatchId?: string } = {},
 ) {
-  const matches = await db
-    .select()
-    .from(match)
-    .where(and(eq(match.teamId, teamId), eq(match.kind, "match"), ne(match.status, "cancelled")))
-    .orderBy(asc(match.startsAt));
-
-  const ids = matches.map((m) => m.id);
-  const [results, slots] = ids.length
-    ? await Promise.all([
-        db.select().from(lineResult).where(inArray(lineResult.matchId, ids)),
-        db
-          .select({
-            matchId: lineup.matchId,
-            line: lineupSlot.line,
-            personId: lineupSlot.personId,
-          })
-          .from(lineupSlot)
-          .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-          .where(
-            and(
-              inArray(lineup.matchId, ids),
-              isNotNull(lineup.publishedAt),
-              ne(lineupSlot.confirmation, "declined"),
-            ),
-          ),
-      ])
-    : [[], []];
+  const matches = countedMatches(season);
+  const { results } = season;
+  const slots = publishedSlots(season);
 
   const matchById = new Map(matches.map((m) => [m.id, m]));
   const resultByKey = new Map(results.map((r) => [`${r.matchId}:${r.line}`, r]));
@@ -484,17 +452,14 @@ export async function loadMatchAppearances(
  * Full championship eligibility report for a team's roster: Districts, Sectionals,
  * Nationals, Early Start standing, and remaining match counts.
  */
-export async function teamChampionshipEligibility(db: DB, t: Team, now = new Date()) {
+export function teamChampionshipEligibility(
+  t: Team,
+  roster: { person: Person; membership: Membership }[],
+  season: Season,
+  now = new Date(),
+) {
   const rules = resolveChampionshipRules(t);
-  const [{ matches, byPerson }, roster] = await Promise.all([
-    loadMatchAppearances(db, t.id, { before: now, includeWithResults: true }),
-    db
-      .select({ person, membership })
-      .from(membership)
-      .innerJoin(person, eq(person.id, membership.personId))
-      .where(eq(membership.teamId, t.id))
-      .orderBy(asc(person.name)),
-  ]);
+  const { matches, byPerson } = matchAppearances(season, { before: now, includeWithResults: true });
 
   const upcomingByStage = emptyStageCounts();
   const totalByStage = emptyStageCounts();

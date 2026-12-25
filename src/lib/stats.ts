@@ -1,7 +1,8 @@
-import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import type { DB } from "@/db";
-import { lineResult, lineup, lineupSlot, match, type LineCompletion, type LineResult, type Match } from "@/db/schema";
+import { lineResult, match, type LineCompletion, type LineResult, type Match } from "@/db/schema";
 import { effectiveCompletion } from "./eligibility";
+import { countedMatches, publishedSlots, type Season } from "./season";
 import type { Format } from "./usta";
 
 export type MatchOutcome = { won: number; lost: number; entered: number; result: "W" | "L" | null };
@@ -45,37 +46,38 @@ export function totals(r: PlayerRecord) {
   return { w, l, pct: w + l ? w / (w + l) : null };
 }
 
-/** Every match result for the team plus each player's line record, from published lineups. */
-export async function teamStats(db: DB, teamId: string, format: Format) {
-  const matches = await db
-    .select({ match, publishedAt: lineup.publishedAt })
-    .from(match)
-    .leftJoin(lineup, eq(lineup.matchId, match.id))
-    .where(and(eq(match.teamId, teamId), eq(match.kind, "match"), ne(match.status, "cancelled")))
-    .orderBy(asc(match.startsAt));
-  const ids = matches.map((m) => m.match.id);
-  const [results, slots] = ids.length
-    ? await Promise.all([
-        db.select().from(lineResult).where(inArray(lineResult.matchId, ids)),
-        db
-          .select({ matchId: lineup.matchId, line: lineupSlot.line, position: lineupSlot.position, personId: lineupSlot.personId })
-          .from(lineupSlot)
-          .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-          .where(and(inArray(lineup.matchId, ids), isNotNull(lineup.publishedAt), ne(lineupSlot.confirmation, "declined"))),
-      ])
-    : [[], []];
-
-  const perMatch = matches.map(({ match: m, publishedAt }) => {
-    const res = results.filter((r) => r.matchId === m.id);
-    return { match: m, published: !!publishedAt, results: res, outcome: matchOutcome(format, res) };
-  });
+function recordOf(outcomes: MatchOutcome[]) {
   const record = { w: 0, l: 0, linesWon: 0, linesLost: 0 };
-  for (const pm of perMatch) {
-    if (pm.outcome.result === "W") record.w++;
-    if (pm.outcome.result === "L") record.l++;
-    record.linesWon += pm.outcome.won;
-    record.linesLost += pm.outcome.lost;
+  for (const o of outcomes) {
+    if (o.result === "W") record.w++;
+    if (o.result === "L") record.l++;
+    record.linesWon += o.won;
+    record.linesLost += o.lost;
   }
+  return record;
+}
+
+/** The team's record and how many matches it has, for when nothing else about the season is needed. */
+export async function seasonRecord(db: DB, teamId: string, format: Format) {
+  const rows = await db
+    .select({ matchId: match.id, line: lineResult.line, outcome: lineResult.outcome })
+    .from(match)
+    .leftJoin(lineResult, eq(lineResult.matchId, match.id))
+    .where(and(eq(match.teamId, teamId), eq(match.kind, "match"), ne(match.status, "cancelled")));
+  const byMatch = [...Map.groupBy(rows, (r) => r.matchId).values()].map((lines) =>
+    matchOutcome(format, lines.flatMap(({ line, outcome }) => (line && outcome ? [{ line, outcome }] : []))));
+  return { record: recordOf(byMatch), matches: byMatch.length };
+}
+
+/** Every match result for the team plus each player's line record, from published lineups. */
+export function teamStats(season: Season, format: Format) {
+  const slots = publishedSlots(season);
+  const published = new Set(season.lineups.filter((l) => l.publishedAt).map((l) => l.matchId));
+  const perMatch = countedMatches(season).map((m) => {
+    const res = season.results.filter((r) => r.matchId === m.id);
+    return { match: m, published: published.has(m.id), results: res, outcome: matchOutcome(format, res) };
+  });
+  const record = recordOf(perMatch.map((pm) => pm.outcome));
 
   const players = new Map<string, PlayerRecord>();
   for (const pm of perMatch) {
@@ -105,7 +107,7 @@ export async function teamStats(db: DB, teamId: string, format: Format) {
 }
 
 /** Our past results against one opponent (for scouting without outside data). */
-export function headToHead(perMatch: Awaited<ReturnType<typeof teamStats>>["perMatch"], opponent: string, before: Date) {
+export function headToHead(perMatch: ReturnType<typeof teamStats>["perMatch"], opponent: string, before: Date) {
   const key = opponent.trim().toLowerCase();
   return perMatch.filter((p) => p.match.opponent.trim().toLowerCase() === key && p.match.startsAt < before && p.outcome.entered);
 }

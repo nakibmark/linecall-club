@@ -69,6 +69,8 @@ export async function openBrowser() {
          */
         async openInFrame(url: string) {
           await tab.goto(gate.signIn);
+          // Chrome is back from that before the page has a body to put the frame in.
+          await until("a page to put the frame in", () => document.readyState === "complete", undefined);
           await run((url) => {
             const frame = document.createElement("iframe");
             frame.style.cssText = "position:fixed; inset:0; width:100%; height:100%; border:0";

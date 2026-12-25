@@ -4,11 +4,12 @@ import { notFound } from "next/navigation";
 import { differenceInCalendarDays, format } from "date-fns";
 import { CircleCheck } from "lucide-react";
 import { getDb } from "@/db";
-import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
+import { getAnswersAndAsks, getRoster, getSeason, getTeam } from "@/lib/team-data";
 import { teamPageTitle } from "@/lib/page-title";
 import { openFromPrefetch } from "@/lib/tab-cache";
 import { inTz } from "@/lib/time";
 import { eventName, formatPrice } from "@/lib/events";
+import { teamStats } from "@/lib/stats";
 import { getFormat } from "@/lib/usta";
 import { evaluateRatingForStage } from "@/lib/championship-rules";
 import { resolveChampionshipRules } from "@/lib/eligibility";
@@ -39,25 +40,25 @@ export default async function Overview({ params }: PageProps<"/teams/[teamId]">)
   const captain = await captainOrRedirect(teamId);
   const db = await getDb();
   const now = new Date();
-  const [t, members, events, stats, waiting] = await Promise.all([
-    getTeam(teamId), getRoster(teamId), getEvents(teamId), getTeamStats(teamId), pendingBroadcasts(db, teamId),
+  const [t, members, season, data, waiting] = await Promise.all([
+    getTeam(teamId), getRoster(teamId), getSeason(teamId), getAnswersAndAsks(teamId, now), pendingBroadcasts(db, teamId),
   ]);
   if (!t) notFound();
+  const { events } = season;
   const tz = t.timezone;
   const fmt = getFormat(t.formatKey);
+  const stats = teamStats(season, fmt);
   const rules = resolveChampionshipRules(t);
   const roster = members.filter((m) => m.membership.active);
   const upcoming = events.filter((e) => e.startsAt > now && e.status === "scheduled");
   const nextMatch = upcoming.find((e) => e.kind === "match");
-  const shown = upcoming.slice(0, 4);
-  const data = await getEventData([...new Set([...shown, ...(nextMatch ? [nextMatch] : [])].map((e) => e.id))]);
 
   const rosterIds = roster.map((r) => r.person.id);
   const countsFor = (eventId: string) => countAnswers(rosterIds, data.answers.filter((a) => a.matchId === eventId));
 
   const nm = nextMatch ? countsFor(nextMatch.id) : null;
-  const nmLineup = nextMatch ? data.lineups.find((l) => l.matchId === nextMatch.id) : undefined;
-  const nmSlots = nmLineup ? data.slots.filter((s) => s.lineupId === nmLineup.id) : [];
+  const nmLineup = nextMatch ? season.lineups.find((l) => l.matchId === nextMatch.id) : undefined;
+  const nmSlots = nmLineup ? season.slots.filter((s) => s.lineupId === nmLineup.id) : [];
   // Icons show whether each player has confirmed the published lineup.
   const published = !!nmLineup?.publishedAt;
   const nameOf = (id: string) => roster.find((r) => r.person.id === id)?.person.name ?? members.find((r) => r.person.id === id)?.person.name ?? "?";

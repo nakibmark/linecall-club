@@ -6,7 +6,6 @@
  *   POSTGRES_URL=... npm run demo:wipe      # or DATABASE_URL=...
  *   npm run demo:wipe                       # local PGlite dev DB
  */
-import * as schema from "../src/db/schema";
 import { appDatabaseUrl } from "../src/db/url";
 import { wipeDemoData } from "../src/lib/demo";
 import type { DB } from "../src/db";
@@ -16,11 +15,10 @@ async function main() {
   let close = async () => {};
   const url = appDatabaseUrl();
   if (url) {
-    const { default: postgres } = await import("postgres");
-    const { drizzle } = await import("drizzle-orm/postgres-js");
-    const client = postgres(url, { max: 1, prepare: false });
-    db = drizzle(client, { schema }) as unknown as DB;
-    close = async () => void (await client.end());
+    const { createPostgresDb } = await import("../src/db/postgres");
+    const pg = createPostgresDb(url, { max: 1 });
+    db = pg as unknown as DB;
+    close = () => pg.$client.end();
   } else {
     const { createPgliteDb } = await import("../src/db/pglite");
     db = (await createPgliteDb(process.env.PGLITE_DIR ?? ".data/pglite")) as DB;

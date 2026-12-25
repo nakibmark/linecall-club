@@ -557,8 +557,10 @@ export async function captainSetAnswerAction(fd: FormData): Promise<SetAnswerRes
   const response = str(fd, "response") as Response;
   if (!RESPONSES.includes(response)) return;
   const db = await getDb();
-  const m = await eventOnTeam(db, teamId, str(fd, "matchId"));
-  const ms = await personOnTeam(db, teamId, str(fd, "personId"));
+  const [m, ms] = await Promise.all([
+    eventOnTeam(db, teamId, str(fd, "matchId")),
+    personOnTeam(db, teamId, str(fd, "personId")),
+  ]);
   const r = await recordResponse(db, { matchId: m.id, personId: ms.personId, response, source: "captain" });
   revalidatePath(`/teams/${teamId}`, "layout");
   return { eventId: r.changed ? r.eventId : null, dropoutLine: (r.changed && r.dropoutLine) || null };

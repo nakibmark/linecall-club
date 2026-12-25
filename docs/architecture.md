@@ -81,11 +81,12 @@ One Next.js 16 app at the repo root. This repository is the source for the hoste
 | Area | Today |
 | --- | --- |
 | Packages | npm, single package, no workspaces |
-| Database | Supabase Postgres in production via the transaction pooler and `postgres.js`; previews on a Neon branch; PGlite locally and in tests. Drizzle schema and migrations; `vercel-build` runs migrations |
+| Database | Supabase Postgres in production via the transaction pooler and `pg`, which checks the server's certificate (`src/db/postgres.ts`); previews on a Neon branch; PGlite locally and in tests, apart from `test/postgres.test.ts`, which runs `pg` against a real server. Drizzle schema and migrations; `vercel-build` runs migrations |
 | Auth | Supabase Auth magic links for demo-site captains, with the legacy email flow for local development and previews. Players have no accounts; they answer through hashed one-tap tokens or SMS from a known phone |
 | Calendars | A read-only iCalendar snapshot at `/api/calendar/[file]` for each subscription. Clients poll on their own schedules. See [ADR 0009](decisions/0009-calendar-subscriptions.md). |
 | Entry points | Server Actions (`src/app/actions.ts`), Route Handlers for cron and Twilio inbound. No public API |
 | Team tabs | Each tab's page is `"use cache: private"` and prefetched by the nav: kept in the captain's browser for up to a minute, never on the server, and checked against the server on every visit. Settings isn't cached, because it's a form of saved values. See `src/lib/tab-cache.ts` |
+| Loading a page | Queries find rows through the team instead of through ids loaded first, so a page sends them all at once. Who is signed in and the teams they captain come in one query (`getSignedIn` in `src/lib/auth.ts`), and the events, lineups and results in three (`src/lib/season.ts`), from which records, eligibility and lineup checks are worked out. Each query has to filter by team itself; `test/team-data.test.ts` checks that |
 | Two captains at once | Saving or deleting an event sends the version it was based on, and an older one is refused (`eventVersion` in `src/lib/schedule.ts`). That version is made from the event's editable fields. There's no `version` column, because the scheduler also writes to `match` and shouldn't conflict with someone's edit. Messages send the draft's `updatedAt` the same way. Lineups have a revision of their own |
 | Domain logic | `src/lib/`: availability asks/reminders/SMS parsing, lineup validation/suggestion/publish, USTA NCT rules |
 | Formats | One hardcoded format, `usta-18-2s3d` (S1, S2, D1, D2, D3) |
