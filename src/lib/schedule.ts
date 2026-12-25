@@ -23,7 +23,7 @@ import {
 import { eventOnTeam } from "./guards";
 import { eventLine, eventName, eventTimesError } from "./events";
 import { claimAsks, issueTokens, responseUrl, settingsOf } from "./availability";
-import { composeEmail } from "./messaging/email";
+import { answerButtons, composeEmail } from "./messaging/email";
 import { notifyAll, type Outgoing } from "./messaging/notify";
 import type { Outcome } from "./messaging/outcomes";
 import { inTz, shortWhen } from "./time";
@@ -387,8 +387,10 @@ async function sendScheduleNotices(
         ...composeEmail([
           `Hi ${first},`,
           intro,
-          answer ? `Your current answer is ${ANSWER_TEXT[answer]}.` : "",
-          { buttons: [{ label: "Update your availability", href: `${url}?m=${after.id}`, primary: true }] },
+          answer
+            ? `Your current answer is ${ANSWER_TEXT[answer]}, and you can change it here:`
+            : after.kind === "match" ? "Can you play?" : "Can you make it?",
+          { buttons: answerButtons(url, after.id) },
         ]),
       };
     }

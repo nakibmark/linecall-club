@@ -27,7 +27,7 @@ import {
 import { claimable } from "./messaging/claim";
 import { appUrl, notifyAll } from "./messaging/notify";
 import { channelsFor, deliveryMode } from "./messaging/channels";
-import { composeEmail } from "./messaging/email";
+import { answerButtons, composeEmail } from "./messaging/email";
 import type { Outcome } from "./messaging/outcomes";
 import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
@@ -461,11 +461,7 @@ export function composeAsk(opts: {
     ...matches.map((m) => ({
       event: matchLine(m, tz),
       venue: m.venue,
-      buttons: [
-        { label: "Yes", href: `${url}?m=${m.id}&a=yes`, answer: "yes" as const },
-        { label: "If needed", href: `${url}?m=${m.id}&a=maybe`, answer: "maybe" as const },
-        { label: "No", href: `${url}?m=${m.id}&a=no`, answer: "no" as const },
-      ],
+      buttons: answerButtons(url, m.id),
     })),
     { buttons: [{ label: "See or change all your answers", href: url }] },
   ]);

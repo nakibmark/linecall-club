@@ -18,12 +18,22 @@ export type EmailButton = {
 export type EmailBlock =
   /** Text. A blank line starts a new paragraph. */
   | string
-  | { buttons: EmailButton[] }
+  /** Under a heading, they're the answers to it. */
+  | { heading?: string; buttons: EmailButton[] }
   /** An event with its own answers. */
   | { event: string; venue: string | null; buttons: EmailButton[] }
   /** Names or values beside short labels, like a lineup. */
   | { heading: string; rows: [label: string, value: string][] }
   | { heading: string; items: string[] };
+
+/** Yes, If needed and No for one event. Each opens the player's page (`url`), which records the answer. */
+export function answerButtons(url: string, matchId: string): EmailButton[] {
+  return [
+    { label: "Yes", href: `${url}?m=${matchId}&a=yes`, answer: "yes" },
+    { label: "If needed", href: `${url}?m=${matchId}&a=maybe`, answer: "maybe" },
+    { label: "No", href: `${url}?m=${matchId}&a=no`, answer: "no" },
+  ];
+}
 
 /** Both versions of an email from the same content, so the plain text never lacks a link the buttons have. */
 export function composeEmail(blocks: EmailBlock[]) {
@@ -34,9 +44,11 @@ export function composeEmail(blocks: EmailBlock[]) {
 function blockText(b: EmailBlock): string {
   if (typeof b === "string") return b;
   if ("event" in b) return [`${b.event}${b.venue ? ` @ ${b.venue}` : ""}`, ...b.buttons.map((x) => `  ${x.label}: ${x.href}`)].join("\n");
-  if ("buttons" in b) return b.buttons.map((x) => `${x.label}: ${x.href}`).join("\n");
-  const heading = /[.:?!]$/.test(b.heading) ? b.heading : `${b.heading}:`;
-  return [heading, ...("rows" in b ? b.rows.map(([label, value]) => `${label}: ${value}`) : b.items.map((x) => `- ${x}`))].join("\n");
+  const heading = !b.heading || /[.:?!]$/.test(b.heading) ? b.heading : `${b.heading}:`;
+  const lines = "buttons" in b ? b.buttons.map((x) => `${x.label}: ${x.href}`)
+    : "rows" in b ? b.rows.map(([label, value]) => `${label}: ${value}`)
+    : b.items.map((x) => `- ${x}`);
+  return [...(heading ? [heading] : []), ...lines].join("\n");
 }
 
 const FONT = "font-family:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
@@ -61,8 +73,8 @@ function blockHtml(b: EmailBlock): string {
       `<div style="padding-top:12px">${b.buttons.map(button).join("")}</div></div>`
     );
   }
-  if ("buttons" in b) return `<div style="padding:4px 0 8px">${b.buttons.map(button).join("")}</div>`;
-  const heading = `<h2 style="margin:8px 0;font-size:16px;line-height:24px;font-weight:600">${escapeHtml(b.heading)}</h2>`;
+  const heading = b.heading ? `<h2 style="margin:8px 0;font-size:16px;line-height:24px;font-weight:600">${escapeHtml(b.heading)}</h2>` : "";
+  if ("buttons" in b) return `${heading}<div style="padding:4px 0 8px">${b.buttons.map(button).join("")}</div>`;
   if ("items" in b) {
     return `${heading}<ul style="margin:0 0 16px;padding:0 0 0 20px">${b.items.map((x) => `<li style="margin:0 0 4px">${escapeHtml(x)}</li>`).join("")}</ul>`;
   }
@@ -76,11 +88,11 @@ function blockHtml(b: EmailBlock): string {
 /** Green, amber and red, the same in light and dark. White text passes WCAG AA on each. */
 const ANSWER_COLORS: Record<Response, string> = { yes: "#15803d", maybe: "#b45309", no: "#b91c1c" };
 
-/** 46px tall, which is enough for a thumb. */
+/** 46px tall, which is enough for a thumb. Half of that rounds the corners, so a label that takes several lines stays clear of them. */
 function button({ label, href, primary, answer }: EmailButton) {
   const fill = answer ? ANSWER_COLORS[answer] : primary ? "#1d1d1f" : null;
   const look = fill ? `background-color:${fill};border:1px solid ${fill};color:#ffffff` : `border:1px solid #d4d4d0;${INK}`;
-  return `<a href="${escapeHtml(href)}" class="${answer ? "answer" : primary ? "btn primary" : "btn"}" style="display:inline-block;margin:0 8px 8px 0;padding:10px 20px;border-radius:999px;font-weight:600;text-align:center;text-decoration:none;${look}">${escapeHtml(label)}</a>`;
+  return `<a href="${escapeHtml(href)}" class="${answer ? "answer" : primary ? "btn primary" : "btn"}" style="display:inline-block;box-sizing:border-box;max-width:100%;margin:0 8px 8px 0;padding:10px 20px;border-radius:23px;font-weight:600;text-align:center;text-decoration:none;overflow-wrap:break-word;${look}">${escapeHtml(label)}</a>`;
 }
 
 /** Captains paste links into messages. Not every mail app links them by itself in HTML. */

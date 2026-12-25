@@ -3,10 +3,10 @@ import { eq } from "drizzle-orm";
 import { createTestDb } from "./db";
 import { emailsIn, resendReply, type SentEmail } from "./resend";
 import type { DB } from "@/db";
-import { lineupSlot, type Match } from "@/db/schema";
+import { lineupSlot, match, type Match } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { alertCaptainsOfDropout, alertCaptainsOfReconfirm, recordResponse, sendAsks, sendCaptainAlerts, sendReminders } from "@/lib/availability";
-import { saveBroadcast } from "@/lib/broadcast";
+import { choiceFor, saveBroadcast } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
 import { composeEmail, withFooter } from "@/lib/messaging/email";
@@ -32,18 +32,21 @@ describe("composeEmail", () => {
       { buttons: [{ label: "Confirm", href: "https://x.test/r/t?a=yes", primary: true }, { label: "Can't make it", href: "https://x.test/r/t?a=no" }] },
       { heading: "Full lineup", rows: [["S1", "Dana"], ["D1", "Eli / Fay"]] },
       { heading: "Which shirt?", items: ["Red", "Blue"] },
+      { heading: "Which size?", buttons: [{ label: "Large", href: "https://x.test/r/t?a=1" }] },
     ]);
     expect(email).toBe(
       "Hi Dana,\n\nFri 1/8 vs Aces @ Home club\n  Yes: https://x.test/r/t?m=1&a=yes\n\n" +
       "Confirm: https://x.test/r/t?a=yes\nCan't make it: https://x.test/r/t?a=no\n\n" +
-      "Full lineup:\nS1: Dana\nD1: Eli / Fay\n\nWhich shirt?\n- Red\n- Blue\n",
+      "Full lineup:\nS1: Dana\nD1: Eli / Fay\n\nWhich shirt?\n- Red\n- Blue\n\n" +
+      "Which size?\nLarge: https://x.test/r/t?a=1\n",
     );
     expect(linksIn(html)).toEqual([
       { label: "Yes", href: "https://x.test/r/t?m=1&a=yes" },
       { label: "Confirm", href: "https://x.test/r/t?a=yes" },
       { label: "Can't make it", href: "https://x.test/r/t?a=no" },
+      { label: "Large", href: "https://x.test/r/t?a=1" },
     ]);
-    for (const words of ["Home club", "Full lineup", "Eli / Fay", "Which shirt?", "Blue"]) expect(html).toContain(words);
+    for (const words of ["Home club", "Full lineup", "Eli / Fay", "Which shirt?", "Blue", "Which size?"]) expect(html).toContain(words);
   });
 
   it("escapes names, venues, labels and addresses", () => {
@@ -53,6 +56,7 @@ describe("composeEmail", () => {
       { event: bad, venue: bad, buttons: [{ label: bad, href: `https://x.test/"${bad}` }] },
       { heading: bad, rows: [[bad, bad]] },
       { heading: bad, items: [bad] },
+      { heading: bad, buttons: [{ label: bad, href: `https://x.test/"${bad}` }] },
     ]);
     expect(html).not.toContain("<img");
     expect(html).not.toMatch(/href="[^"]*"</);
@@ -108,6 +112,10 @@ describe("team emails", () => {
     return sent;
   }
   const labels = (e: SentEmail) => linksIn(e.html!).map((l) => l.label);
+  /** The label and color of each filled answer button. */
+  const fills = (e: SentEmail) =>
+    [...e.html!.matchAll(/<a [^>]*class="answer"[^>]*background-color:(#\w+)[^>]*color:#ffffff[^>]*>([^<]*)</g)].map(([, color, label]) => [label, color]);
+  const ANSWERS = [["Yes", "#15803d"], ["If needed", "#b45309"], ["No", "#b91c1c"]];
   const STOP = "Stop all email from Line Call Club";
 
   async function lineupFor() {
@@ -129,8 +137,7 @@ describe("team emails", () => {
 
   it("color Yes, If needed and No green, amber and red, in light and dark", async () => {
     const [e] = await sentBy(() => sendAsks(db, a.team.id, { matchIds: [m.id], now: asking() }));
-    const fills = [...e.html!.matchAll(/<a [^>]*class="answer"[^>]*background-color:(#\w+)[^>]*color:#ffffff[^>]*>([^<]*)</g)].map(([, color, label]) => [label, color]);
-    expect(fills).toEqual([["Yes", "#15803d"], ["If needed", "#b45309"], ["No", "#b91c1c"]]);
+    expect(fills(e)).toEqual(ANSWERS);
     // The dark colors restyle the other buttons and leave these alone.
     expect(e.html).not.toMatch(/\.answer\b/);
   });
@@ -154,11 +161,46 @@ describe("team emails", () => {
     const slots = await lineupFor();
     await publishLineup(db, m.id, slots, asking());
     const unused = a.players.find((p) => !Object.values(slots).includes(p.id))!;
-    const both = (sent: SentEmail[]) => [emailOf(slots["S1-1"]), unused.email].map((to) => labels(sent.find((e) => e.to === to)!)[0]);
+    const both = (sent: SentEmail[]) => [emailOf(slots["S1-1"]), unused.email].map((to) => labels(sent.find((e) => e.to === to)!));
+    const startsAt = new Date(m.startsAt.getTime() - HOUR);
 
-    expect(both(await sentBy(() => update({ venue: "Eastside" })))).toEqual(["View or update your confirmation", "Update your availability if needed"]);
-    expect(both(await sentBy(() => update({ venue: "Eastside", startsAt: new Date(m.startsAt.getTime() - HOUR) })))).toEqual(["Confirm", "Update your availability"]);
-    expect(both(await sentBy(() => update({ venue: "Eastside", startsAt: new Date(m.startsAt.getTime() - HOUR), status: "cancelled" })))).toEqual([STOP, STOP]);
+    expect(both(await sentBy(() => update({ venue: "Eastside" })))).toEqual([["View or update your confirmation", STOP], ["Update your availability if needed", STOP]]);
+    expect(both(await sentBy(() => update({ venue: "Eastside", startsAt })))).toEqual([["Confirm", "Can't make it", STOP], ["Yes", "If needed", "No", STOP]]);
+    expect(both(await sentBy(() => update({ venue: "Eastside", startsAt, status: "cancelled" })))).toEqual([[STOP], [STOP]]);
+    expect(both(await sentBy(() => update({ venue: "Eastside", startsAt })))).toEqual([["Confirm", "Can't make it", STOP], ["Yes", "If needed", "No", STOP]]);
+  });
+
+  it("let players without a spot answer a rescheduled or reopened event, next to the answer they gave", async () => {
+    await sendAsks(db, a.team.id, { matchIds: [m.id], now: asking() });
+    const [yes, maybe, no, silent] = a.players;
+    for (const [p, response] of [[yes, "yes"], [maybe, "maybe"], [no, "no"]] as const) await recordResponse(db, { matchId: m.id, personId: p.id, response, source: "web" });
+    const startsAt = new Date(m.startsAt.getTime() - HOUR);
+
+    const moved = await sentBy(() => update({ startsAt }));
+    await update({ startsAt, status: "cancelled" });
+    const reopened = await sentBy(() => update({ startsAt }));
+    const answered = [
+      [yes, "Your current answer is Yes, and you can change it here:"],
+      [maybe, "Your current answer is If needed, and you can change it here:"],
+      [no, "Your current answer is No, and you can change it here:"],
+    ] as const;
+    // Someone who never answered isn't told it's back on. They're asked again as usual.
+    for (const [sent, told] of [[moved, [...answered, [silent, "Can you play?"] as const]], [reopened, answered]] as const) {
+      for (const [p, said] of told) {
+        const e = sent.find((x) => x.to === p.email)!;
+        expect(fills(e)).toEqual(ANSWERS);
+        expect(wordsIn(e.html!)).toContain(said);
+        const url = urlsIn(e.text)[0]!.split("?")[0];
+        expect(e.text).toContain(`${said}\n\nYes: ${url}?m=${m.id}&a=yes\nIf needed: ${url}?m=${m.id}&a=maybe\nNo: ${url}?m=${m.id}&a=no\n`);
+      }
+    }
+    expect(moved[0].subject).toMatch(/^Rescheduled: /);
+    expect(reopened[0].subject).toMatch(/^Back on the schedule: /);
+
+    await db.update(match).set({ kind: "practice", startsAt }).where(eq(match.id, m.id));
+    await sendAsks(db, a.team.id, { matchIds: [m.id], now: asking() });
+    const practice = await sentBy(() => update({ kind: "practice" }));
+    expect(practice.find((e) => e.to === silent.email)!.text).toContain("\n\nCan you make it?\n\nYes: ");
   });
 
   it("have a button for captain alerts", async () => {
@@ -177,8 +219,19 @@ describe("team emails", () => {
     const [newsletter] = await send("newsletter", { includeSchedule: true });
     expect(labels(newsletter)).toEqual(["Read it here", STOP]);
     expect(wordsIn(newsletter.html!)).toContain("Coming up");
-    const [survey] = await send("survey", { options: ["Red", "Blue"] });
-    expect(labels(survey)).toEqual(["Answer here", STOP]);
-    expect(survey.text).toContain("Shirts:\n- Red\n- Blue\n");
+  });
+
+  it("have a button for each choice in a survey, whatever the choice says", async () => {
+    const options = ["Red", "red", `"Blue" & <b>green</b>?a=no#x`, "👕 Größe L, 7–9 pm", "No", "A long one that takes several lines on a phone. ".repeat(6).trim(), "x".repeat(90), "100%"];
+    const survey = { kind: "survey" as const, title: "Which shirt?", body: "Order by Friday", channels: ["email" as const], options };
+    const [e] = await sentBy(() => saveBroadcast(db, a.team.id, survey, { intent: "send", now: asking() }));
+    const buttons = linksIn(e.html!).slice(0, -1);
+    expect(buttons.map((b) => b.label)).toEqual(options);
+    // Short links that name their own choice and nothing else.
+    expect(buttons.map((b) => choiceFor(survey, new URL(b.href).searchParams.get("a")!))).toEqual(options);
+    for (const b of buttons) expect(b.href).toMatch(/^https:\/\/linecall\.example\/r\/[\w-]{22}\?a=[0-9a-f]{12}$/);
+    expect(e.text).toContain(`Order by Friday\n\nWhich shirt?\n${buttons.map((b) => `${b.label}: ${b.href}`).join("\n")}\n`);
+    // They're equals: no choice is the filled button.
+    expect(e.html).not.toMatch(/class="(answer|btn primary)"/);
   });
 });

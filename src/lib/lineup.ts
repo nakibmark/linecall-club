@@ -206,25 +206,32 @@ export function lineupOpenings(format: Format, slots: Slots) {
   };
 }
 
+/** Someone who said they can't play has no use for a lineup they aren't in. */
+export const wantsLineupNews = (c: Pick<Candidate, "answer">) => c.answer !== "no";
+
 /**
  * Who hears about a publish, given who holds which line now and whether they
- * were told: players whose line is new or changed, anyone taken off, and on
- * the first publish everyone sitting out.
+ * were told: players whose line is new or changed and anyone taken off,
+ * whatever they answered. The first publish also tells players sitting out,
+ * except the ones who said No.
  */
 export function publishAudience(input: {
   firstPublish: boolean;
   /** The saved lineup's slots, whether each player was told about theirs, and whether they gave it up since. */
   saved: { key: string; personId: string; told: boolean; gaveUp?: boolean }[];
   slots: Slots;
-  rosterIds: string[];
+  roster: Pick<Candidate, "personId" | "answer">[];
 }) {
-  const { firstPublish, saved, slots, rosterIds } = input;
+  const { firstPublish, saved, slots, roster } = input;
   const now = new Map(Object.entries(slots).flatMap(([key, id]) => (id ? [[id, key] as const] : [])));
+  const sittingOut = firstPublish ? roster.filter((c) => !now.has(c.personId)) : [];
   const settled = new Set(saved.filter((s) => s.told && !s.gaveUp && now.get(s.personId) === s.key).map((s) => s.personId));
   return {
     assignment: [...now.keys()].filter((id) => !settled.has(id)),
     removal: saved.filter((s) => s.told && !now.has(s.personId)).map((s) => s.personId),
-    info: firstPublish ? rosterIds.filter((id) => !now.has(id)) : [],
+    info: sittingOut.filter(wantsLineupNews).map((c) => c.personId),
+    /** Sitting out and not told, because they said No. */
+    leftOut: sittingOut.filter((c) => !wantsLineupNews(c)).map((c) => c.personId),
   };
 }
 

@@ -103,6 +103,8 @@ Enforce in the database wherever practical; the domain layer enforces the rest a
 **Communications**
 - A message is sent at most once per (recipient, purpose, subject, revision), enforced by a unique key. Opted-out channels are never used. Consent and opt-out are recorded with timestamp and source.
 - Automatic requests and reminders go to players only after a captain has approved them for that team (`team.auto_asks_since`). Captain alerts don't need it.
+- The first publish of a lineup also tells players sitting out, except those whose current answer for the match is No. Players given a spot or taken out of one are told whatever they answered. `publishAudience` decides this for both the captain's review and the send.
+- A button in an email opens a page and the browser records the answer, never the request that opens the link ([ADR 0006](decisions/0006-player-access-links.md)). A survey's button names its choice by a hash of the words, so it can't come to mean another choice, and it does nothing once that choice is gone.
 - An email opt-out belongs to the address, on every team, and only the link in an email lifts it. See [ADR 0012](decisions/0012-player-outreach.md).
 
 **External data**

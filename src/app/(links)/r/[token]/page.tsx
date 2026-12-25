@@ -18,8 +18,10 @@ import { DECK_COOKIE } from "@/lib/answer-deck";
 import { restoreDeck } from "@/lib/answer-deck-restore";
 import { inTz, longWhen, ymd } from "@/lib/time";
 import { AutoSubmit, SubmitButton } from "@/components/forms";
+import { SurveyChoices } from "@/components/survey-choices";
 import { ForgetPlayerPage, RememberPlayerPage } from "@/components/last-player-page";
 import { broadcastAnswerAction, broadcastOpenedAction, playerAnswerAction } from "@/app/actions";
+import { choiceFor } from "@/lib/broadcast";
 import { eventName } from "@/lib/events";
 import { Bone } from "@/components/skeleton";
 
@@ -127,31 +129,18 @@ async function RespondContent({ params, searchParams }: PageProps<"/r/[token]">)
         .from(broadcastRecipient)
         .where(and(eq(broadcastRecipient.broadcastId, tok.broadcastId), eq(broadcastRecipient.personId, p.id))),
     ]);
+    const tapped = typeof sp.a === "string" ? choiceFor(b, sp.a) : undefined;
     return (
       <div className="mx-auto max-w-lg space-y-4">
-        {openPing}
+        {/* Answering counts as opening it too. */}
+        {tapped === undefined && !mine?.openedAt && openPing}
         {remember}
         <p className="muted">{t.name}</p>
         <div className="space-y-4">
           <h1 className="font-display text-3xl font-medium tracking-[-0.015em]">{b.title}</h1>
           {b.body && <p className="whitespace-pre-line">{b.body}</p>}
           {b.kind === "survey" ? (
-            <form action={broadcastAnswerAction} className="grid gap-2">
-              <input type="hidden" name="token" value={token} />
-              {(b.options ?? []).map((o) => (
-                <SubmitButton
-                  key={o}
-                  name="answer"
-                  value={o}
-                  pressed={mine?.answer === o}
-                  className={`flex min-h-14 items-center justify-between gap-3 rounded-2xl px-5 py-3 text-left ${CHOICE}`}
-                >
-                  {o}
-                  <Tick />
-                </SubmitButton>
-              ))}
-              {mine?.answer && <p className="text-sm text-muted">Saved</p>}
-            </form>
+            <SurveyChoices token={token} choices={b.options ?? []} saved={mine?.answer ?? null} tapped={tapped} missed={sp.a !== undefined && tapped === undefined} />
           ) : (
             <form action={broadcastAnswerAction}>
               <input type="hidden" name="token" value={token} />

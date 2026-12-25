@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { choiceKey } from "@/lib/broadcast";
 import { openBrowser, type Window } from "./browser";
 import { serveSeason } from "./season";
 
@@ -169,6 +170,20 @@ it.each([["survey", "Wednesday"], ["announcement", "Got it"]] as const)("saves a
     await tap(player, "#main", choice);
     await expect.poll(() => saved(link), PATIENTLY).toBe(choice);
     expect(player.posted()).toEqual([link]);
+  });
+});
+
+it("doesn't send a survey button's choice after an early tap on another one", async () => {
+  const { survey } = season.links;
+  await openEarly(`${survey}?a=${choiceKey("Wednesday")}`, async (player) => {
+    await spareConnections(player);
+    await tap(player, "#main", "Tuesday");
+    await expect.poll(() => saved(survey), PATIENTLY).toBe("Tuesday");
+    player.release();
+    await expect.poll(() => ready(player), PATIENTLY).toBe(true);
+    await player.settle();
+    expect(player.posted()).toEqual([survey]);
+    expect(await saved(survey)).toBe("Tuesday");
   });
 });
 
