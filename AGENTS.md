@@ -47,6 +47,12 @@ npm run db:generate  # after editing src/db/schema.ts; commit the generated SQL
 
 Only report that a build, type check or test passed if you ran it and it passed. Say which commands you ran.
 
+Waiting less for the same checks:
+
+- While working on something, run the files that cover it: `npx vitest run test/lineup.test.ts` takes a second or two, and `npm run test:runtime -- lineup-edits` runs one file of browser checks (all of it: its tests build on each other). Run everything once before you finish.
+- Lint, the type check and `npm test` don't depend on each other, so run them side by side. `npm run test:runtime` keeps every core busy: give it the machine to itself, after the build.
+- Don't search the whole disk for tools (`find /` takes two minutes). Playwright and Puppeteer aren't used here: `openBrowser()` in `test/runtime/browser.ts` drives the installed Firefox, Safari or Chrome. Tests get Postgres from PGlite, and only `test/postgres.test.ts` needs a real one, which CI has.
+
 ## Rules
 
 **Boundaries**
