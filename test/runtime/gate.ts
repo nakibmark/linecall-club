@@ -43,8 +43,10 @@ export async function openGate(app: string, cookie: string) {
       prefetched.push({ path: url.split("?")[0], url: app + url, headers: Object.fromEntries(headers) });
     }
     const forward = () => {
-      // The browser may have given up on one that was held back.
-      if (!res.closed) waiting++;
+      // The browser may have given up on one that was held back. There's nothing left to pass on
+      // then, and on Node 24 the app can't stop while a connection to it stays silent.
+      if (res.closed) return;
+      waiting++;
       const passed = request(app + url, { method: req.method, headers: req.headers }, (answer) => {
         const headers = { ...answer.headers };
         // Safari keeps no Secure cookies here, and won't clear them either. In production everything is HTTPS.

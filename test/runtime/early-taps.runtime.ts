@@ -83,7 +83,8 @@ async function saved(url: string, event?: string) {
   const { body } = await season.open(url);
   const form = event ? body.split(`aria-label="${event}"`)[1].split("</div>")[0] : body;
   const chosen = form.match(/<button[^>]*aria-pressed="true"[^>]*>(.*?)<\/button>/)?.[1];
-  return chosen?.replace(/<[^>]+>|[✓✕]/g, "").replace("&#x27;", "'").trim();
+  // Its words are on their own, next to a span with the mark.
+  return chosen?.split(/<[^>]*>/).find((text) => /\w/.test(text))?.replace("&#x27;", "'").trim();
 }
 
 it("sends an answer tapped before the scripts are in, once", async () => {

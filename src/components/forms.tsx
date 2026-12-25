@@ -159,6 +159,14 @@ export function SubmitButton({
   );
 }
 
+// `link` is the form this script is in, with the link's own answer.
+const LINK_GIVES_WAY = `(function () {
+  var link = document.currentScript.closest("form");
+  addEventListener("submit", function (e) {
+    if (e.target !== link && location.search) history.replaceState(null, "", location.pathname);
+  }, true);
+})()`;
+
 /**
  * Submits its form once on mount. Used by one-tap links so bots that prefetch links don't record answers.
  *
@@ -176,12 +184,7 @@ export function AutoSubmit({ formId, keepUrl }: { formId: string; keepUrl?: bool
     // Drop ?m=&a= so a refresh doesn't replay the tap over a later change.
     if (!keepUrl) window.history.replaceState(null, "", window.location.pathname);
   }, [formId, keepUrl]);
-  if (keepUrl) return null;
-  return (
-    <InlineScript
-      html={`addEventListener("submit", function (e) { if (e.target.id !== ${JSON.stringify(formId)} && location.search) history.replaceState(null, "", location.pathname); }, true)`}
-    />
-  );
+  return keepUrl ? null : <InlineScript html={LINK_GIVES_WAY} />;
 }
 
 export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
