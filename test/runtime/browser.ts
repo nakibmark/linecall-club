@@ -8,7 +8,9 @@ import { openGate } from "./gate";
 export const BROWSER = (process.env.BROWSER || "firefox") as keyof typeof ENGINES;
 
 /** Longer than the 300ms that Next.js waits after a save before it prefetches again. */
-const QUIET = 500;
+const QUIET_AFTER_SAVE = 500;
+/** Otherwise links are prefetched as soon as the page sees them. */
+const QUIET = 150;
 
 /**
  * Just enough of a browser for what only one can show: what's on screen
@@ -86,7 +88,10 @@ export async function openBrowser() {
           const start = Date.now();
           for (;;) {
             const quiet = gate.quietSince();
-            if (quiet !== undefined && Date.now() - Math.max(start, quiet) >= QUIET) return;
+            // Timed in the page, so one too busy to ask for anything yet isn't taken for a quiet one.
+            const wait = Date.now() - gate.savedAt() < QUIET_AFTER_SAVE ? QUIET_AFTER_SAVE : QUIET;
+            if (quiet !== undefined) await run((ms) => new Promise<void>((done) => setTimeout(done, ms)), wait);
+            if (quiet !== undefined && quiet === gate.quietSince()) return;
             if (Date.now() - start > 20_000) throw new Error("Waited 20 seconds for requests to finish");
             await new Promise((r) => setTimeout(r, 25));
           }
