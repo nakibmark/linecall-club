@@ -19,6 +19,7 @@ const AT_ONCE = Math.max(1, Math.min(5, availableParallelism() - 1, Math.floor(t
 export default defineConfig({
   resolve: base.resolve,
   test: {
+    execArgv: base.test?.execArgv,
     include: ["test/runtime/**/*.runtime.ts"],
     // These only talk to the server, so once, along with Firefox, is enough.
     exclude: OTHER_BROWSER ? ["**/clean-logs.runtime.ts", "**/dev-insights.runtime.ts"] : [],

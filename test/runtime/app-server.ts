@@ -22,7 +22,10 @@ export async function startApp(mode: "start" | "dev", env: Record<string, string
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const output: string[] = [];
-  const child = spawn(process.execPath, [next, mode, "--port", String(port)], {
+  // As in vitest.config.mts: don't spend CPU optimizing PGlite's WebAssembly. `next dev` passes
+  // its flags on in NODE_OPTIONS, where Node doesn't allow this one.
+  const flags = mode === "start" ? ["--liftoff-only"] : [];
+  const child = spawn(process.execPath, [...flags, next, mode, "--port", String(port)], {
     // localEnv blanks every database, email and texting credential in the shell.
     env: {
       ...localEnv(process.env), LINECALL_LOCAL: "", AUTH_PROVIDER: "", APP_URL: url, ...env,
