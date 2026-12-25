@@ -17,6 +17,9 @@ export default defineConfig({
     // several threads of one process, V8 now and then crashed the whole run
     // ("Check failed: jit_page_->allocations_.erase").
     pool: "forks",
+    // Every test process loads PGlite, and V8 would spend more CPU optimizing
+    // its WebAssembly in the background than these short runs ever get back.
+    execArgv: ["--liftoff-only"],
     testTimeout: 30000,
   },
 });

@@ -10,6 +10,7 @@ const OTHER_BROWSER = !!process.env.BROWSER && process.env.BROWSER !== "firefox"
 export default defineConfig({
   resolve: base.resolve,
   test: {
+    execArgv: base.test?.execArgv,
     include: ["test/runtime/**/*.runtime.ts"],
     // These only talk to the server, so once, along with Firefox, is enough.
     exclude: OTHER_BROWSER ? ["**/clean-logs.runtime.ts", "**/dev-insights.runtime.ts"] : [],
