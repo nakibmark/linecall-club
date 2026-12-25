@@ -25,12 +25,7 @@ it("shows a player's page while its scripts are still loading", async () => {
   // even on drivers that wait for navigation to finish before taking commands.
   player.hold("script");
   try {
-    await player.run((url) => {
-      const frame = document.createElement("iframe");
-      frame.style.cssText = "position:fixed; inset:0; width:100%; height:100%; border:0";
-      frame.src = url;
-      document.body.append(frame);
-    }, season.pages.open[1]);
+    await player.openInFrame(season.pages.open[1]);
     await player.until("the player's question to appear while scripts are held", () => {
       const frame = document.querySelector("iframe");
       const doc = frame?.contentDocument;
