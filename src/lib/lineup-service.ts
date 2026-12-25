@@ -476,7 +476,7 @@ type ScheduleNote = NonNullable<ReturnType<typeof describeScheduleChange>>;
 type ScheduleNews = (personId: string) => ScheduleNote | null;
 
 function scheduleNews(schedule: ClaimedScheduleNotice | null, includes: (personId: string) => boolean): ScheduleNews {
-  const note = schedule && describeScheduleChange(schedule.told, schedule.after, schedule.analysis, schedule.team.timezone);
+  const note = schedule && describeScheduleChange(schedule.told, schedule.after, schedule.analysis, schedule.team.timezone, schedule.notice.partlyTold);
   return (id) => (note && includes(id) ? note : null);
 }
 
@@ -601,7 +601,7 @@ async function sendLineupNotices(
           : [];
       const availContext = note?.asksAvailability ? { type: "availability" as const, matchIds: [m.id] } : undefined;
       if (notice.kind === "removal") {
-        const smsTail = note?.asksAvailability && url ? ` Reply Y, N or M for the new time, or tap ${url}` : "";
+        const smsTail = note?.asksAvailability && url ? ` Reply Y, N or M${note.newTime ? " for the new time" : ""}, or tap ${url}` : "";
         return { person: p, msg: {
           kind: "lineup",
           context: availContext,
@@ -617,7 +617,7 @@ async function sendLineupNotices(
       }
       // Information only, so prefer email to save texts.
       const subNote = c?.answer === "yes" || c?.answer === "maybe" ? ", but you may be asked to sub" : "";
-      const smsTail = note?.asksAvailability && url ? ` Reply Y, N or M for the new time, or tap ${url}` : ` ${appUrl()}`;
+      const smsTail = note?.asksAvailability && url ? ` Reply Y, N or M${note.newTime ? " for the new time" : ""}, or tap ${url}` : ` ${appUrl()}`;
       return { person: { ...p, channel: p.email ? "email" : p.channel }, msg: {
         kind: "lineup",
         context: availContext,
@@ -684,9 +684,10 @@ async function sendLineupNotices(
   // reminder clocks over, and those sitting out who haven't answered are asked here.
   const asked = current.filter(({ p }, i) => sent[i] && news(p.id)?.asksAvailability);
   if (asked.length) {
-    await db.delete(availabilityRequest).where(
-      and(eq(availabilityRequest.matchId, m.id), inArray(availabilityRequest.personId, asked.map(({ p }) => p.id))),
-    );
+    const moved = asked.filter(({ p }) => news(p.id)?.newTime).map(({ p }) => p.id);
+    if (moved.length) {
+      await db.delete(availabilityRequest).where(and(eq(availabilityRequest.matchId, m.id), inArray(availabilityRequest.personId, moved)));
+    }
     if (m.startsAt > now && m.startsAt.getTime() <= now.getTime() + s.askDaysAhead * 86400_000) {
       const unanswered = new Set(candidates.flatMap((c) => (c.answer === null ? [c.personId] : [])));
       await claimAsks(db, asked.flatMap(({ row, p }) => (!row && unanswered.has(p.id) ? [{ matchId: m.id, personId: p.id }] : [])), now);

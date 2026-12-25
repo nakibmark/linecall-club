@@ -453,6 +453,11 @@ export const scheduleNotice = pgTable(
      * otherwise others have already been told, and only these players haven't.
      */
     owedPersonIds: uuid("owed_person_ids").array(),
+    /**
+     * Some players have heard something newer than the snapshot above, which
+     * stays the oldest state anyone still has. An undone change is then still sent.
+     */
+    partlyTold: boolean("partly_told").notNull().default(false),
   },
   (t) => [
     unique("schedule_notice_match").on(t.matchId),
@@ -469,6 +474,7 @@ export const scheduleNotice = pgTable(
     check("schedule_notice_send_attempts_valid", sql`${t.sendAttempts} >= 0`),
     check("schedule_notice_retry_has_attempts", sql`${t.retryAfter} is null or ${t.sendAttempts} > 0`),
     check("schedule_notice_owed_not_empty", sql`${t.owedPersonIds} is null or cardinality(${t.owedPersonIds}) > 0`),
+    check("schedule_notice_owed_is_partly_told", sql`${t.owedPersonIds} is null or ${t.partlyTold}`),
   ],
 ).enableRLS();
 

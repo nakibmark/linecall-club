@@ -44,7 +44,7 @@ import {
   updateEvent,
   type EventUpdateInput,
 } from "@/lib/schedule";
-import { toLocalInput, ymd } from "@/lib/time";
+import { shortWhen, toLocalInput, ymd } from "@/lib/time";
 import { sendScheduleNoticeNowAction, updateMatchAction } from "@/app/actions";
 
 const MINUTE = 60_000;
@@ -977,8 +977,9 @@ describe("players still owed a schedule notice", () => {
 
   const current = async (m: Match) => (await db.select().from(match).where(eq(match.id, m.id)))[0];
   const rowFor = async (m: Match) => (await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id)))[0];
-  const since = async (n: number) => (await db.select().from(delivery)).slice(n);
-  const count = async () => (await db.select().from(delivery)).length;
+  // By ID: rows come back in no particular order once any has been updated.
+  const count = async () => new Set((await db.select().from(delivery)).map((d) => d.id));
+  const since = async (seen: Set<string>) => (await db.select().from(delivery)).filter((d) => !seen.has(d.id));
   const sorted = (ids: (string | null)[]) => [...ids].sort();
   const lastPlayer = () => a.players[a.players.length - 1];
   /** The players and their captain. */
@@ -1007,7 +1008,7 @@ describe("players still owed a schedule notice", () => {
     expect(await rowFor(m)).toBeUndefined();
     const after = await count();
     expect(await sendDueScheduleNotices(db, at(t0, DAY))).toEqual({ sent: 0, failed: 0 });
-    expect(await count()).toBe(after);
+    expect(await count()).toEqual(after);
   });
 
   it("starts a new sentence after the move in lineup texts", async () => {
@@ -1120,12 +1121,17 @@ describe("players still owed a schedule notice", () => {
     down = false;
     const undone = await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: m.startsAt }), { now: at(t0, 2 * MINUTE) });
     expect(undone).toMatchObject({ pending: { recipients: roster() } });
-    expect(await rowFor(m)).toMatchObject({ owedPersonIds: null, lineupReset: true, sendAttempts: 0, startsAt: later(m) });
+    expect(await rowFor(m)).toMatchObject({ owedPersonIds: null, partlyTold: true, lineupReset: true, sendAttempts: 0, startsAt: m.startsAt });
     const before = await count();
     await sendDueScheduleNotices(db, at(t0, HOUR));
     const msgs = await since(before);
     expect(msgs).toHaveLength(roster());
-    expect(msgs.every((d) => d.body.includes("moved from"))).toBe(true);
+    for (const d of msgs) {
+      expect(d.body).toContain("is still on for");
+      expect(d.body).toContain("Your captain made a change and then changed it back.");
+      expect(d.body).not.toContain("changed the time");
+      expect(d.body).toMatch(/Confirm:|Yes:/);
+    }
   });
 
   it("follows the same rule for an edit saved while a send is partly failing", async () => {
@@ -1141,7 +1147,184 @@ describe("players still owed a schedule notice", () => {
       return resendReply(url, init, (e) => (e.to === quiet.email ? "Temp bounce" : false));
     });
     await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
-    expect(await rowFor(m)).toMatchObject({ owedPersonIds: null, startsAt: later(m), venue: m.venue });
+    // Compared with what the player who missed it last heard, and owed to everyone.
+    expect(await rowFor(m)).toMatchObject({ owedPersonIds: null, partlyTold: true, startsAt: m.startsAt, venue: m.venue });
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init));
+    const before = await count();
+    await sendDueScheduleNotices(db, at(t0, HOUR));
+    const msgs = await since(before);
+    expect(msgs).toHaveLength(a.players.length);
+    expect(msgs.every((d) => d.body.includes("moved from") && d.body.includes("Final Club"))).toBe(true);
+  });
+
+  it("says it's still on when the move is undone while its send is partly failing", async () => {
+    const { m, t0 } = await movedMatch();
+    const quiet = lastPlayer();
+    const fetchMock = resend();
+    let edited = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!edited) {
+        edited = true;
+        await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: m.startsAt }), { now: at(t0, 6 * MINUTE) });
+      }
+      return resendReply(url, init, (e) => (e.to === quiet.email ? "Temp bounce" : false));
+    });
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init, (e) => (e.to === quiet.email ? "Temp bounce" : false)));
+    const before = await count();
+    expect(await sendDueScheduleNotices(db, at(t0, HOUR))).toEqual({ sent: 0, failed: 1 });
+    expect((await since(before)).filter((d) => d.status !== "failed")).toHaveLength(a.players.length - 1);
+    // Nothing differs from the snapshot, and the player it missed still has to hear.
+    expect(await rowFor(m)).toMatchObject({ owedPersonIds: [quiet.id], partlyTold: true, startsAt: m.startsAt });
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init));
+    const retried = await count();
+    await sendDueScheduleNotices(db, at(t0, DAY));
+    const got = await since(retried);
+    expect(got.map((d) => d.personId)).toEqual([quiet.id]);
+    expect(got[0].body).toContain("is still on for");
+  });
+
+  for (const answer of ["yes", "no"] as const) {
+    /** The move reaches everyone but one player, who can be reached from here on. */
+    async function partlyMoved() {
+      const quiet = lastPlayer();
+      let down = true;
+      resend((to) => down && to === quiet.email);
+      const { m, t0 } = await movedMatch(answer === "no" ? quiet : undefined);
+      await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+      down = false;
+      expect(await rowFor(m)).toMatchObject({ owedPersonIds: [quiet.id], partlyTold: true });
+      return { quiet, m, t0, before: await count() };
+    }
+    const edit = async (m: Match, t0: Date, minutes: number, change: Partial<EventUpdateInput>) =>
+      updateEvent(db, a.team.id, m.id, inputFrom(await current(m), change), { now: at(t0, minutes * MINUTE) });
+
+    it(`tells a player who missed the move and answered ${answer} about it after a venue edit`, async () => {
+      const { quiet, m, t0, before } = await partlyMoved();
+      await edit(m, t0, 5, { venue: "Final Club" });
+      await sendDueScheduleNotices(db, at(t0, HOUR));
+      const got = (await since(before)).filter((d) => d.personId === quiet.id);
+      expect(got).toHaveLength(1);
+      expect(got[0].body).toContain("moved from");
+      expect(got[0].body).toContain("Final Club");
+      expect(got[0].body).toContain("Yes:");
+    });
+
+    it(`still messages a player who missed the move and answered ${answer} after a venue edit is undone`, async () => {
+      const { quiet, m, t0, before } = await partlyMoved();
+      await edit(m, t0, 5, { venue: "Final Club" });
+      expect(await edit(m, t0, 6, { venue: m.venue })).not.toHaveProperty("reverted");
+      await sendDueScheduleNotices(db, at(t0, HOUR));
+      const got = (await since(before)).filter((d) => d.personId === quiet.id);
+      expect(got).toHaveLength(1);
+      expect(got[0].body).toContain("moved from");
+      expect(got[0].body).not.toContain("still on");
+    });
+
+    it(`states the start time when only the venue ends up different, with a player who answered ${answer}`, async () => {
+      const { m, t0, before } = await partlyMoved();
+      await edit(m, t0, 5, { venue: "Final Club", startsAt: m.startsAt });
+      await sendDueScheduleNotices(db, at(t0, HOUR));
+      const msgs = await since(before);
+      expect(msgs).toHaveLength(a.players.length);
+      for (const d of msgs) {
+        expect(d.body).toContain("Location is now Final Club");
+        expect(d.body).toContain(`The start time is still ${shortWhen(m.startsAt, a.team.timezone)}.`);
+      }
+    });
+  }
+
+  for (const how of ["cancelled", "deleted"] as const) {
+    it(`describes a partly told event as it just was when it's ${how}`, async () => {
+      // Deleting is only allowed without answers, so these players were asked and never replied.
+      const m = m0();
+      const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+      const quiet = lastPlayer();
+      await sendAsks(db, a.team.id, { matchIds: [m.id], now: at(t0, -HOUR) });
+      await updateEvent(db, a.team.id, m.id, inputFrom(m, { startsAt: later(m) }), { now: t0 });
+      let down = true;
+      resend((to) => down && to === quiet.email);
+      await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+      down = false;
+      // A further edit, so everyone is owed again.
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { venue: "Final Club" }), { now: at(t0, 5 * MINUTE) });
+      const before = await count();
+      if (how === "deleted") await deleteEvent(db, a.team.id, m.id, { now: at(t0, 6 * MINUTE) });
+      else await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { status: "cancelled" }), { now: at(t0, 6 * MINUTE) });
+      const msgs = await since(before);
+      expect(msgs.map((d) => d.personId)).toContain(quiet.id);
+      for (const d of msgs) expect(d.body).toContain(shortWhen(later(m), a.team.timezone));
+      expect(await rowFor(m)).toBeUndefined();
+    });
+  }
+
+  it("doesn't widen who is owed when a refused resend overlaps a partly refused dispatch", async () => {
+    const [third, other, quiet] = a.players.slice(-3);
+    const fetchMock = resend();
+    const { m, t0 } = await movedMatch();
+    // The publish is refused outright, so everyone is owed; then only one lineup notice can be resent.
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init, () => "Temp bounce"));
+    await publishLineup(db, m.id, await lineupFor(m), at(t0, MINUTE));
+    await db.execute(sql`update lineup_notice set status = 'sent' where person_id <> ${quiet.id}`);
+    const row = await rowFor(m);
+    let dispatched = false;
+    const before = await count();
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!dispatched) {
+        dispatched = true;
+        await sendDueScheduleNotices(db, row.retryAfter!);
+      }
+      return resendReply(url, init, (e) => (e.to === quiet.email || e.to === other.email ? "Temp bounce" : false));
+    });
+    await retryLineupNotices(db, a.team.id, m.id, 1, at(t0, 2 * MINUTE));
+    expect(sorted((await rowFor(m)).owedPersonIds!)).toEqual(sorted([quiet.id, other.id]));
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init));
+    await sendDueScheduleNotices(db, at(t0, DAY));
+    expect((await since(before)).filter((d) => d.personId === third.id && d.status !== "failed")).toHaveLength(1);
+  });
+
+  it("tells a player who missed the move when an urgent venue edit goes out during its send", async () => {
+    const quiet = lastPlayer();
+    const fetchMock = resend();
+    const m = m0();
+    // Just over a day ahead when moved, within it by the venue edit.
+    const t0 = new Date(m.startsAt.getTime() - DAY - 2 * MINUTE);
+    for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: p.id === quiet.id ? "no" : "yes", source: "web" });
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { startsAt: later(m) }), { now: t0 });
+    let edited = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!edited) {
+        edited = true;
+        await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { venue: "Final Club" }), { now: at(t0, 2 * HOUR) });
+      }
+      return resendReply(url, init, (e) => (e.to === quiet.email ? "Temp bounce" : false));
+    });
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    expect(await rowFor(m)).toMatchObject({ owedPersonIds: [quiet.id], partlyTold: true });
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init));
+    const before = await count();
+    await sendDueScheduleNotices(db, (await rowFor(m)).retryAfter!);
+    const got = await since(before);
+    expect(got.map((d) => d.personId)).toEqual([quiet.id]);
+    expect(got[0].body).toContain("moved from");
+  });
+
+  it("asks an unanswered player once when an ask flushes a \"still on\" notice", async () => {
+    const m = m0();
+    const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+    const quiet = lastPlayer();
+    await sendAsks(db, a.team.id, { matchIds: [m.id], now: at(t0, -HOUR) });
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { startsAt: later(m) }), { now: t0 });
+    let down = true;
+    resend((to) => down && to === quiet.email);
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    down = false;
+    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: m.startsAt }), { now: at(t0, 5 * MINUTE) });
+    const before = await count();
+    await askPlayers(db, a.team.id, { matchIds: [m.id], now: at(t0, 6 * MINUTE) });
+    const got = (await since(before)).filter((d) => d.personId === quiet.id);
+    expect(got).toHaveLength(1);
+    expect(got[0].body).toContain("is still on for");
   });
 
   it("keeps lineup_reset through a refused send, and blocks a texted Y until that player has heard", async () => {
@@ -1167,7 +1350,7 @@ describe("players still owed a schedule notice", () => {
     expect(gaveUp).not.toContain("on its way");
 
     // Once someone else is the only one still owed, this player's Y counts.
-    await db.update(scheduleNotice).set({ owedPersonIds: [a.players.find((p) => p.id !== s1.id)!.id] }).where(eq(scheduleNotice.matchId, m.id));
+    await db.update(scheduleNotice).set({ owedPersonIds: [a.players.find((p) => p.id !== s1.id)!.id], partlyTold: true }).where(eq(scheduleNotice.matchId, m.id));
     down = false;
     expect(await handleInboundSms(db, s1.phone!, "Y", at(t0, 2 * HOUR + 2 * MINUTE))).toContain("Confirmed");
   });
@@ -1243,13 +1426,140 @@ describe("players still owed a schedule notice", () => {
     });
   });
 
+  it("counts the unreachable alongside those who will hear", async () => {
+    const m = a.matches[3];
+    const [unreach] = await db.insert(person).values({ name: "No Contact", channel: "email" }).returning();
+    await db.insert(membership).values({ teamId: a.team.id, personId: unreach.id, role: "player" });
+    for (const p of [unreach, a.players[0]]) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const saved = await updateMatchAction(undefined, formFor(m, a.team.timezone, { venue: "Quiet Club" }));
+    expect(saved?.message).toMatch(/^Saved, and 1 player will hear about it around .+\. Also, 1 affected player has no working phone or email, so let them know yourself$/);
+  });
+
+  /** Everyone says Yes and hears the lineup, except that one player's message fails. */
+  async function publishedWithOneFailure() {
+    const m = m0();
+    const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+    const quiet = lastPlayer();
+    for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    let down = true;
+    resend((to) => down && to === quiet.email);
+    await publishLineup(db, m.id, await lineupFor(m), t0);
+    down = false;
+    return { m, t0, quiet };
+  }
+
+  it("tells those a lineup resend left waiting about the venue, not only a later end time", async () => {
+    const { m, t0, quiet } = await publishedWithOneFailure();
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { venue: "Final Club" }), { now: at(t0, HOUR) });
+    await retryLineupNotices(db, a.team.id, m.id, 1, at(t0, HOUR + MINUTE));
+    expect((await rowFor(m)).owedPersonIds).not.toContain(quiet.id);
+    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { endsAt: at(m.startsAt, 3 * HOUR) }), { now: at(t0, HOUR + 2 * MINUTE) });
+    const before = await count();
+    await sendDueScheduleNotices(db, at(t0, 2 * HOUR));
+    const msgs = await since(before);
+    expect(msgs).toHaveLength(a.players.length);
+    for (const d of msgs) {
+      expect(d.body).toContain("Final Club");
+      expect(d.body).toContain("time is now");
+    }
+  });
+
+  for (const urgent of [false, true]) {
+    it(`tells a player whose venue message was refused about it with a later end time${urgent ? ", sent at once" : ""}`, async () => {
+      const m = m0();
+      const quiet = lastPlayer();
+      const t0 = new Date(m.startsAt.getTime() - DAY - HOUR);
+      for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+      await updateEvent(db, a.team.id, m.id, inputFrom(m, { venue: "Final Club" }), { now: t0 });
+      let down = true;
+      resend((to) => down && to === quiet.email);
+      await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+      down = false;
+      const before = await count();
+      const now = at(t0, urgent ? 2 * HOUR : 5 * MINUTE);
+      await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { endsAt: at(m.startsAt, 3 * HOUR) }), { now });
+      if (!urgent) await sendDueScheduleNotices(db, at(now, SCHEDULE_NOTICE_MAX_WAIT_MS));
+      const got = (await since(before)).filter((d) => d.personId === quiet.id);
+      expect(got).toHaveLength(1);
+      expect(got[0].body).toContain("Final Club");
+      expect(got[0].body).toContain("time is now");
+    });
+  }
+
+  it("tells a player who missed the venue when an urgent end time goes out during the send", async () => {
+    const m = m0();
+    const quiet = lastPlayer();
+    const t0 = new Date(m.startsAt.getTime() - DAY - HOUR);
+    for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { venue: "Final Club" }), { now: t0 });
+    const fetchMock = resend();
+    let edited = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!edited) {
+        edited = true;
+        await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { endsAt: at(m.startsAt, 3 * HOUR) }), { now: at(t0, 2 * HOUR) });
+      }
+      return resendReply(url, init, (e) => (e.to === quiet.email ? "Temp bounce" : false));
+    });
+    await sendDueScheduleNotices(db, at(t0, SCHEDULE_NOTICE_QUIET_MS));
+    fetchMock.mockImplementation(async (url, init) => resendReply(url, init));
+    const before = await count();
+    await sendDueScheduleNotices(db, (await rowFor(m)).retryAfter!);
+    const got = await since(before);
+    expect(got.map((d) => d.personId)).toEqual([quiet.id]);
+    expect(got[0].body).toContain("Final Club");
+  });
+
+  it("doesn't ask a confirmed player again, or turn away their Y, after a later venue edit", async () => {
+    const m = m0();
+    const t0 = new Date(m.startsAt.getTime() - 5 * DAY);
+    for (const p of a.players) await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const slots = await lineupFor(m);
+    await publishLineup(db, m.id, slots, t0);
+    const s1 = a.players.find((p) => p.id === slots["S1-1"])!;
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { startsAt: later(m) }), { now: at(t0, HOUR) });
+    // The move reaches them, but not everyone.
+    const missed = a.players.find((p) => p.id === slots["S2-1"])!;
+    let down = true;
+    resend((to) => down && to === missed.email);
+    await sendDueScheduleNotices(db, at(t0, 2 * HOUR));
+    down = false;
+    await db.update(lineupSlot).set({ confirmation: "confirmed" }).where(eq(lineupSlot.personId, s1.id));
+    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { venue: "Final Club" }), { now: at(t0, 3 * HOUR) });
+    expect(await handleInboundSms(db, s1.phone!, "Y", at(t0, 3 * HOUR + MINUTE))).toContain("Confirmed");
+    const before = await count();
+    await sendDueScheduleNotices(db, at(t0, 4 * HOUR));
+    const [got] = (await since(before)).filter((d) => d.personId === s1.id);
+    expect(got.body).toContain("Final Club");
+    expect(got.body).toContain("still confirmed");
+    expect(got.body).not.toMatch(/re-confirm|Confirm:/);
+  });
+
+  it("still owes only the resent player when dispatch finished the rest before their resend was refused", async () => {
+    const { m, t0, quiet } = await publishedWithOneFailure();
+    await updateEvent(db, a.team.id, m.id, inputFrom(m, { venue: "Final Club" }), { now: at(t0, HOUR) });
+    const fetchMock = resend();
+    let dispatched = false;
+    fetchMock.mockImplementation(async (url, init) => {
+      if (!dispatched) {
+        dispatched = true;
+        await sendDueScheduleNotices(db, at(t0, 2 * HOUR));
+      }
+      return resendReply(url, init, (e) => (e.to === quiet.email ? "Temp bounce" : false));
+    });
+    await retryLineupNotices(db, a.team.id, m.id, 1, at(t0, HOUR + MINUTE));
+    expect(await rowFor(m)).toMatchObject({ owedPersonIds: [quiet.id], partlyTold: true });
+  });
+
   it("counts players a waiting notice asked in the RSVP push that flushed it", async () => {
     const { m, t0 } = await movedMatch();
     await db.delete(availability).where(eq(availability.matchId, m.id));
     await sendAsks(db, a.team.id, { matchIds: [m.id], now: at(t0, MINUTE), skipPendingSchedule: false });
     await db.delete(availabilityRequest).where(eq(availabilityRequest.matchId, m.id));
-    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: later(m, 2 * HOUR) }), { now: at(t0, 2 * MINUTE) });
+    // Asked and unanswered when the edit is saved, so a notice is waiting for them.
     await db.insert(availabilityRequest).values(a.players.map((p) => ({ matchId: m.id, personId: p.id, sentAt: t0 })));
+    await updateEvent(db, a.team.id, m.id, inputFrom(await current(m), { startsAt: later(m, 2 * HOUR) }), { now: at(t0, 2 * MINUTE) });
+    expect(await rowFor(m)).toBeDefined();
     const push = await saveBroadcast(db, a.team.id, { kind: "rsvp", title: "Answers", body: "", channels: ["email"], matchId: m.id }, { intent: "send", now: at(t0, 3 * MINUTE) });
     expect(push.sent).toBe(roster());
     expect(push.outcomes).toHaveLength(roster());

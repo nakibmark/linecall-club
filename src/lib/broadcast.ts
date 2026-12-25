@@ -260,10 +260,7 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
   // Flush any waiting schedule edit for this RSVP event first so players never
   // hear stale details, and skip double-emailing anyone the reschedule notice just asked.
   const flushed = b.kind === "rsvp" && ev ? await flushScheduleNotice(db, t.id, ev.id, { now, markAsked: true }) : null;
-  const flushedReAsked =
-    flushed && (flushed.change === "rescheduled" || flushed.change === "reopened")
-      ? new Set(flushed.toldPersonIds)
-      : new Set<string>();
+  const flushedReAsked = new Set(flushed?.reAsked ? flushed.toldPersonIds : []);
   const audience = reviewed && new Map(reviewed.map((r) => [r.id, r.channels]));
   const pending = members.filter((p) => !answered.has(p.id) && !flushedReAsked.has(p.id));
   // The notice asked these players, so they count as sent to and a nudge can reach them.
@@ -362,10 +359,7 @@ export async function pingNonResponders(
   const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
   const [ev] = b.matchId ? await db.select().from(match).where(eq(match.id, b.matchId)) : [];
   const flushed = b.kind === "rsvp" && ev ? await flushScheduleNotice(db, t.id, ev.id, { now, markAsked: true }) : null;
-  const flushedReAsked =
-    flushed && (flushed.change === "rescheduled" || flushed.change === "reopened")
-      ? new Set(flushed.toldPersonIds)
-      : new Set<string>();
+  const flushedReAsked = new Set(flushed?.reAsked ? flushed.toldPersonIds : []);
   const active = new Set((await membersOf(db, teamId)).map((p) => p.id));
   const targets = recipients.filter((r) =>
     active.has(r.person.id) && (!opts.personIds || opts.personIds.includes(r.person.id)) &&

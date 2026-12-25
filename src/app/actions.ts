@@ -434,14 +434,15 @@ export async function updateMatchAction(_: FormState, fd: FormData): Promise<For
   }
   revalidatePath(`/teams/${teamId}`, "layout");
   if (r.reverted) return { message: "Saved, and nobody needs a message because it’s back to what they were told" };
-  if (r.unreachable) {
-    const who = r.unreachable === 1 ? "1 affected player has" : `${r.unreachable} affected players have`;
-    return { message: `Saved, but ${who} no working phone or email, so let them know yourself` };
-  }
+  const cutOff = r.unreachable
+    ? `${r.unreachable === 1 ? "1 affected player has" : `${r.unreachable} affected players have`} no working phone or email, so let them know yourself`
+    : "";
   if (r.pending) {
     const who = r.pending.recipients === 1 ? "1 player" : `${r.pending.recipients} players`;
-    return { message: `Saved, and ${who} will hear about it around ${format(inTz(r.pending.dueAt, t.timezone), "h:mm a")}` };
+    const when = format(inTz(r.pending.dueAt, t.timezone), "h:mm a");
+    return { message: `Saved, and ${who} will hear about it around ${when}${cutOff && `. Also, ${cutOff}`}` };
   }
+  if (cutOff) return { message: `Saved, but ${cutOff}` };
   // Nothing retries a notice that went out right away, so name who it missed.
   const summary = [
     sendSummary({ outcomes: r.outcomes.filter((o) => o !== "failed"), unreachable: [] }),

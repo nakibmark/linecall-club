@@ -589,7 +589,7 @@ export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: stri
   if (!opts.skipPendingSchedule) {
     for (const matchId of pendingMatchIds) {
       const flushed = await flushScheduleNotice(db, teamId, matchId, { now, markAsked: true });
-      if (flushed && (flushed.change === "rescheduled" || flushed.change === "reopened")) {
+      if (flushed?.reAsked) {
         for (const personId of flushed.toldPersonIds) flushedAlready.add(`${matchId}:${personId}`);
       }
     }
@@ -951,8 +951,15 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
     }
     if (reply === "yes") {
       const [pending] = await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id));
+      const [spot] = await db
+        .select({ confirmation: lineupSlot.confirmation })
+        .from(lineupSlot)
+        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+        .where(and(eq(lineup.matchId, m.id), eq(lineupSlot.personId, p.id)));
       const pendingTimeChange =
         pending &&
+        // A new start time resets confirmations, so this one is for the current time.
+        spot?.confirmation !== "confirmed" &&
         // Players the change already reached can answer it.
         (pending.owedPersonIds?.includes(p.id) ?? true) &&
         (pending.lineupReset ||
@@ -1101,10 +1108,7 @@ export async function nudgePlayers(
   // nudged with stale details. If a reschedule/reopen notice just asked them,
   // don't send a duplicate reminder in the same click.
   const flushed = await flushScheduleNotice(db, teamId, m.id, { now, markAsked: true });
-  const flushedReAsked =
-    flushed && (flushed.change === "rescheduled" || flushed.change === "reopened")
-      ? new Set(flushed.toldPersonIds)
-      : new Set<string>();
+  const flushedReAsked = new Set(flushed?.reAsked ? flushed.toldPersonIds : []);
   const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
   const asks = await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id));
   const targets: { person: Person; req?: (typeof asks)[number] }[] = [];

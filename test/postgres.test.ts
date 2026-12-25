@@ -77,6 +77,9 @@ describe.skipIf(!server)("Postgres through pg", () => {
     expect(rows).toHaveLength(1);
   });
 
+  /** To tell new messages apart: Postgres doesn't keep rows in the order they went in. */
+  const deliveryIds = async () => new Set((await db.select({ id: delivery.id }).from(delivery)).map((d) => d.id));
+
   it("opens a page's connections together, unless some are already open and free", async () => {
     const pool = createPostgresDb(server!, { max: 3 }).$client;
     const connected = vi.fn();
@@ -261,11 +264,11 @@ describe.skipIf(!server)("Postgres through pg", () => {
       { now: t0 },
     );
     const dueAt = new Date(t0.getTime() + SCHEDULE_NOTICE_QUIET_MS);
-    const before = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).length;
+    const earlier = await deliveryIds();
     const runs = await Promise.all([1, 2, 3].map(() => sendDueScheduleNotices(app, dueAt)));
     expect(runs.map((r) => r.sent).sort()).toEqual([0, 0, 1]);
     expect(runs.every((r) => r.failed === 0)).toBe(true);
-    const sent = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).slice(before);
+    const sent = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).filter((d) => !earlier.has(d.id));
     expect(sent).toHaveLength(activeCount);
     expect(new Set(sent.map((d) => d.personId)).size).toBe(activeCount);
     expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
@@ -292,16 +295,50 @@ describe.skipIf(!server)("Postgres through pg", () => {
       { now: t0 },
     );
     const dueAt = new Date(t0.getTime() + SCHEDULE_NOTICE_QUIET_MS);
-    const before = (await db.select().from(delivery)).length;
+    const earlier = await deliveryIds();
     await Promise.all([
       retryLineupNotices(app, seed.team.id, m.id, published.version, dueAt),
       sendDueScheduleNotices(app, dueAt),
       retryLineupNotices(app, seed.team.id, m.id, published.version, dueAt),
     ]);
-    const told = (await db.select().from(delivery)).slice(before).filter((d) => d.body.includes("Location is now Overlap Club")).map((d) => d.personId);
+    const told = (await db.select().from(delivery)).filter((d) => !earlier.has(d.id) && d.body.includes("Location is now Overlap Club")).map((d) => d.personId);
     expect(told.length).toBeGreaterThanOrEqual(seed.players.length);
     expect(new Set(told).size).toBe(told.length);
     expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps a lineup resend from carrying a change while a dispatch is claiming it", async () => {
+    const m = seed.matches[2];
+    const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    for (const p of seed.players) await recordResponse(app, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const ctx = (await loadMatchContext(app, m.id))!;
+    const slots = suggestLineup({ format: ctx.format, teamLevel: 3, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates });
+    expect((await publishLineup(app, m.id, slots, t0)).ok).toBe(true);
+    const [published] = await db.select().from(lineup).where(eq(lineup.matchId, m.id));
+    await db.update(lineupNotice).set({ status: "failed" }).where(eq(lineupNotice.lineupId, published.id));
+    await db.update(lineupSlot).set({ notifiedVersion: null }).where(eq(lineupSlot.lineupId, published.id));
+    const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+    await updateEvent(
+      app,
+      seed.team.id,
+      m.id,
+      { kind, stage, title, opponent, homeAway, venue: "Claimed Club", notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status },
+      { now: t0 },
+    );
+    const earlier = await deliveryIds();
+    let resend: ReturnType<typeof retryLineupNotices> | undefined;
+    // A dispatch's claim: it holds the match while it takes the notice.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from match where id = ${m.id} for update`);
+      await tx.delete(scheduleNotice).where(eq(scheduleNotice.matchId, m.id));
+      resend = retryLineupNotices(app, seed.team.id, m.id, published.version, t0);
+      await someoneWaits();
+    });
+    await resend;
+    const sent = (await db.select().from(delivery)).filter((d) => !earlier.has(d.id));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((d) => d.body.includes("Location is now"))).toEqual([]);
     expect(warnings).toEqual([]);
   });
 

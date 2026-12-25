@@ -129,7 +129,7 @@ export type ScheduleChangeResult =
       pending?: { dueAt: Date; recipients: number };
       /** True when this edit brought the event back to what players were last told, cancelling a waiting notice. */
       reverted?: boolean;
-      /** Set when players are affected but none has a working phone or email, so nothing was queued. */
+      /** Affected players with no working phone or email. When that's all of them, nothing was queued. */
       unreachable?: number;
       /** Players an immediate notice didn't reach. Nothing retries it, so the captain has to tell them. */
       missed?: string[];
@@ -299,6 +299,16 @@ export function classifyScheduleChange(before: Match, after: Match, now: Date): 
   };
 }
 
+/**
+ * Whether players who said No hear it too. Once a notice is partly told, one of
+ * them may have missed a change that only a new time or a reopen would tell them.
+ */
+const hearsIncludeNo = (analysis: ChangeAnalysis, partlyTold: boolean) =>
+  analysis.change === "rescheduled" || analysis.change === "reopened" || (partlyTold && analysis.change !== "cancelled");
+
+/** Has a published spot they haven't confirmed. */
+const needsToConfirm = (r: AffectedRecipient) => r.slot !== null && r.slot.confirmation !== "confirmed";
+
 async function loadAffectedRecipients(
   tx: Parameters<Parameters<DB["transaction"]>[0]>[0],
   teamId: string,
@@ -398,15 +408,23 @@ function snapshotChanged(a: Match, b: Match) {
   );
 }
 
-export function describeScheduleChange(before: Match, after: Match, analysis: ChangeAnalysis, tz: string) {
+/** Some players heard about a change, the captain undid it, and everyone now needs to know it's off. */
+const isStillOn = (analysis: ChangeAnalysis, partlyTold: boolean) => partlyTold && analysis.change === "none";
+
+export function describeScheduleChange(before: Match, after: Match, analysis: ChangeAnalysis, tz: string, partlyTold = false) {
   const oldWhen = timeRange(before, tz);
   const newWhen = timeRange(after, tz);
   const where = whereLabel(after);
+  if (isStillOn(analysis, partlyTold)) {
+    const rest = `is still on for ${newWhen}${where}. Your captain made a change and then changed it back.`;
+    return { intro: `${eventLine(after)} ${rest}`, smsIntro: `${eventName(after)} ${rest}`, asksAvailability: true, newTime: false };
+  }
   if (analysis.change === "reopened") {
     return {
       intro: `${eventLine(after)} is back on for ${newWhen}${where}.`,
       smsIntro: `${eventName(after)} is back on for ${newWhen}${where}.`,
       asksAvailability: true,
+      newTime: true,
     };
   }
   if (analysis.change === "rescheduled") {
@@ -414,6 +432,7 @@ export function describeScheduleChange(before: Match, after: Match, analysis: Ch
       intro: `${eventLine(after)} moved from ${oldWhen} to ${newWhen}${where}.`,
       smsIntro: `${eventName(after)} moved from ${oldWhen} to ${newWhen}${where}.`,
       asksAvailability: true,
+      newTime: true,
     };
   }
   if (analysis.change === "location") {
@@ -421,10 +440,13 @@ export function describeScheduleChange(before: Match, after: Match, analysis: Ch
     if (analysis.locationChanged) details.push(`Location is now ${locationDisplay(after)}`);
     if (analysis.endChanged) details.push(`time is now ${newWhen}`);
     const changeText = details.join("; ");
+    // Some may have heard a different start time, which this change no longer shows.
+    const start = partlyTold ? ` The start time is still ${shortWhen(after.startsAt, tz)}.` : "";
     return {
-      intro: `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`,
-      smsIntro: `Update for ${newWhen} ${eventName(after)} — ${changeText}.`,
+      intro: `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.${start}`,
+      smsIntro: `Update for ${newWhen} ${eventName(after)} — ${changeText}.${start}`,
       asksAvailability: false,
+      newTime: false,
     };
   }
   return null;
@@ -438,7 +460,7 @@ async function sendScheduleNotices(
   analysis: ChangeAnalysis,
   recipients: AffectedRecipient[],
   now: Date,
-  opts: { markAsked?: boolean; lineupReset?: boolean; onBeforeSend?: () => void } = {},
+  opts: { markAsked?: boolean; lineupReset?: boolean; partlyTold?: boolean; onBeforeSend?: () => void } = {},
 ): Promise<{
   notified: number;
   outcomes: Outcome[];
@@ -453,8 +475,12 @@ async function sendScheduleNotices(
   const oldWhen = timeRange(before, tz);
   const newWhen = timeRange(after, tz);
   const s = settingsOf(t);
+  const partlyTold = !!opts.partlyTold;
+  const stillOn = isStillOn(analysis, partlyTold);
+  const note = describeScheduleChange(before, after, analysis, tz, partlyTold);
+  const asksAgain = analysis.suppressReminders || stillOn;
   const reAskInWindow =
-    (analysis.change === "rescheduled" || analysis.change === "reopened") &&
+    asksAgain &&
     after.status === "scheduled" &&
     after.startsAt > now &&
     after.startsAt.getTime() <= now.getTime() + s.askDaysAhead * DAY;
@@ -484,27 +510,38 @@ async function sendScheduleNotices(
     }
     const url = responseUrl(link);
     const where = whereLabel(after);
-    if (analysis.change === "rescheduled" || analysis.change === "reopened") {
-      const intro =
-        analysis.change === "reopened"
-          ? `${eventLine(after)} is back on for ${newWhen}${where}.`
-          : `${eventLine(after)} moved from ${oldWhen} to ${newWhen}${where}.`;
-      const smsIntro =
-        analysis.change === "reopened"
-          ? `${eventName(after)} is back on for ${newWhen}${where}.`
-          : `${eventName(after)} moved from ${oldWhen} to ${newWhen}${where}.`;
-      const subjectPrefix = analysis.change === "reopened" ? "Back on the schedule" : "Rescheduled";
+    if (note?.asksAvailability) {
+      const { intro, smsIntro } = note;
+      const subjectPrefix = analysis.change === "reopened" ? "Back on the schedule" : stillOn ? "Still on" : "Rescheduled";
 
-      if (slot) {
+      // A new start time resets confirmations, so a confirmed spot was confirmed
+      // for this one. They hear the change and aren't asked again.
+      if (slot?.confirmation === "confirmed") {
         return {
           kind: "lineup",
           context: { type: "lineup", matchIds: [after.id] },
-          sms: `Line Call Club (${t.name}): ${smsIntro} You're on ${slot.line}${partner} — reply Y to re-confirm or N if you can't make it: ${url}`,
+          sms: `Line Call Club (${t.name}): ${smsIntro} You're on ${slot.line}${partner} and still confirmed. Reply N if you can't make it, or tap ${url}`,
           subject: `${subjectPrefix}: ${newWhen} ${eventName(after)} (${slot.line})`,
           ...composeEmail([
             `Hi ${first},`,
             intro,
-            `You're on ${slot.line}${partner}. Please re-confirm for the updated schedule:`,
+            `You're on ${slot.line}${partner} and still confirmed.`,
+            { buttons: [{ label: "Can't make it after all", href: `${url}?a=no` }] },
+          ]),
+        };
+      }
+      if (slot) {
+        return {
+          kind: "lineup",
+          context: { type: "lineup", matchIds: [after.id] },
+          sms: `Line Call Club (${t.name}): ${smsIntro} You're on ${slot.line}${partner} — reply Y to ${stillOn ? "confirm" : "re-confirm"} or N if you can't make it: ${url}`,
+          subject: `${subjectPrefix}: ${newWhen} ${eventName(after)} (${slot.line})`,
+          ...composeEmail([
+            `Hi ${first},`,
+            intro,
+            stillOn
+              ? `You're on ${slot.line}${partner}. Please confirm your spot${opts.lineupReset ? " again" : ""}:`
+              : `You're on ${slot.line}${partner}. Please re-confirm for the updated schedule:`,
             { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
           ]),
         };
@@ -512,7 +549,7 @@ async function sendScheduleNotices(
       return {
         kind: "ask",
         context: { type: "availability", matchIds: [after.id] },
-        sms: `Line Call Club (${t.name}): ${smsIntro} Reply Y, N or M for the new time, or tap ${url}`,
+        sms: `Line Call Club (${t.name}): ${smsIntro} Reply Y, N or M${note.newTime ? " for the new time" : ""}, or tap ${url}`,
         subject: `${subjectPrefix}: ${newWhen} ${eventName(after)}`,
         ...composeEmail([
           `Hi ${first},`,
@@ -541,23 +578,20 @@ async function sendScheduleNotices(
       };
     }
     // Location or end-time update (start time unchanged).
-    const details: string[] = [];
-    if (analysis.locationChanged) {
-      details.push(`Location is now ${locationDisplay(after)}`);
-    }
-    if (analysis.endChanged) {
-      details.push(`time is now ${newWhen}`);
-    }
-    const changeText = details.join("; ");
-    if (slot && opts.lineupReset) {
+    const changeText = [
+      analysis.locationChanged && `Location is now ${locationDisplay(after)}`,
+      analysis.endChanged && `time is now ${newWhen}`,
+    ].filter(Boolean).join("; ");
+    const start = partlyTold ? ` The start time is still ${shortWhen(after.startsAt, tz)}.` : "";
+    if (slot && slot.confirmation !== "confirmed" && opts.lineupReset) {
       return {
         kind: "lineup",
         context: { type: "lineup", matchIds: [after.id] },
-        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. Your captain also changed the start time at one point, so please confirm your spot again. You're on ${slot.line}${partner} — reply Y to confirm or N if you can't make it: ${url}`,
+        sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}.${start} Your captain also changed the start time at one point, so please confirm your spot again. You're on ${slot.line}${partner} — reply Y to confirm or N if you can't make it: ${url}`,
         subject: `Schedule update: ${newWhen} ${eventName(after)} (${slot.line})`,
         ...composeEmail([
           `Hi ${first},`,
-          `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`,
+          `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.${start}`,
           `You're on ${slot.line}${partner}. Your captain also changed the start time at one point, so please confirm your spot again:`,
           { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
         ]),
@@ -568,9 +602,9 @@ async function sendScheduleNotices(
       : { label: "Update your availability if needed", href: `${url}?m=${after.id}` };
     return {
       kind: "other",
-      sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}. ${url}`,
+      sms: `Line Call Club (${t.name}): update for ${newWhen} ${eventName(after)} — ${changeText}.${start} ${url}`,
       subject: `Schedule update: ${newWhen} ${eventName(after)}`,
-      ...composeEmail([`Hi ${first},`, `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.`, { buttons: [update] }]),
+      ...composeEmail([`Hi ${first},`, `${eventLine(after)} on ${newWhen} has been updated: ${changeText}.${start}`, { buttons: [update] }]),
     };
   }
 
@@ -592,12 +626,12 @@ async function sendScheduleNotices(
     await db.delete(availabilityRequest).where(
       and(eq(availabilityRequest.matchId, after.id), inArray(availabilityRequest.personId, nonRefused.map((r) => r.person.id))),
     );
-    // If a rescheduled/reopened event is already inside the ask window (or flushed by
-    // a captain's ask/nudge/RSVP broadcast), start a fresh reminder clock from now for
-    // every non-refused unanswered player so they aren't double-asked by the next run.
-    if (reAskInWindow || opts.markAsked) {
-      await claimAsks(db, nonRefused.filter((r) => r.answer === null && !r.slot).map((r) => ({ matchId: after.id, personId: r.person.id })), now);
-    }
+  }
+  // If an event that asks again is already inside the ask window (or flushed by a
+  // captain's ask/nudge/RSVP broadcast), start a reminder clock from now for every
+  // non-refused unanswered player so they aren't double-asked by the next run.
+  if (asksAgain && (reAskInWindow || opts.markAsked)) {
+    await claimAsks(db, nonRefused.filter((r) => r.answer === null && !r.slot).map((r) => ({ matchId: after.id, personId: r.person.id })), now);
   }
   return {
     notified: confirmed.length,
@@ -649,13 +683,15 @@ export async function claimScheduleNoticeInTx(
   const analysis = classifyScheduleChange(told, after, opts.now);
   await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
 
-  const onlySlottedReconfirm = !analysis.notify && existing.lineupReset && after.status === "scheduled" && after.startsAt > opts.now;
-  if (!analysis.notify && !onlySlottedReconfirm) return null;
+  const upcoming = after.status === "scheduled" && after.startsAt > opts.now;
+  const stillOn = isStillOn(analysis, existing.partlyTold) && upcoming;
+  const onlySlottedReconfirm = !analysis.notify && !stillOn && existing.lineupReset && upcoming;
+  if (!analysis.notify && !stillOn && !onlySlottedReconfirm) return null;
 
-  const includeNoResponders = analysis.change === "rescheduled" || analysis.change === "reopened";
+  const includeNoResponders = hearsIncludeNo(analysis, existing.partlyTold);
   const affected = await loadAffectedRecipients(tx, after.teamId, after.id, includeNoResponders);
   const owed = existing.owedPersonIds && new Set(existing.owedPersonIds);
-  const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || r.slot !== null) && (!owed || owed.has(r.person.id)));
+  const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || needsToConfirm(r)) && (!owed || owed.has(r.person.id)));
   const notice = opts.resetAttempts ? { ...existing, sendAttempts: 0, retryAfter: null } : existing;
   return { team: t, notice, told, after, analysis, recipients, lineupReset: existing.lineupReset };
 }
@@ -677,17 +713,18 @@ export async function takeFromScheduleNoticeInTx(
   const taken = claimed.recipients.filter((r) => personIds.has(r.person.id));
   const leftBehind = claimed.recipients.filter((r) => !personIds.has(r.person.id)).map((r) => r.person.id);
   if (!taken.length) await tx.insert(scheduleNotice).values(claimed.notice);
-  else if (leftBehind.length) await tx.insert(scheduleNotice).values({ ...claimed.notice, owedPersonIds: leftBehind });
+  // The ones taken are about to hear something newer than the rest know.
+  else if (leftBehind.length) await tx.insert(scheduleNotice).values({ ...claimed.notice, owedPersonIds: leftBehind, partlyTold: true });
   return taken.length ? { ...claimed, recipients: taken, leftBehind } : null;
 }
 
 /**
  * Keep a notice queued for the players it didn't reach, with exponential
  * backoff. Bails out if the event was cancelled, played, started, or has
- * changed in a way players are told about, which means a newer message covers
- * it. If a newer edit queued its own notice meanwhile, that one stands: it
- * already owes everyone affected. Only when nobody at all was told does it go
- * back to comparing with what they heard before.
+ * since had a newer message sent right away that covers it. Once anyone has
+ * been told, the notice keeps comparing with the claimed snapshot, the oldest
+ * state anyone still has, and is marked partly told. A newer edit that queued
+ * its own notice meanwhile then goes to everyone affected.
  */
 async function putBackScheduleNotice(
   db: DB,
@@ -699,6 +736,9 @@ async function putBackScheduleNotice(
   const { notice } = claimed;
   const exp = Math.min(notice.sendAttempts, MAX_SCHEDULE_NOTICE_ATTEMPTS);
   const retryAfter = new Date(now.getTime() + SCHEDULE_NOTICE_RETRY_MS * 2 ** exp);
+  // Nobody heard this round, and no one was taken out of it to hear separately.
+  const noneThisTime = nobodyTold && !claimed.leftBehind?.length;
+  const partlyTold = notice.partlyTold || !noneThisTime;
   await db.transaction(async (tx) => {
     const [current] = await tx
       .select()
@@ -708,8 +748,10 @@ async function putBackScheduleNotice(
     if (!current || current.status === "played" || current.status === "cancelled" || current.startsAt <= now) return;
     const [queued] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, notice.matchId));
     if (!queued) {
-      // Another edit changed the event and already sent immediately while we failed.
-      if (classifyScheduleChange(claimed.after, current, now).notify) return;
+      // Another edit already sent immediately while we failed. A new time says
+      // everything again; a new location or end time says only itself.
+      const newer = classifyScheduleChange(claimed.after, current, now);
+      if (newer.change === "rescheduled" || newer.change === "reopened") return;
       await tx.insert(scheduleNotice).values({
         teamId: notice.teamId,
         matchId: notice.matchId,
@@ -720,35 +762,34 @@ async function putBackScheduleNotice(
         sendAttempts: notice.sendAttempts + 1,
         retryAfter,
         lineupReset: notice.lineupReset,
-        owedPersonIds: nobodyTold && !claimed.leftBehind?.length ? null : owed,
+        owedPersonIds: noneThisTime ? null : owed,
+        partlyTold: partlyTold || newer.notify,
       });
       return;
     }
     const lineupReset = queued.lineupReset || notice.lineupReset;
-    const sameBatch = !snapshotChanged(matchAsTold(current, queued), claimed.told);
-    if (sameBatch) {
-      const owedPersonIds = nobodyTold || !queued.owedPersonIds ? null : [...new Set([...queued.owedPersonIds, ...owed])];
-      await tx.update(scheduleNotice).set({ owedPersonIds, lineupReset }).where(eq(scheduleNotice.id, queued.id));
+    if (!snapshotChanged(matchAsTold(current, queued), claimed.told)) {
+      // Never widen: whoever the queued notice leaves out has heard it.
+      const owedPersonIds = queued.owedPersonIds && [...new Set([...queued.owedPersonIds, ...owed])];
+      await tx
+        .update(scheduleNotice)
+        .set({ owedPersonIds, lineupReset, partlyTold: queued.partlyTold || partlyTold })
+        .where(eq(scheduleNotice.id, queued.id));
       return;
     }
-    if (!nobodyTold) {
-      await tx.update(scheduleNotice).set({ lineupReset }).where(eq(scheduleNotice.id, queued.id));
-      return;
-    }
-    const merged = classifyScheduleChange(matchAsTold(current, notice), current, now);
-    if (!merged.notify && !(lineupReset && current.status === "scheduled")) {
+    const set = {
+      ...snapshotOf(claimed.told),
+      firstChangedAt: queued.firstChangedAt < notice.firstChangedAt ? queued.firstChangedAt : notice.firstChangedAt,
+      lineupReset,
+      owedPersonIds: null,
+      partlyTold: queued.partlyTold || partlyTold,
+    };
+    const merged = classifyScheduleChange(claimed.told, current, now);
+    if (!set.partlyTold && !merged.notify && !(lineupReset && current.status === "scheduled")) {
       await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, queued.id));
       return;
     }
-    await tx
-      .update(scheduleNotice)
-      .set({
-        ...snapshotOf(claimed.told),
-        firstChangedAt: queued.firstChangedAt < notice.firstChangedAt ? queued.firstChangedAt : notice.firstChangedAt,
-        lineupReset,
-        owedPersonIds: null,
-      })
-      .where(eq(scheduleNotice.id, queued.id));
+    await tx.update(scheduleNotice).set(set).where(eq(scheduleNotice.id, queued.id));
   });
 }
 
@@ -778,6 +819,7 @@ export async function deliverClaimedScheduleNotice(
       res = await sendScheduleNotices(db, claimed.team, claimed.told, claimed.after, claimed.analysis, claimed.recipients, now, {
         markAsked: opts.markAsked,
         lineupReset: claimed.lineupReset,
+        partlyTold: claimed.notice.partlyTold,
         onBeforeSend: () => {
           deliveryStarted = true;
         },
@@ -791,7 +833,10 @@ export async function deliverClaimedScheduleNotice(
   const refused = res?.refused ?? [];
   const toldPersonIds = res?.toldPersonIds ?? [];
   await putBack([...refused.map((p) => p.id), ...alsoOwed], neverTold && !toldPersonIds.length);
+  const { change } = claimed.analysis;
   return {
+    /** The message asked for an answer again, so an ask or nudge needn't. */
+    reAsked: change === "rescheduled" || change === "reopened" || isStillOn(claimed.analysis, claimed.notice.partlyTold),
     sent: !!res && (res.notified > 0 || res.outcomes.includes("unknown")),
     /** Someone who can be reached wasn't, so the notice is queued for them again. */
     failed: refused.length > 0 || alsoOwed.length > 0,
@@ -936,11 +981,12 @@ export async function updateEvent(
 
     const [existing] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, matchId));
     const stepAnalysis = classifyScheduleChange(before, nextCandidate, now);
-    // Once some players have been told, a new change is compared with how the event
-    // stood just now and owed to everyone, so those who heard it hear it change.
-    const restart = !!existing?.owedPersonIds && stepAnalysis.notify;
-    const told = existing && !restart ? matchAsTold(before, existing) : before;
-    const owedPersonIds = restart ? null : (existing?.owedPersonIds ?? null);
+    // A waiting notice keeps comparing with the oldest state any affected player has.
+    // Once some have heard something newer, a further change goes to everyone.
+    const partlyTold = existing?.partlyTold ?? false;
+    const owedPersonIds = stepAnalysis.notify ? null : (existing?.owedPersonIds ?? null);
+    // A cancellation describes the details from just before it, which some have heard.
+    const told = existing && !(partlyTold && nextCandidate.status === "cancelled") ? matchAsTold(before, existing) : before;
     const netAnalysis = classifyScheduleChange(told, nextCandidate, now);
 
     const [after] = await tx
@@ -1018,16 +1064,19 @@ export async function updateEvent(
       return { mode: "none" as const, change: netAnalysis.change, reverted: false, unreachable: 0 };
     }
 
-    const onlySlottedReconfirm = !netAnalysis.notify && nextLineupReset && after.status === "scheduled" && after.startsAt > now;
-    if (!netAnalysis.notify && !onlySlottedReconfirm) {
+    const upcoming = after.status === "scheduled" && after.startsAt > now;
+    // Undone after some heard it: everyone still has to be told it's back.
+    const stillOn = isStillOn(netAnalysis, partlyTold) && upcoming;
+    const onlySlottedReconfirm = !netAnalysis.notify && !stillOn && nextLineupReset && upcoming;
+    if (!netAnalysis.notify && !stillOn && !onlySlottedReconfirm) {
       if (existing) await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
       return { mode: "none" as const, change: netAnalysis.change, reverted: !!existing, unreachable: 0 };
     }
 
-    const includeNoResponders = netAnalysis.change === "rescheduled" || netAnalysis.change === "reopened";
+    const includeNoResponders = hearsIncludeNo(netAnalysis, partlyTold);
     const affected = await loadAffectedRecipients(tx, teamId, matchId, includeNoResponders);
     const owed = owedPersonIds && new Set(owedPersonIds);
-    const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || r.slot !== null) && (!owed || owed.has(r.person.id)));
+    const recipients = affected.recipients.filter((r) => (!onlySlottedReconfirm || needsToConfirm(r)) && (!owed || owed.has(r.person.id)));
     const reachable = recipients.filter((r) => canReach(t, r.person)).length;
     if (!recipients.length || reachable === 0) {
       if (existing) await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
@@ -1036,12 +1085,13 @@ export async function updateEvent(
 
     const urgent =
       told.startsAt.getTime() - now.getTime() <= SCHEDULE_NOTICE_URGENT_MS ||
+      (partlyTold && before.startsAt.getTime() - now.getTime() <= SCHEDULE_NOTICE_URGENT_MS) ||
       after.startsAt.getTime() - now.getTime() <= SCHEDULE_NOTICE_URGENT_MS;
     const immediate = netAnalysis.change === "cancelled" || urgent;
 
     if (immediate) {
       if (existing) await tx.delete(scheduleNotice).where(eq(scheduleNotice.id, existing.id));
-      return { mode: "immediate" as const, told, after, analysis: netAnalysis, recipients, lineupReset: nextLineupReset };
+      return { mode: "immediate" as const, told, after, analysis: netAnalysis, recipients, lineupReset: nextLineupReset, partlyTold };
     }
 
     // Don't push back a waiting notice on a notes-only edit or identical duplicate save,
@@ -1053,18 +1103,19 @@ export async function updateEvent(
           .update(scheduleNotice)
           .set({ firstChangedAt: now, lastChangedAt: now, dueAt, sendAttempts: 0, retryAfter: null })
           .where(eq(scheduleNotice.id, existing.id));
-        return { mode: "pending" as const, change: netAnalysis.change, dueAt, recipients: reachable };
+        return { mode: "pending" as const, change: netAnalysis.change, dueAt, recipients: reachable, unreachable: recipients.length - reachable };
       }
       return {
         mode: "pending" as const,
         change: beforeVer === nextVer ? ("none" as const) : netAnalysis.change,
         dueAt: existing.retryAfter ?? existing.dueAt,
         recipients: reachable,
+        unreachable: recipients.length - reachable,
       };
     }
 
     let dueAt: Date;
-    if (existing && !restart && existing.sendAttempts === 0) {
+    if (existing && existing.sendAttempts === 0) {
       const firstChangedAt = existing.firstChangedAt;
       const lastChangedAt = now > firstChangedAt ? now : firstChangedAt;
       dueAt = new Date(
@@ -1107,7 +1158,7 @@ export async function updateEvent(
       });
     }
 
-    return { mode: "pending" as const, change: netAnalysis.change, dueAt, recipients: reachable };
+    return { mode: "pending" as const, change: netAnalysis.change, dueAt, recipients: reachable, unreachable: recipients.length - reachable };
   });
 
   if (!committed) return { ok: false, error: "That event isn't on this team." };
@@ -1128,6 +1179,7 @@ export async function updateEvent(
       change: committed.change,
       notified: 0,
       outcomes: [],
+      ...(committed.unreachable ? { unreachable: committed.unreachable } : {}),
       // A wait that has already run out goes on the next dispatch, not in the past.
       pending: { dueAt: committed.dueAt > now ? committed.dueAt : now, recipients: committed.recipients },
     };
@@ -1141,7 +1193,7 @@ export async function updateEvent(
     committed.analysis,
     committed.recipients,
     now,
-    { lineupReset: committed.lineupReset },
+    { lineupReset: committed.lineupReset, partlyTold: committed.partlyTold },
   );
   const missed = [...refused, ...unreachable].map((p) => p.name);
   return { ok: true, change: committed.analysis.change, notified, outcomes, ...(missed.length ? { missed } : {}) };
@@ -1189,8 +1241,8 @@ export async function deleteEvent(
       if (opts.expectedVersion !== undefined && eventVersion(before) !== opts.expectedVersion) return "stale";
 
       const [existing] = await tx.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, matchId));
-      // A partly delivered notice means most players have the current details.
-      const told = existing && !existing.owedPersonIds ? matchAsTold(before, existing) : before;
+      // A partly told notice means players have the current details.
+      const told = existing && !existing.partlyTold ? matchAsTold(before, existing) : before;
 
       const shouldNotify = told.status === "scheduled" && told.startsAt > now;
       const affected = shouldNotify
