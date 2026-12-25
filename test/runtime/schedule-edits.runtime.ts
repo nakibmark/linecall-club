@@ -244,4 +244,22 @@ describe("editing an event two captains have open", () => {
     await tap(mine, "Delete event");
     await mine.until("the practice to go", () => !document.querySelector("#main")?.textContent?.includes("One-off practice"), undefined);
   });
+
+  it("shows a pending schedule update on the row, clears it when Send now is pressed, and keeps the delivery summary visible", async () => {
+    await mine.open(edit);
+    await type(mine, "[name=venue]", "Pending Notice Club");
+    await tap(mine, "Save changes");
+    await says(mine, "will hear about it around");
+    await says(mine, "Schedule update goes out around");
+    await tap(mine, "Send now");
+    await mine.until("the pending notice to clear", () => !document.querySelector("#main")?.textContent?.includes("Schedule update goes out around"), undefined);
+    // Delivery outcome remains visible after revalidation clears the pending row.
+    await says(mine, "Simulated for");
+    // A newer edit waiting on the same row replaces that result.
+    await type(mine, "[name=venue]", "Second Notice Club");
+    await tap(mine, "Save changes");
+    await says(mine, "Schedule update goes out around");
+    await mine.settle();
+    expect(await mine.text()).not.toContain("Simulated for");
+  });
 });

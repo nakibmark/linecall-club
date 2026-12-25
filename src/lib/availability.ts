@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, max, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DB } from "@/db";
 import {
@@ -14,6 +14,7 @@ import {
   membership,
   person,
   responseToken,
+  scheduleNotice,
   team,
   type Match,
   type Membership,
@@ -33,6 +34,7 @@ import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
 import { noteSpotChange, sendDueSpotAlerts } from "./spot-alerts";
+import { flushScheduleNotice, gaveUpScheduleNotice, MAX_SCHEDULE_NOTICE_ATTEMPTS, sendDueScheduleNotices } from "./schedule";
 import { inTz, shortWhen } from "./time";
 import { getFormat, totalSlots } from "./usta";
 import { eventLine } from "./events";
@@ -496,24 +498,31 @@ const canReach = (t: Team, p: Person) => channelsFor(p, deliveryMode(p.demo || t
  * default every scheduled match inside the team's ask window. Players who
  * already answered a match, or were asked about it, aren't included.
  */
-async function openAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now: Date }) {
+async function openAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now: Date; skipPendingSchedule?: boolean }) {
   const { now } = opts;
   const [t] = await db.select().from(team).where(eq(team.id, teamId));
   if (!t) throw new Error("Team not found");
   const s = settingsOf(t);
-  const matches = opts.matchIds?.length === 0 ? [] : await db
-    .select()
+  const rows = opts.matchIds?.length === 0 ? [] : await db
+    .select({ match, pendingId: scheduleNotice.id })
     .from(match)
+    .leftJoin(scheduleNotice, eq(scheduleNotice.matchId, match.id))
     .where(
       and(
         eq(match.teamId, teamId),
         eq(match.status, "scheduled"),
         gt(match.startsAt, now),
         opts.matchIds ? inArray(match.id, opts.matchIds) : lte(match.startsAt, new Date(now.getTime() + s.askDaysAhead * DAY)),
+        // Only actively pending notices pause auto-asks; exhausted notices do not.
+        opts.skipPendingSchedule
+          ? or(isNull(scheduleNotice.id), gte(scheduleNotice.sendAttempts, MAX_SCHEDULE_NOTICE_ATTEMPTS))
+          : undefined,
       ),
     )
     .orderBy(asc(match.startsAt));
-  if (!matches.length) return { team: t, matches, targets: [] };
+  const matches = rows.map((r) => r.match);
+  const pendingMatchIds = new Set(rows.flatMap((r) => (r.pendingId ? [r.match.id] : [])));
+  if (!matches.length) return { team: t, matches, targets: [], pendingMatchIds };
 
   const matchIds = matches.map((m) => m.id);
   const [answered, requested, members] = await Promise.all([
@@ -531,7 +540,7 @@ async function openAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now
   const targets = members
     .map(({ person: p }) => ({ person: p, matches: matches.filter((m) => !skip.has(`${m.id}:${p.id}`)) }))
     .filter((x) => x.matches.length);
-  return { team: t, matches, targets };
+  return { team: t, matches, targets, pendingMatchIds };
 }
 
 /** Every scheduled event of the team's, for asking about the rest of the season. */
@@ -565,16 +574,33 @@ export async function askPlan(db: DB, teamId: string, opts: { matchIds?: string[
  * gets ONE message covering all their unasked matches. Players who already
  * answered a match aren't asked about it.
  */
-export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date; review?: string } = {}) {
+export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date; review?: string; skipPendingSchedule?: boolean } = {}) {
   const now = opts.now ?? new Date();
-  const { team: t, targets } = await openAsks(db, teamId, { ...opts, now });
+  const { team: t, targets, pendingMatchIds } = await openAsks(db, teamId, { ...opts, now });
   const report: SendReport = { outcomes: [], unreachable: [] };
   // A plan with nobody left to ask has no review key.
   if (opts.review !== undefined && opts.review !== (targets.length ? askReview(t, targets) : "")) {
     return { asked: 0, messages: 0, ...report, stale: true };
   }
-  const reachable = targets.filter((x) => canReach(t, x.person));
-  report.unreachable = targets.filter((x) => !canReach(t, x.person)).map((x) => x.person.name);
+  // When a captain asks directly while a schedule edit is still waiting, send
+  // that schedule notice first so players never hear stale details, and don't
+  // double-ask anyone the flushed reschedule/reopen notice just asked.
+  const flushedAlready = new Set<string>();
+  if (!opts.skipPendingSchedule) {
+    for (const matchId of pendingMatchIds) {
+      const flushed = await flushScheduleNotice(db, teamId, matchId, { now, markAsked: true });
+      if (flushed?.reAsked) {
+        for (const personId of flushed.toldPersonIds) flushedAlready.add(`${matchId}:${personId}`);
+      }
+    }
+  }
+  const remainingTargets = flushedAlready.size
+    ? targets
+        .map((x) => ({ person: x.person, matches: x.matches.filter((m) => !flushedAlready.has(`${m.id}:${x.person.id}`)) }))
+        .filter((x) => x.matches.length)
+    : targets;
+  const reachable = remainingTargets.filter((x) => canReach(t, x.person));
+  report.unreachable = remainingTargets.filter((x) => !canReach(t, x.person)).map((x) => x.person.name);
 
   const claimed = await claimAsks(db, reachable.flatMap((x) => x.matches.map((m) => ({ matchId: m.id, personId: x.person.id }))), now);
   const mine = new Set(claimed.map((c) => `${c.matchId}:${c.personId}`));
@@ -592,7 +618,7 @@ export async function askPlayers(db: DB, teamId: string, opts: { matchIds?: stri
 }
 
 /** askPlayers for the scheduler, which only counts what it sent. */
-export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date } = {}) {
+export async function sendAsks(db: DB, teamId: string, opts: { matchIds?: string[]; now?: Date; skipPendingSchedule?: boolean } = {}) {
   const { asked, messages } = await askPlayers(db, teamId, opts);
   return { asked, messages };
 }
@@ -678,12 +704,17 @@ export async function sendReminders(db: DB, teamId: string, now = new Date()) {
       availability,
       and(eq(availability.matchId, availabilityRequest.matchId), eq(availability.personId, availabilityRequest.personId)),
     )
+    .leftJoin(
+      scheduleNotice,
+      and(eq(scheduleNotice.matchId, match.id), lt(scheduleNotice.sendAttempts, MAX_SCHEDULE_NOTICE_ATTEMPTS)),
+    )
     .where(
       and(
         eq(match.teamId, teamId),
         eq(match.status, "scheduled"),
         gt(match.startsAt, now),
         isNull(availability.id),
+        isNull(scheduleNotice.id),
         eq(membership.active, true),
       ),
     )
@@ -799,16 +830,17 @@ export function inSendWindow(now: Date, timezone: string) {
  */
 export async function runScheduled(db: DB, now = new Date(), opts: { ignoreSendWindow?: boolean } = {}) {
   const teams = await db.select({ id: team.id, timezone: team.timezone, autoAsksSince: team.autoAsksSince }).from(team);
-  // Not held for daytime: these answer something a player just did, and are normally sent within minutes.
+  // Not held for daytime: these answer something a player or captain just did, and are normally sent within minutes.
   const { sent: spotAlerts } = await sendDueSpotAlerts(db, now);
-  const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0, spotAlerts };
+  const { sent: scheduleNotices } = await sendDueScheduleNotices(db, now);
+  const out = { teams: teams.length, outsideWindow: 0, asked: 0, askMessages: 0, reminders: 0, captainAlerts: 0, spotAlerts, scheduleNotices };
   for (const t of teams) {
     if (!opts.ignoreSendWindow && !inSendWindow(now, t.timezone)) {
       out.outsideWindow++;
       continue;
     }
     if (t.autoAsksSince) {
-      const a = await sendAsks(db, t.id, { now });
+      const a = await sendAsks(db, t.id, { now, skipPendingSchedule: true });
       const r = await sendReminders(db, t.id, now);
       out.asked += a.asked;
       out.askMessages += a.messages;
@@ -916,6 +948,30 @@ export async function handleInboundSms(db: DB, from: string, body: string, now =
     if (reply === "maybe") {
       await log("lineup-maybe");
       return "Please reply Y to confirm your spot or N if you can't make it.";
+    }
+    if (reply === "yes") {
+      const [pending] = await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id));
+      const [spot] = await db
+        .select({ confirmation: lineupSlot.confirmation })
+        .from(lineupSlot)
+        .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
+        .where(and(eq(lineup.matchId, m.id), eq(lineupSlot.personId, p.id)));
+      const pendingTimeChange =
+        pending &&
+        // A new start time resets confirmations, so this one is for the current time.
+        spot?.confirmation !== "confirmed" &&
+        // Players the change already reached can answer it.
+        (pending.owedPersonIds?.includes(p.id) ?? true) &&
+        (pending.lineupReset ||
+          pending.startsAt.getTime() !== m.startsAt.getTime() ||
+          (pending.status === "cancelled" && m.status === "scheduled"));
+      if (pendingTimeChange) {
+        await log("lineup-reschedule-pending");
+        const updated = `This match was just updated to ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}.`;
+        return gaveUpScheduleNotice(pending)
+          ? `${updated} Your Y wasn't recorded, so please tell your captain whether you can make it.`
+          : `${updated} A fresh confirmation message is on its way — reply Y once you get it to confirm for the new time.`;
+      }
     }
     const r = await setSlotConfirmation(db, m.id, p.id, reply === "yes" ? "confirmed" : "declined", "sms");
     await log(`lineup-${reply}`);
@@ -1048,13 +1104,23 @@ export async function nudgePlayers(
   const report: SendReport = { outcomes: [], unreachable: [] };
   if (!t || !m || m.startsAt <= now || m.status !== "scheduled") return { messages: 0, ...report };
   if (opts.reviewedStart !== undefined && opts.reviewedStart !== m.startsAt.toISOString()) return { messages: 0, ...report, stale: true };
+  // Flush any waiting schedule edit for this event first so players aren't
+  // nudged with stale details. If a reschedule/reopen notice just asked them,
+  // don't send a duplicate reminder in the same click.
+  const flushed = await flushScheduleNotice(db, teamId, m.id, { now, markAsked: true });
+  const flushedReAsked = new Set(flushed?.reAsked ? flushed.toldPersonIds : []);
   const answers = await db.select().from(availability).where(eq(availability.matchId, m.id));
   const asks = await db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, m.id));
   const targets: { person: Person; req?: (typeof asks)[number] }[] = [];
+  const flushedOutcomes: Outcome[] = [];
   for (const { person: p } of await activeMembers(db, teamId)) {
     if (opts.personIds && !opts.personIds.includes(p.id)) continue;
     const a = answers.find((x) => x.personId === p.id);
     if (a && !(opts.includeMaybe && a.response === "maybe")) continue;
+    if (flushedReAsked.has(p.id)) {
+      flushedOutcomes.push(flushed!.outcomesByPerson.get(p.id) ?? "sent");
+      continue;
+    }
     if (!canReach(t, p)) report.unreachable.push(p.name);
     else targets.push({ person: p, req: asks.find((x) => x.personId === p.id) });
   }
@@ -1082,7 +1148,7 @@ export async function nudgePlayers(
   const claimed = targets.filter((x) => mine.has(x.person.id));
 
   const sent = await sendQuestions(db, t, claimed.map((x) => ({ person: x.person, matches: [m], reminder: !!x.req })), now);
-  report.outcomes = sent.map((r) => r?.status ?? "failed");
+  report.outcomes = [...flushedOutcomes, ...sent.map((r) => r?.status ?? "failed")];
   // Where nothing went out, put the row back so the captain can try again.
   const failed = claimed.filter((_, i) => !sent[i]);
   for (const { req } of failed) {
@@ -1094,7 +1160,7 @@ export async function nudgePlayers(
   }
   const failedIds = new Set(failed.map((x) => x.person.id));
   await releaseAsks(db, first.filter((c) => failedIds.has(c.personId)).map((c) => c.id));
-  return { messages: sent.filter(Boolean).length, ...report };
+  return { messages: flushedOutcomes.length + sent.filter(Boolean).length, ...report };
 }
 
 /** nudgePlayers, returning only how many messages went out. */

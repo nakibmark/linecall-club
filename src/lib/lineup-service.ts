@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
+  availabilityRequest,
   lineResult,
   lineup,
   lineupDraft,
@@ -16,13 +17,21 @@ import {
 import { type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup, wantsLineupNews } from "./lineup";
 import { loadMatchContext, type MatchContext } from "./match-context";
 import { getFormat } from "./usta";
-import { issueTokens, responseUrl, settingsOf } from "./availability";
+import { issueTokens, responseUrl, settingsOf, claimAsks } from "./availability";
 import { NotOnTeamError } from "./guards";
 import { claimable } from "./messaging/claim";
-import { composeEmail } from "./messaging/email";
+import { answerButtons, composeEmail, type EmailBlock } from "./messaging/email";
+import { channelsFor, deliveryMode } from "./messaging/channels";
 import { appUrl, notifyAll, type Notice } from "./messaging/notify";
 import { hashToken } from "./tokens";
 import type { Outcome } from "./messaging/outcomes";
+import {
+  claimScheduleNoticeInTx,
+  deliverClaimedScheduleNotice,
+  describeScheduleChange,
+  takeFromScheduleNoticeInTx,
+  type ClaimedScheduleNotice,
+} from "./schedule";
 import { shortWhen, ymd } from "./time";
 
 export { loadMatchContext };
@@ -352,19 +361,61 @@ export async function publishLineup(
         .insert(lineupNotice)
         .values(Array.from(kinds, ([personId, kind]) => ({ lineupId: l.id, version: next, personId, kind })));
     }
+    // If a schedule edit is waiting to go out for this match, claim it now: the
+    // lineup messages carry it, so nobody gets two emails a second apart.
+    const schedule = await claimScheduleNoticeInTx(tx, current.team, current.match, { now });
     return {
       ok: true as const,
       version: next,
       revision: l.revision,
       warnings: issues.filter((i) => i.level === "warning"),
+      schedule,
+      recipients: new Set(kinds.keys()),
     };
   });
 
   if (!committed.ok) {
     return { ok: false as const, conflict: committed.conflict, errors: committed.errors, openings: committed.openings };
   }
-  const result = await sendLineupNotices(db, matchId, committed.version, "queued");
-  return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
+
+  const { schedule } = committed;
+  const carried = schedule?.recipients.filter((r) => committed.recipients.has(r.person.id)) ?? [];
+  // On a partly delivered notice, only players still owed it are told the change.
+  const owed = schedule?.notice.owedPersonIds ? new Set(schedule.recipients.map((r) => r.person.id)) : null;
+  const news = scheduleNews(schedule, (id) => !owed || owed.has(id));
+  const progress = newProgress();
+  let result: { notified: number; outcomes: Outcome[] } | undefined;
+  let lineupError: unknown;
+  try {
+    result = await sendLineupNotices(db, matchId, committed.version, "queued", { news, progress, now });
+  } catch (error) {
+    lineupError = error;
+  }
+
+  let scheduleOutcomes: Outcome[] = [];
+  let scheduleFailed = false;
+  if (schedule) {
+    const rest = { ...schedule, recipients: schedule.recipients.filter((r) => !committed.recipients.has(r.person.id)) };
+    try {
+      const sched = await deliverClaimedScheduleNotice(db, rest, now, unreached(schedule.team, carried, progress));
+      scheduleOutcomes = sched.outcomes;
+      scheduleFailed = sched.failed;
+      if (sched.failed) console.error("Couldn't deliver every schedule change after lineup publish", matchId, sched.outcomes);
+    } catch (error) {
+      scheduleFailed = true;
+      console.error("Couldn't send remaining schedule notices after lineup publish", matchId, error);
+    }
+  }
+
+  if (lineupError) throw lineupError;
+  return {
+    ok: true as const,
+    version: committed.version,
+    revision: committed.revision,
+    ...result!,
+    warnings: committed.warnings,
+    ...(schedule ? { scheduleOutcomes, scheduleFailed } : {}),
+  };
 }
 
 /** Notice outcomes for the lineup's current published version, if this team has such a match. */
@@ -395,10 +446,73 @@ export async function lineupDrafts(db: DB, teamId: string, matchId: string) {
 export async function retryLineupNotices(db: DB, teamId: string, matchId: string, version: number, now = new Date()) {
   const [m] = await db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId)));
   if (!m || m.kind !== "match" || m.startsAt <= now || m.status !== "scheduled") return null;
-  return sendLineupNotices(db, matchId, version, "retry");
+  const progress = newProgress();
+  let schedule: ClaimedScheduleNotice | null = null;
+  const settle = async () => {
+    if (!schedule) return;
+    await deliverClaimedScheduleNotice(db, { ...schedule, recipients: [] }, now, unreached(schedule.team, schedule.recipients, progress));
+  };
+  try {
+    return await sendLineupNotices(db, matchId, version, "retry", {
+      progress,
+      now,
+      // Under the same lock as the claim, so the resend and the automatic retry
+      // of a waiting schedule notice can't both tell the same player.
+      take: async (tx, t, current, personIds) => {
+        schedule = await takeFromScheduleNoticeInTx(tx, t, current, personIds, now);
+        // As when publishing: everyone hears the change while nobody has, and
+        // after that only those still owed it.
+        const owed = schedule?.notice.owedPersonIds ? new Set(schedule.recipients.map((r) => r.person.id)) : null;
+        return scheduleNews(schedule, (id) => !owed || owed.has(id));
+      },
+    });
+  } finally {
+    await settle();
+  }
 }
 
-async function sendLineupNotices(db: DB, matchId: string, version: number, mode: "queued" | "retry") {
+type ScheduleNote = NonNullable<ReturnType<typeof describeScheduleChange>>;
+/** The schedule change the lineup messages pass on, for each player who is to hear it. */
+type ScheduleNews = (personId: string) => ScheduleNote | null;
+
+function scheduleNews(schedule: ClaimedScheduleNotice | null, includes: (personId: string) => boolean): ScheduleNews {
+  const note = schedule && describeScheduleChange(schedule.told, schedule.after, schedule.analysis, schedule.team.timezone, schedule.notice.partlyTold);
+  return (id) => (note && includes(id) ? note : null);
+}
+
+/** How far a round of lineup messages got, readable even if it threw. */
+const newProgress = () => ({ started: false, done: false, reached: new Set<string>() });
+type Progress = ReturnType<typeof newProgress>;
+
+/**
+ * Of the players the lineup messages were to tell about a schedule change, the
+ * ones still owed it: everyone if nothing was attempted, otherwise those every
+ * channel refused. After an error once sending has started, nobody.
+ */
+function unreached(t: Team, carried: ClaimedScheduleNotice["recipients"], { started, done, reached }: Progress) {
+  const owed = !started ? carried : done ? carried.filter((r) => !reached.has(r.person.id)) : [];
+  return {
+    alsoOwed: owed.filter((r) => channelsFor(r.person, deliveryMode(r.person.demo || t.demo)).length).map((r) => r.person.id),
+    toldElsewhere: started && (!done || reached.size > 0),
+  };
+}
+
+const ANSWER_TEXT = { yes: "Yes", maybe: "If needed", no: "No" } as const;
+
+async function sendLineupNotices(
+  db: DB,
+  matchId: string,
+  version: number,
+  mode: "queued" | "retry",
+  opts: {
+    progress: Progress;
+    now: Date;
+    news?: ScheduleNews;
+    /** Takes the claimed players out of a waiting schedule notice, under the match lock. */
+    take?: (tx: Tx, t: Team, m: Match, personIds: Set<string>) => Promise<ScheduleNews>;
+  },
+) {
+  const { progress, now } = opts;
   const ctx = await loadMatchContext(db, matchId);
   const none = { notified: 0, outcomes: [] as Outcome[] };
   if (!ctx?.lineup?.publishedAt || ctx.lineup.version !== version) return none;
@@ -427,14 +541,28 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
   const { candidates, slotRows, slots } = ctx;
   // Only one request can claim this version and recipient. A timeout
   // after the claim needs reconciliation, never an automatic resend.
-  const claims = await db.update(lineupNotice).set({ status: "sending", updatedAt: new Date() })
-    .where(and(
-      claimable(db, lineupNotice, pending.map((n) => and(eq(lineupNotice.id, n.id), eq(lineupNotice.status, n.status)))),
-      eq(lineupNotice.version, db.select({ version: lineup.version }).from(lineup).where(eq(lineup.id, l.id))),
-    ))
-    .returning({ id: lineupNotice.id });
-  const mine = new Set(claims.map((c) => c.id));
-  const claimed = pending.filter((n) => mine.has(n.id));
+  // With a schedule change to take over, the claim and the take happen together
+  // under the match lock, as they do when publishing.
+  const claim = async (tx: DB | Tx) => {
+    const claims = await tx.update(lineupNotice).set({ status: "sending", updatedAt: new Date() })
+      .where(and(
+        claimable(db, lineupNotice, pending.map((n) => and(eq(lineupNotice.id, n.id), eq(lineupNotice.status, n.status)))),
+        eq(lineupNotice.version, db.select({ version: lineup.version }).from(lineup).where(eq(lineup.id, l.id))),
+      ))
+      .returning({ id: lineupNotice.id });
+    const mine = new Set(claims.map((c) => c.id));
+    return pending.filter((n) => mine.has(n.id));
+  };
+  const { take } = opts;
+  let news: ScheduleNews = opts.news ?? (() => null);
+  const claimed = take
+    ? await db.transaction(async (tx) => {
+        const [current] = await tx.select().from(match).where(eq(match.id, matchId)).for("update");
+        const mine = await claim(tx);
+        if (mine.length) news = await take(tx, t, current, new Set(mine.map((n) => n.personId)));
+        return mine;
+      })
+    : await claim(db);
 
   // Leave out notices that no longer apply: the player left the team, an
   // assignment they already know about or have given up, or a lineup without
@@ -446,49 +574,74 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
     if (notice.kind === "info" && !candidates.some((c) => c.personId === p.id && wantsLineupNews(c))) return [];
     return [{ notice, p, row }];
   });
-  const assigned = current.filter((c) => c.row);
-  const links = await issueTokens(db, assigned.map(({ p }) => ({
-    kind: "lineup",
-    personId: p.id,
-    teamId: t.id,
-    matchId: m.id,
-    expiresAt: new Date(m.startsAt.getTime() + 2 * 86400_000),
-  })));
-  const urlOf = new Map(assigned.map(({ notice }, i) => [notice.id, responseUrl(links[i])]));
-
+  const tokenNeeds = current.filter((c) => c.row || news(c.p.id)?.asksAvailability);
+  const expiresAt = new Date(Math.max(m.startsAt.getTime(), now.getTime()) + 2 * 86400_000);
+  const links = await issueTokens(db, tokenNeeds.map(({ p, row }) =>
+    row
+      ? { kind: "lineup", personId: p.id, teamId: t.id, matchId: m.id, expiresAt }
+      : { kind: "availability", personId: p.id, teamId: t.id, expiresAt },
+  ));
+  const urlOf = new Map(tokenNeeds.map(({ notice }, i) => [notice.id, responseUrl(links[i])]));
   function compose({ notice, p, row }: (typeof current)[number]): Notice {
+    const url = urlOf.get(notice.id);
+    const note = news(p.id);
+    const noteIntro = note?.intro;
+    /** The text's own news, after the schedule change when there is one. */
+    const lead = (text: string) => (note ? `${note.smsIntro} ${text[0].toUpperCase()}${text.slice(1)}` : text);
     if (!row) {
+      const c = candidates.find((candidate) => candidate.personId === p.id);
+      const answerBlocks: EmailBlock[] =
+        note?.asksAvailability && url
+          ? [
+              c?.answer
+                ? `Your current answer is ${ANSWER_TEXT[c.answer]}, and you can change it here:`
+                : "Can you play?",
+              { buttons: answerButtons(url, m.id) },
+            ]
+          : [];
+      const availContext = note?.asksAvailability ? { type: "availability" as const, matchIds: [m.id] } : undefined;
       if (notice.kind === "removal") {
+        const smsTail = note?.asksAvailability && url ? ` Reply Y, N or M${note.newTime ? " for the new time" : ""}, or tap ${url}` : "";
         return { person: p, msg: {
           kind: "lineup",
-          sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!`,
+          context: availContext,
+          sms: `Line Call Club (${t.name}): ${lead(`lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!`)}${smsTail}`,
           subject: `Lineup change: ${when} vs ${m.opponent}`,
-          ...composeEmail([`The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!`, fullLineup]),
+          ...composeEmail([
+            ...(noteIntro ? [noteIntro] : []),
+            `The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!`,
+            ...answerBlocks,
+            fullLineup,
+          ]),
         } };
       }
-      const c = candidates.find(candidate => candidate.personId === p.id)!;
       // Information only, so prefer email to save texts.
+      const subNote = c?.answer === "yes" || c?.answer === "maybe" ? ", but you may be asked to sub" : "";
+      const smsTail = note?.asksAvailability && url ? ` Reply Y, N or M${note.newTime ? " for the new time" : ""}, or tap ${url}` : ` ${appUrl()}`;
       return { person: { ...p, channel: p.email ? "email" : p.channel }, msg: {
         kind: "lineup",
-        sms: `Line Call Club (${t.name}): lineup for ${when} vs ${m.opponent} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}. ${appUrl()}`,
+        context: availContext,
+        sms: `Line Call Club (${t.name}): ${lead(`lineup for ${when} vs ${m.opponent} is out. You're not playing this one${subNote}.`)}${smsTail}`,
         subject: `Lineup: ${when} vs ${m.opponent}`,
         ...composeEmail([
-          `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}.`,
+          ...(noteIntro ? [noteIntro] : []),
+          `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${subNote}.`,
+          ...answerBlocks,
           fullLineup,
         ]),
       } };
     }
     const partnerId = row.line.startsWith("D") ? slots[`${row.line}-${row.position === 1 ? 2 : 1}`] : undefined;
     const partner = partnerId ? ` with ${nameOf(partnerId)}` : "";
-    const url = urlOf.get(notice.id);
     if (row.confirmation === "confirmed") {
       // Moved after confirming: they're still playing, just on another line.
       return { person: p, msg: {
         kind: "lineup",
         context: { type: "lineup", matchIds: [m.id] },
-        sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're now playing ${row.line}${partner}${where}. You're still confirmed. Reply N if you can't make it, or tap ${url}`,
+        sms: `Line Call Club (${t.name}): ${lead(`lineup change for ${when} vs ${m.opponent}. You're now playing ${row.line}${partner}${where}. You're still confirmed.`)} Reply N if you can't make it, or tap ${url}`,
         subject: `Lineup change: you're now playing ${row.line}`,
         ...composeEmail([
+          ...(noteIntro ? [noteIntro] : []),
           `Lineup change for ${when} vs ${m.opponent}: you're now playing ${row.line}${partner}${where}. You're still confirmed.`,
           { buttons: [{ label: "Can't make it after all", href: `${url}?a=no` }] },
           fullLineup,
@@ -498,9 +651,10 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
     return { person: p, msg: {
       kind: "lineup",
       context: { type: "lineup", matchIds: [m.id] },
-      sms: `Line Call Club (${t.name}): you're playing ${row.line}${partner}, ${when} vs ${m.opponent}${where}.${fee} Reply Y to confirm or N if you can't make it, or tap ${url}`,
+      sms: `Line Call Club (${t.name}): ${lead(`you're playing ${row.line}${partner}, ${when} vs ${m.opponent}${where}.`)}${fee} Reply Y to confirm or N if you can't make it, or tap ${url}`,
       subject: `You're playing ${row.line}: ${when} vs ${m.opponent}`,
       ...composeEmail([
+        ...(noteIntro ? [noteIntro] : []),
         `You're playing ${row.line}${partner} on ${when} vs ${m.opponent}${where}.${fee}`,
         { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
         fullLineup,
@@ -508,7 +662,10 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
     } };
   }
 
-  const sent = await notifyAll(db, t.id, current.map(compose));
+  const notices = current.map(compose);
+  progress.started = true;
+  const sent = await notifyAll(db, t.id, notices);
+  for (const [i, { p }] of current.entries()) if (sent[i]) progress.reached.add(p.id);
   const statusOf = new Map<string, Outcome>(current.map(({ notice }, i) => [notice.id, sent[i]?.status ?? "failed"]));
   const results = claimed.map((notice) => ({ notice, status: statusOf.get(notice.id) ?? ("skipped" as const) }));
   const accepted = (status: Outcome) => status === "sent" || status === "outbox";
@@ -523,6 +680,20 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
       if (told.length) await tx.update(lineupSlot).set({ notifiedVersion: version }).where(inArray(lineupSlot.id, told));
     });
   }
+  // Players these messages told about a reschedule or reopen start their ask and
+  // reminder clocks over, and those sitting out who haven't answered are asked here.
+  const asked = current.filter(({ p }, i) => sent[i] && news(p.id)?.asksAvailability);
+  if (asked.length) {
+    const moved = asked.filter(({ p }) => news(p.id)?.newTime).map(({ p }) => p.id);
+    if (moved.length) {
+      await db.delete(availabilityRequest).where(and(eq(availabilityRequest.matchId, m.id), inArray(availabilityRequest.personId, moved)));
+    }
+    if (m.startsAt > now && m.startsAt.getTime() <= now.getTime() + s.askDaysAhead * 86400_000) {
+      const unanswered = new Set(candidates.flatMap((c) => (c.answer === null ? [c.personId] : [])));
+      await claimAsks(db, asked.flatMap(({ row, p }) => (!row && unanswered.has(p.id) ? [{ matchId: m.id, personId: p.id }] : [])), now);
+    }
+  }
+  progress.done = true;
   return { notified: results.filter((r) => accepted(r.status) && r.notice.kind !== "info").length, outcomes: results.map((r) => r.status) };
 }
 

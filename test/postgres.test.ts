@@ -1,21 +1,27 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setClock, wait } from "./captain-alerts";
 import type { DB } from "@/db";
 import { createPostgresDb, openTogether } from "@/db/postgres";
-import { broadcast, broadcastRecipient, delivery, membership, person, responseToken, spotAlert } from "@/db/schema";
+import { broadcast, broadcastRecipient, delivery, lineup, lineupNotice, lineupSlot, membership, person, responseToken, scheduleNotice, spotAlert } from "@/db/schema";
 import { seedNct } from "@/db/seed-data";
 import { linkAuthUser } from "@/lib/auth-link";
-import { recordResponse } from "@/lib/availability";
+import { recordResponse, sendAsks } from "@/lib/availability";
 import { answerBroadcast, sendDueBroadcasts } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
-import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
+import { loadMatchContext, publishLineup, retryLineupNotices } from "@/lib/lineup-service";
 import { saveMember } from "@/lib/people";
-import { deleteEvent, EVENT_HAS_HISTORY } from "@/lib/schedule";
+import {
+  deleteEvent,
+  EVENT_HAS_HISTORY,
+  SCHEDULE_NOTICE_QUIET_MS,
+  sendDueScheduleNotices,
+  updateEvent,
+} from "@/lib/schedule";
 import { CAPTAIN_ALERT_WAIT_MS, noteSpotChange, sendDueSpotAlerts } from "@/lib/spot-alerts";
 import { ymd } from "@/lib/time";
 import { hashToken } from "@/lib/tokens";
@@ -70,6 +76,9 @@ describe.skipIf(!server)("Postgres through pg", () => {
     const { rows } = await db.execute(sql`select 1 from pg_stat_activity where datname = ${name} and wait_event_type = 'Lock'`);
     expect(rows).toHaveLength(1);
   });
+
+  /** To tell new messages apart: Postgres doesn't keep rows in the order they went in. */
+  const deliveryIds = async () => new Set((await db.select({ id: delivery.id }).from(delivery)).map((d) => d.id));
 
   it("opens a page's connections together, unless some are already open and free", async () => {
     const pool = createPostgresDb(server!, { max: 3 }).$client;
@@ -233,6 +242,103 @@ describe.skipIf(!server)("Postgres through pg", () => {
     expect(new Set(sent.map((d) => d.subject)).size).toBe(titles.length);
     expect(new Set(each).size).toBe(each.length);
     expect(await db.select().from(broadcast).where(eq(broadcast.status, "sent"))).toHaveLength(titles.length);
+    expect(warnings).toEqual([]);
+  });
+
+  it("sends each due schedule notice once when dispatch runs overlap", async () => {
+    const m = seed.matches[4];
+    const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    const activeCount = (
+      await db
+        .select({ id: membership.personId })
+        .from(membership)
+        .where(and(eq(membership.teamId, seed.team.id), eq(membership.active, true)))
+    ).length;
+    await sendAsks(app, seed.team.id, { matchIds: [m.id], now: new Date(t0.getTime() - 3600_000) });
+    const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+    await updateEvent(
+      app,
+      seed.team.id,
+      m.id,
+      { kind, stage, title, opponent, homeAway, venue: "Postgres Club", notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status },
+      { now: t0 },
+    );
+    const dueAt = new Date(t0.getTime() + SCHEDULE_NOTICE_QUIET_MS);
+    const earlier = await deliveryIds();
+    const runs = await Promise.all([1, 2, 3].map(() => sendDueScheduleNotices(app, dueAt)));
+    expect(runs.map((r) => r.sent).sort()).toEqual([0, 0, 1]);
+    expect(runs.every((r) => r.failed === 0)).toBe(true);
+    const sent = (await db.select().from(delivery).where(eq(delivery.kind, "other"))).filter((d) => !earlier.has(d.id));
+    expect(sent).toHaveLength(activeCount);
+    expect(new Set(sent.map((d) => d.personId)).size).toBe(activeCount);
+    expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("tells each player a waiting change once when lineup resends and dispatch overlap", async () => {
+    const m = seed.matches[5];
+    const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    for (const p of seed.players) await recordResponse(app, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const ctx = (await loadMatchContext(app, m.id))!;
+    const slots = suggestLineup({ format: ctx.format, teamLevel: 3, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates });
+    expect((await publishLineup(app, m.id, slots, t0)).ok).toBe(true);
+    // As if the provider had refused every lineup message.
+    const [published] = await db.select().from(lineup).where(eq(lineup.matchId, m.id));
+    await db.update(lineupNotice).set({ status: "failed" }).where(eq(lineupNotice.lineupId, published.id));
+    await db.update(lineupSlot).set({ notifiedVersion: null }).where(eq(lineupSlot.lineupId, published.id));
+    const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+    await updateEvent(
+      app,
+      seed.team.id,
+      m.id,
+      { kind, stage, title, opponent, homeAway, venue: "Overlap Club", notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status },
+      { now: t0 },
+    );
+    const dueAt = new Date(t0.getTime() + SCHEDULE_NOTICE_QUIET_MS);
+    const earlier = await deliveryIds();
+    await Promise.all([
+      retryLineupNotices(app, seed.team.id, m.id, published.version, dueAt),
+      sendDueScheduleNotices(app, dueAt),
+      retryLineupNotices(app, seed.team.id, m.id, published.version, dueAt),
+    ]);
+    const told = (await db.select().from(delivery)).filter((d) => !earlier.has(d.id) && d.body.includes("Location is now Overlap Club")).map((d) => d.personId);
+    expect(told.length).toBeGreaterThanOrEqual(seed.players.length);
+    expect(new Set(told).size).toBe(told.length);
+    expect(await db.select().from(scheduleNotice).where(eq(scheduleNotice.matchId, m.id))).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("keeps a lineup resend from carrying a change while a dispatch is claiming it", async () => {
+    const m = seed.matches[2];
+    const t0 = new Date(m.startsAt.getTime() - 5 * 86400_000);
+    for (const p of seed.players) await recordResponse(app, { matchId: m.id, personId: p.id, response: "yes", source: "web" });
+    const ctx = (await loadMatchContext(app, m.id))!;
+    const slots = suggestLineup({ format: ctx.format, teamLevel: 3, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates });
+    expect((await publishLineup(app, m.id, slots, t0)).ok).toBe(true);
+    const [published] = await db.select().from(lineup).where(eq(lineup.matchId, m.id));
+    await db.update(lineupNotice).set({ status: "failed" }).where(eq(lineupNotice.lineupId, published.id));
+    await db.update(lineupSlot).set({ notifiedVersion: null }).where(eq(lineupSlot.lineupId, published.id));
+    const { kind, stage, title, opponent, homeAway, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status } = m;
+    await updateEvent(
+      app,
+      seed.team.id,
+      m.id,
+      { kind, stage, title, opponent, homeAway, venue: "Claimed Club", notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status },
+      { now: t0 },
+    );
+    const earlier = await deliveryIds();
+    let resend: ReturnType<typeof retryLineupNotices> | undefined;
+    // A dispatch's claim: it holds the match while it takes the notice.
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select 1 from match where id = ${m.id} for update`);
+      await tx.delete(scheduleNotice).where(eq(scheduleNotice.matchId, m.id));
+      resend = retryLineupNotices(app, seed.team.id, m.id, published.version, t0);
+      await someoneWaits();
+    });
+    await resend;
+    const sent = (await db.select().from(delivery)).filter((d) => !earlier.has(d.id));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((d) => d.body.includes("Location is now"))).toEqual([]);
     expect(warnings).toEqual([]);
   });
 

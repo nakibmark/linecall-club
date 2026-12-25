@@ -36,7 +36,7 @@ export function EventEditForm({ teamId, matchId, timezone, version, status, defa
           <option value="cancelled">Cancelled</option>
         </SavedSelect>
       </div>
-      <p className="muted">Changing the time or location, or cancelling an upcoming event, notifies affected players</p>
+      <p className="muted">Quick edits to time or location combine into one message, while cancellations and changes within a day go out right away</p>
       <SaveOrChoose version={version} saved={{ ...savedEventFields(defaults, timezone), status }} onUseTheirs={() => setStartOver((n) => n + 1)} />
     </ActionForm>
   );

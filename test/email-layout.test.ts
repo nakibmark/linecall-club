@@ -11,7 +11,7 @@ import { choiceFor, saveBroadcast } from "@/lib/broadcast";
 import { suggestLineup } from "@/lib/lineup";
 import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
 import { composeEmail, withFooter } from "@/lib/messaging/email";
-import { updateEvent } from "@/lib/schedule";
+import { SCHEDULE_NOTICE_QUIET_MS, sendDueScheduleNotices, updateEvent } from "@/lib/schedule";
 import { ymd } from "@/lib/time";
 
 const HOUR = 3600_000;
@@ -125,9 +125,12 @@ describe("team emails", () => {
     return suggestLineup({ format: ctx.format, teamLevel: 3, matchDate: ymd(m.startsAt, ctx.team.timezone), candidates: ctx.candidates });
   }
   const emailOf = (id: string | undefined) => a.players.find((p) => p.id === id)!.email!;
-  const update = (changes: Partial<Parameters<typeof updateEvent>[3]>) => {
+  const update = async (changes: Partial<Parameters<typeof updateEvent>[3]>) => {
     const { kind, stage, title, opponent, homeAway, venue, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt } = m;
-    return updateEvent(db, a.team.id, m.id, { kind, stage, title, opponent, homeAway, venue, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status: "scheduled", ...changes }, { now: asking() });
+    const at = asking();
+    const res = await updateEvent(db, a.team.id, m.id, { kind, stage, title, opponent, homeAway, venue, notes, priceCents, priceNote, capacity, leader, startsAt, endsAt, status: "scheduled", ...changes }, { now: at });
+    await sendDueScheduleNotices(db, new Date(at.getTime() + SCHEDULE_NOTICE_QUIET_MS));
+    return res;
   };
 
   it("have buttons for requests and reminders", async () => {
@@ -185,8 +188,9 @@ describe("team emails", () => {
       [maybe, "Your current answer is If needed, and you can change it here:"],
       [no, "Your current answer is No, and you can change it here:"],
     ] as const;
-    // Someone who never answered isn't told it's back on. They're asked again as usual.
-    for (const [sent, told] of [[moved, [...answered, [silent, "Can you play?"] as const]], [reopened, answered]] as const) {
+    // Cancelling keeps availability_request rows, so someone who never answered is also told when it reopens.
+    const everyone = [...answered, [silent, "Can you play?"] as const];
+    for (const [sent, told] of [[moved, everyone], [reopened, everyone]] as const) {
       for (const [p, said] of told) {
         const e = sent.find((x) => x.to === p.email)!;
         expect(fills(e)).toEqual(ANSWERS);

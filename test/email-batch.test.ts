@@ -12,7 +12,7 @@ import { suggestLineup } from "@/lib/lineup";
 import { claimable } from "@/lib/messaging/claim";
 import { notifyAll, type Notice } from "@/lib/messaging/notify";
 import { sendEmailBatch } from "@/lib/messaging/providers";
-import { updateEvent } from "@/lib/schedule";
+import { SCHEDULE_NOTICE_QUIET_MS, sendDueScheduleNotices, updateEvent } from "@/lib/schedule";
 import { ymd } from "@/lib/time";
 import { hashToken } from "@/lib/tokens";
 
@@ -121,7 +121,12 @@ describe("one request for the whole team", () => {
     expect(await requests(() => publishLineup(db, m.id, slots, asking()))).toEqual(once);
     const { kind, stage, title, opponent, homeAway, venue, notes, priceCents, priceNote, capacity, leader, endsAt } = m;
     const event = { kind, stage, title, opponent, homeAway, venue, notes, priceCents, priceNote, capacity, leader, endsAt, status: "scheduled" as const };
-    expect(await requests(() => updateEvent(db, a.team.id, m.id, { ...event, startsAt: new Date(m.startsAt.getTime() - HOUR) }, { now: asking() }))).toEqual(once);
+    expect(
+      await requests(async () => {
+        await updateEvent(db, a.team.id, m.id, { ...event, startsAt: new Date(m.startsAt.getTime() - HOUR) }, { now: asking() });
+        await sendDueScheduleNotices(db, new Date(asking().getTime() + SCHEDULE_NOTICE_QUIET_MS));
+      }),
+    ).toEqual(once);
   });
 
   it("splits more than 100 emails", async () => {

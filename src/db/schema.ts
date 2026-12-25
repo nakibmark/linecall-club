@@ -414,6 +414,70 @@ export const spotAlert = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * A schedule edit waiting a few minutes to combine with quick follow-up edits
+ * before notifying players. Holds the event's fields as players were last told,
+ * so the message describes the net change (or nothing if edited back).
+ */
+export const scheduleNotice = pgTable(
+  "schedule_notice",
+  {
+    id: id(),
+    teamId: uuid("team_id").notNull(),
+    matchId: uuid("match_id").notNull(),
+    /** Snapshot of every field classifyScheduleChange and sendScheduleNotices read. */
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }),
+    venue: text("venue"),
+    homeAway: text("home_away", { enum: ["home", "away"] }).notNull(),
+    kind: text("kind", { enum: EVENT_KINDS }).notNull(),
+    title: text("title"),
+    opponent: text("opponent").notNull().default(""),
+    status: text("status", { enum: ["scheduled", "played", "cancelled"] }).notNull(),
+    /** First edit since players were last told, and the most recent one. */
+    firstChangedAt: timestamp("first_changed_at", { withTimezone: true }).notNull(),
+    lastChangedAt: timestamp("last_changed_at", { withTimezone: true }).notNull(),
+    /** When the notice is due to go out (4 min after last edit, capped at 10 min from first). */
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    /** Times sending when due has failed, and when to try again (see sendDueScheduleNotices). */
+    sendAttempts: integer("send_attempts").notNull().default(0),
+    retryAfter: timestamp("retry_after", { withTimezone: true }),
+    /**
+     * True once an edit in this batch revoked active lineup links or reset
+     * confirmations on a published lineup, so reverting the time still sends
+     * slotted players a fresh confirmation link instead of leaving them stranded.
+     */
+    lineupReset: boolean("lineup_reset").notNull().default(false),
+    /**
+     * Who is still owed this notice. Null means everyone the change affects;
+     * otherwise others have already been told, and only these players haven't.
+     */
+    owedPersonIds: uuid("owed_person_ids").array(),
+    /**
+     * Some players have heard something newer than the snapshot above, which
+     * stays the oldest state anyone still has. An undone change is then still sent.
+     */
+    partlyTold: boolean("partly_told").notNull().default(false),
+  },
+  (t) => [
+    unique("schedule_notice_match").on(t.matchId),
+    foreignKey({ columns: [t.matchId, t.teamId], foreignColumns: [match.id, match.teamId] }).onDelete("cascade"),
+    index("schedule_notice_team").on(t.teamId),
+    // What's due is looked up every minute (scripts/supabase-cron.sql).
+    index("schedule_notice_due").on(sql`coalesce(${t.retryAfter}, ${t.dueAt})`).where(sql`${t.sendAttempts} < 8`),
+    check("schedule_notice_kind_valid", sql`${t.kind} in ('match', 'practice', 'clinic', 'social')`),
+    check("schedule_notice_home_away_valid", sql`${t.homeAway} in ('home', 'away')`),
+    check("schedule_notice_status_valid", sql`${t.status} in ('scheduled', 'played', 'cancelled')`),
+    check("schedule_notice_ends_after_start", sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
+    check("schedule_notice_changed_order", sql`${t.lastChangedAt} >= ${t.firstChangedAt}`),
+    check("schedule_notice_due_order", sql`${t.dueAt} >= ${t.firstChangedAt}`),
+    check("schedule_notice_send_attempts_valid", sql`${t.sendAttempts} >= 0`),
+    check("schedule_notice_retry_has_attempts", sql`${t.retryAfter} is null or ${t.sendAttempts} > 0`),
+    check("schedule_notice_owed_not_empty", sql`${t.owedPersonIds} is null or cardinality(${t.owedPersonIds}) > 0`),
+    check("schedule_notice_owed_is_partly_told", sql`${t.owedPersonIds} is null or ${t.partlyTold}`),
+  ],
+).enableRLS();
+
 /** Result of one line of a played match. */
 export const lineResult = pgTable(
   "line_result",
@@ -635,3 +699,4 @@ export type LineResult = typeof lineResult.$inferSelect;
 export type LineupDraft = typeof lineupDraft.$inferSelect;
 export type Broadcast = typeof broadcast.$inferSelect;
 export type BroadcastRecipient = typeof broadcastRecipient.$inferSelect;
+export type ScheduleNotice = typeof scheduleNotice.$inferSelect;
