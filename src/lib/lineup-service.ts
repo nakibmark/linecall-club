@@ -19,6 +19,7 @@ import { getFormat } from "./usta";
 import { issueTokens, responseUrl, settingsOf } from "./availability";
 import { NotOnTeamError } from "./guards";
 import { claimable } from "./messaging/claim";
+import { composeEmail } from "./messaging/email";
 import { appUrl, notifyAll, type Notice } from "./messaging/notify";
 import { hashToken } from "./tokens";
 import type { Outcome } from "./messaging/outcomes";
@@ -420,7 +421,7 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
   const when = shortWhen(m.startsAt, t.timezone);
   const where = m.venue ? ` @ ${m.venue}` : m.homeAway === "home" ? " (home)" : " (away)";
   const fee = s.matchFee ? ` Match fee $${s.matchFee}.` : "";
-  const summary = lineupSummary(ctx.format.lines.map((l) => l.key), ctx.slots, nameOf);
+  const fullLineup = { heading: "Full lineup", rows: lineupRows(ctx.format.lines.map((l) => l.key), ctx.slots, nameOf) };
 
   const { candidates, slotRows, slots } = ctx;
   // Only one request can claim this version and recipient. A timeout
@@ -459,7 +460,7 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
           kind: "lineup",
           sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're not in the lineup now. Thanks for being available!`,
           subject: `Lineup change: ${when} vs ${m.opponent}`,
-          email: `The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!\n\n${summary}\n`,
+          ...composeEmail([`The lineup for ${when} vs ${m.opponent} changed and you're no longer in it. Thanks for being available!`, fullLineup]),
         } };
       }
       const c = candidates.find(candidate => candidate.personId === p.id)!;
@@ -468,7 +469,10 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
         kind: "lineup",
         sms: `Line Call Club (${t.name}): lineup for ${when} vs ${m.opponent} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}. ${appUrl()}`,
         subject: `Lineup: ${when} vs ${m.opponent}`,
-        email: `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}.\n\n${summary}\n`,
+        ...composeEmail([
+          `The lineup for ${when} vs ${m.opponent}${where} is out. You're not playing this one${c.answer === "yes" || c.answer === "maybe" ? ", but you may be asked to sub" : ""}.`,
+          fullLineup,
+        ]),
       } };
     }
     const partnerId = row.line.startsWith("D") ? slots[`${row.line}-${row.position === 1 ? 2 : 1}`] : undefined;
@@ -481,7 +485,11 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
         context: { type: "lineup", matchIds: [m.id] },
         sms: `Line Call Club (${t.name}): lineup change for ${when} vs ${m.opponent}. You're now playing ${row.line}${partner}${where}. You're still confirmed. Reply N if you can't make it, or tap ${url}`,
         subject: `Lineup change: you're now playing ${row.line}`,
-        email: `Lineup change for ${when} vs ${m.opponent}: you're now playing ${row.line}${partner}${where}. You're still confirmed.\n\nCan't make it after all: ${url}?a=no\n\nFull lineup:\n${summary}\n`,
+        ...composeEmail([
+          `Lineup change for ${when} vs ${m.opponent}: you're now playing ${row.line}${partner}${where}. You're still confirmed.`,
+          { buttons: [{ label: "Can't make it after all", href: `${url}?a=no` }] },
+          fullLineup,
+        ]),
       } };
     }
     return { person: p, msg: {
@@ -489,7 +497,11 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
       context: { type: "lineup", matchIds: [m.id] },
       sms: `Line Call Club (${t.name}): you're playing ${row.line}${partner}, ${when} vs ${m.opponent}${where}.${fee} Reply Y to confirm or N if you can't make it, or tap ${url}`,
       subject: `You're playing ${row.line}: ${when} vs ${m.opponent}`,
-      email: `You're playing ${row.line}${partner} on ${when} vs ${m.opponent}${where}.${fee}\n\nConfirm: ${url}?a=yes\nCan't make it: ${url}?a=no\n\nFull lineup:\n${summary}\n`,
+      ...composeEmail([
+        `You're playing ${row.line}${partner} on ${when} vs ${m.opponent}${where}.${fee}`,
+        { buttons: [{ label: "Confirm", href: `${url}?a=yes`, primary: true }, { label: "Can't make it", href: `${url}?a=no` }] },
+        fullLineup,
+      ]),
     } };
   }
 
@@ -511,14 +523,11 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
   return { notified: results.filter((r) => accepted(r.status) && r.notice.kind !== "info").length, outcomes: results.map((r) => r.status) };
 }
 
-export function lineupSummary(lines: string[], slots: Slots, nameOf: (id?: string) => string) {
-  return lines
-    .map((l) =>
-      l.startsWith("S")
-        ? `${l}: ${nameOf(slots[`${l}-1`])}`
-        : `${l}: ${nameOf(slots[`${l}-1`])} / ${nameOf(slots[`${l}-2`])}`,
-    )
-    .join("\n");
+function lineupRows(lines: string[], slots: Slots, nameOf: (id?: string) => string) {
+  return lines.map((l): [string, string] => [
+    l,
+    l.startsWith("S") ? nameOf(slots[`${l}-1`]) : `${nameOf(slots[`${l}-1`])} / ${nameOf(slots[`${l}-2`])}`,
+  ]);
 }
 
 export function matchLink(t: Team, m: Match) {

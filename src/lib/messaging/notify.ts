@@ -13,7 +13,7 @@ export type Outgoing = {
   /** Plain text for SMS (keep it under ~300 characters). */
   sms: string;
   subject: string;
-  /** Plain-text email body. */
+  /** Both versions of the email's body, from composeEmail. The shared layout and footer are added on sending. */
   email: string;
   html?: string;
   context?: { type: "availability" | "lineup"; matchIds: string[] };

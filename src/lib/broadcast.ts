@@ -17,6 +17,7 @@ import {
 import { composeAsk, issueTokens, resolveToken, responseUrl } from "./availability";
 import { channelsFor, deliveryMode, emailOptedOut, type Channel } from "./messaging/channels";
 import { claimable } from "./messaging/claim";
+import { composeEmail } from "./messaging/email";
 import { notifyOnChannels } from "./messaging/notify";
 import { eventOnTeam } from "./guards";
 import { hashToken } from "./tokens";
@@ -122,20 +123,16 @@ export async function saveBroadcast(
   return { broadcast: row, sent: 0, outcomes: [] as Outcome[] };
 }
 
-async function upcomingDigest(db: DB, t: Team, now: Date) {
+async function upcomingEvents(db: DB, t: Team, now: Date) {
   const rows = await db
     .select()
     .from(match)
     .where(and(eq(match.teamId, t.id), eq(match.status, "scheduled"), gt(match.startsAt, now), lte(match.startsAt, new Date(now.getTime() + 21 * DAY))))
     .orderBy(asc(match.startsAt));
-  if (!rows.length) return "";
-  return (
-    "\n\nComing up:\n" +
-    rows.map((m) => `- ${shortWhen(m.startsAt, t.timezone)} ${eventLine(m)}${m.venue ? ` @ ${m.venue}` : ""}`).join("\n")
-  );
+  return rows.map((m) => `${shortWhen(m.startsAt, t.timezone)} ${eventLine(m)}${m.venue ? ` @ ${m.venue}` : ""}`);
 }
 
-function compose(b: Broadcast, t: Team, p: Person, url: string, digest: string) {
+function compose(b: Broadcast, t: Team, p: Person, url: string, comingUp: string[]) {
   const first = p.name.split(" ")[0];
   const action =
     b.kind === "survey" ? "Answer here" : b.kind === "announcement" ? "Read and confirm" : "Read it here";
@@ -143,10 +140,13 @@ function compose(b: Broadcast, t: Team, p: Person, url: string, digest: string) 
   return {
     sms: `Line Call Club (${t.name}): ${smsBody}${smsBody.length >= 220 ? "…" : ""} ${action}: ${url}`,
     subject: `${t.name}: ${b.title}`,
-    email:
-      `Hi ${first},\n\n${b.body}${b.kind === "newsletter" ? digest : ""}\n\n` +
-      (b.kind === "survey" ? `${b.title}\n${(b.options ?? []).map((o) => `- ${o}`).join("\n")}\n\n` : "") +
-      `${action}: ${url}\n`,
+    ...composeEmail([
+      `Hi ${first},`,
+      b.body.trim(),
+      ...(comingUp.length ? [{ heading: "Coming up", items: comingUp }] : []),
+      ...(b.kind === "survey" ? [{ heading: b.title, items: b.options ?? [] }] : []),
+      { buttons: [{ label: action, href: url, primary: true }] },
+    ]),
   };
 }
 
@@ -238,7 +238,7 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
   if (!b) throw new Error("That broadcast was already sent, or isn't on this team.");
   const [t] = await db.select().from(team).where(eq(team.id, b.teamId));
   const [members, answered] = await Promise.all([membersOf(db, t.id), answeredIds(db, b)]);
-  const digest = b.kind === "newsletter" && b.includeSchedule ? await upcomingDigest(db, t, now) : "";
+  const comingUp = b.kind === "newsletter" && b.includeSchedule ? await upcomingEvents(db, t, now) : [];
   const [ev] = b.matchId ? await db.select().from(match).where(and(eq(match.id, b.matchId), eq(match.teamId, t.id))) : [];
   const audience = reviewed && new Map(reviewed.map((r) => [r.id, r.channels]));
   const pending = members.filter((p) => !answered.has(p.id));
@@ -257,7 +257,7 @@ export async function sendBroadcast(db: DB, teamId: string, broadcastId: string,
     // Don't widen an immediate send if the roster changes while the message is being saved.
     .map((person) => ({ person, channels: audience ? audience.get(person.id) ?? [] : b.channels }))
     .filter((x) => x.channels.length);
-  const results = await deliverTo(db, b, t, to, ev ?? null, digest, now, false);
+  const results = await deliverTo(db, b, t, to, ev ?? null, comingUp, now, false);
   const reached = to.map((x, i) => ({ id: claimOf.get(x.person.id)!, channels: results[i].channels })).filter((r) => r.channels.length);
   for (const group of Map.groupBy(reached, (r) => r.channels.join()).values()) {
     await db.update(broadcastRecipient).set({ channels: group[0].channels }).where(inArray(broadcastRecipient.id, group.map((r) => r.id)));
@@ -280,7 +280,7 @@ async function deliverTo(
   t: Team,
   to: { person: Person; channels: Channel[] }[],
   ev: typeof match.$inferSelect | null,
-  digest: string,
+  comingUp: string[],
   now: Date,
   reminder: boolean,
 ) {
@@ -299,7 +299,7 @@ async function deliverTo(
       const msg = composeAsk({ team: t, person: p, matches: [event], url, reminder });
       return { person: p, channels, msg: { kind: "broadcast", at: now, ...msg, context: { type: "availability", matchIds: [event.id] } } };
     }
-    const msg = compose(b, t, p, url, digest);
+    const msg = compose(b, t, p, url, comingUp);
     if (reminder) {
       msg.sms = `Reminder: ${msg.sms}`;
       msg.subject = `Reminder: ${msg.subject}`;
@@ -339,7 +339,7 @@ export async function pingNonResponders(
     : [];
   const mine = new Set(claims.map((c) => c.id));
   const to = due.filter((r) => mine.has(r.id));
-  const results = await deliverTo(db, b, t, to.map((r) => ({ person: r.person, channels: b.channels })), ev ?? null, "", now, true);
+  const results = await deliverTo(db, b, t, to.map((r) => ({ person: r.person, channels: b.channels })), ev ?? null, [], now, true);
   const unsent = to.filter((_, i) => !results[i].channels.length && !results[i].outcomes.includes("unknown"));
   if (unsent.length) {
     await db.update(broadcastRecipient).set({ pings: sql`${broadcastRecipient.pings} - 1` })

@@ -27,7 +27,7 @@ import {
 import { claimable } from "./messaging/claim";
 import { appUrl, notifyAll } from "./messaging/notify";
 import { channelsFor, deliveryMode } from "./messaging/channels";
-import { escapeHtml } from "./messaging/email";
+import { composeEmail } from "./messaging/email";
 import type { Outcome } from "./messaging/outcomes";
 import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
@@ -383,7 +383,7 @@ export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: 
   await alertCaptains(db, t.id, {
     sms: `Line Call Club: ${p.name} can't make ${line} on ${when} vs ${m.opponent}. ${subText} ${link}`,
     subject: `${p.name} dropped out of ${line} (${when})`,
-    email: `${p.name} can't make ${line} on ${when} vs ${m.opponent}.\n\n${subText}\n\nOpen the lineup: ${link}`,
+    ...composeEmail([`${p.name} can't make ${line} on ${when} vs ${m.opponent}.`, subText, openLineup(link)]),
   });
 }
 
@@ -399,11 +399,16 @@ export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId
   await alertCaptains(db, t.id, {
     sms: `Line Call Club: ${p.name} can play ${line} on ${when} vs ${m.opponent} after all and re-confirmed. ${link}`,
     subject: `${p.name} re-confirmed for ${line} (${when})`,
-    email: `${p.name} previously dropped out of ${line} on ${when} vs ${m.opponent}, and has now re-confirmed their spot.\n\nOpen the lineup: ${link}`,
+    ...composeEmail([
+      `${p.name} previously dropped out of ${line} on ${when} vs ${m.opponent}, and has now re-confirmed their spot.`,
+      openLineup(link),
+    ]),
   });
 }
 
-async function alertCaptains(db: DB, teamId: string, msg: { sms: string; subject: string; email: string }) {
+const openLineup = (href: string) => ({ buttons: [{ label: "Open the lineup", href, primary: true }] });
+
+async function alertCaptains(db: DB, teamId: string, msg: { sms: string; subject: string; email: string; html: string }) {
   const captains = await captainsOf(db, teamId);
   await notifyAll(db, teamId, captains.map((person) => ({ person, msg: { kind: "captain-alert", ...msg } })));
 }
@@ -450,32 +455,21 @@ export function composeAsk(opts: {
   if (!reminder) sms += "\nSTOP to opt out";
 
   const subject = `${reminder ? "Reminder: " : ""}${allMatches ? "Can you play?" : "Can you make it?"} ${t.name}${matches.length === 1 ? ` ${shortWhen(matches[0].startsAt, tz)}` : ` (${matches.length} ${noun})`}`;
-  const email =
-    `Hi ${first},\n\n${reminder ? "We still need your answer. " : ""}${allMatches ? "Can you play" : "Can you make"} these ${t.name} ${noun}?\n\n` +
-    matches
-      .map(
-        (m) =>
-          `${matchLine(m, tz)}${m.venue ? ` @ ${m.venue}` : ""}\n` +
-          `  Yes: ${url}?m=${m.id}&a=yes\n  If needed: ${url}?m=${m.id}&a=maybe\n  No: ${url}?m=${m.id}&a=no`,
-      )
-      .join("\n\n") +
-    `\n\nSee or change all your answers: ${url}\n`;
-  const btn = (href: string, label: string, bg: string) =>
-    `<a href="${href}" style="display:inline-block;padding:10px 16px;margin:4px 6px 4px 0;border-radius:8px;background:${bg};color:#fff;text-decoration:none;font-weight:600">${label}</a>`;
-  const html =
-    `<div style="font-family:system-ui,sans-serif;font-size:15px;color:#111">` +
-    `<p>Hi ${escapeHtml(first)},</p><p>${reminder ? "We still need your answer. " : ""}${allMatches ? "Can you play" : "Can you make"} these <b>${escapeHtml(t.name)}</b> ${noun}?</p>` +
-    matches
-      .map(
-        (m) =>
-          `<div style="margin:16px 0;padding:12px;border:1px solid #ddd;border-radius:10px">` +
-          `<div style="font-weight:600">${escapeHtml(matchLine(m, tz))}</div>` +
-          (m.venue ? `<div style="color:#555">${escapeHtml(m.venue)}</div>` : "") +
-          `<div style="margin-top:8px">${btn(`${url}?m=${m.id}&a=yes`, "Yes", "#15803d")}${btn(`${url}?m=${m.id}&a=maybe`, "If needed", "#b45309")}${btn(`${url}?m=${m.id}&a=no`, "No", "#b91c1c")}</div></div>`,
-      )
-      .join("") +
-    `<p><a href="${url}">See or change all your answers</a></p></div>`;
-  return { sms, subject, email, html };
+  const body = composeEmail([
+    `Hi ${first},`,
+    `${reminder ? "We still need your answer. " : ""}${allMatches ? "Can you play" : "Can you make"} these ${t.name} ${noun}?`,
+    ...matches.map((m) => ({
+      event: matchLine(m, tz),
+      venue: m.venue,
+      buttons: [
+        { label: "Yes", href: `${url}?m=${m.id}&a=yes`, answer: "yes" as const },
+        { label: "If needed", href: `${url}?m=${m.id}&a=maybe`, answer: "maybe" as const },
+        { label: "No", href: `${url}?m=${m.id}&a=no`, answer: "no" as const },
+      ],
+    })),
+    { buttons: [{ label: "See or change all your answers", href: url }] },
+  ]);
+  return { sms, subject, ...body };
 }
 
 type Question = { person: Person; matches: Match[]; reminder: boolean };
@@ -792,7 +786,12 @@ export async function sendCaptainAlerts(db: DB, teamId: string, now = new Date()
     await alertCaptains(db, t.id, {
       sms: `Line Call Club: ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}: ${status}. ${counts.yes} yes, ${counts.maybe} if needed, ${counts.none} no answer. ${link}`,
       subject: `Lineup needs attention: ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}`,
-      email: `For ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}, ${status}.\n\n${counts.yes} yes, ${counts.maybe} if needed, ${counts.no} no, ${counts.none} no answer.\n\nA full default 48+ hours ahead avoids court fees (NCT 5.1.5).\n\n${link}`,
+      ...composeEmail([
+        `For ${shortWhen(m.startsAt, t.timezone)} vs ${m.opponent}, ${status}.`,
+        `${counts.yes} yes, ${counts.maybe} if needed, ${counts.no} no, ${counts.none} no answer.`,
+        "A full default 48+ hours ahead avoids court fees (NCT 5.1.5).",
+        openLineup(link),
+      ]),
     });
     alerts++;
   }
