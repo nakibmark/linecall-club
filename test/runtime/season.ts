@@ -2,11 +2,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { eq, gt } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { inject } from "vitest";
 import * as schema from "@/db/schema";
-import { delivery, lineup, match, membership, person, session, type Theme } from "@/db/schema";
+import { broadcast, broadcastRecipient, delivery, lineup, lineupSlot, match, membership, person, session, type Theme } from "@/db/schema";
+import { issueTokens } from "@/lib/availability";
 import { createSubscription } from "@/lib/calendar/subscriptions";
 import { createDemoTeam, demoPlayerLink } from "@/lib/demo";
 import { hashToken } from "@/lib/tokens";
@@ -45,6 +46,20 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
   const player = `/r/${await demoPlayerLink(db, team.id)}`;
   const calendar = await createSubscription(db, { captainId: real.id, teamId: team.id }, "team");
   const [{ matchId }] = await db.select({ matchId: lineup.matchId }).from(lineup).limit(1);
+  // Links to the forms on a player's page: a place in the next lineup, a survey and an announcement.
+  const expiresAt = new Date(Date.now() + 86400_000);
+  const [spot] = await db.select({ personId: lineupSlot.personId, matchId: lineup.matchId }).from(lineupSlot)
+    .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId)).where(and(eq(lineup.matchId, matches[3].id), eq(lineupSlot.confirmation, "pending"))).limit(1);
+  const messages = await db.insert(broadcast).values([
+    { teamId: team.id, kind: "survey" as const, title: "Practice night?", channels: [], options: ["Tuesday", "Wednesday"], status: "sent" as const, sentAt: new Date() },
+    { teamId: team.id, kind: "announcement" as const, title: "Bring water", channels: [], status: "sent" as const, sentAt: new Date() },
+  ]).returning();
+  const reader = { personId: players[0].id, teamId: team.id };
+  await db.insert(broadcastRecipient).values(messages.map((m) => ({ broadcastId: m.id, personId: reader.personId, channels: [] })));
+  const [lineupLink, surveyLink, announcementLink] = (await issueTokens(db, [
+    { kind: "lineup", ...spot, teamId: team.id, expiresAt },
+    ...messages.map((m) => ({ kind: "broadcast" as const, ...reader, broadcastId: m.id, expiresAt })),
+  ])).map((token) => `/r/${token}`);
   // PGlite allows one process at a time: hand the directory over to the app.
   await client.close();
 
@@ -72,6 +87,7 @@ export async function serveSeason(mode: "start" | "dev", { ended = false, theme 
       account: ["/", "/teams", "/preferences", "/teams/new"],
       open: ["/", player, "/unsubscribe/stop-email", "/demo/local-season", "/auth/confirm?token_hash=x&type=email", "/auth/old-link"],
     },
+    links: { lineup: lineupLink, survey: surveyLink, announcement: announcementLink },
     files: { roster: `${home}/roster/export`, calendar: `/api/calendar/${calendar}.ics`, manifest: `${player}/manifest.webmanifest` },
     oldMatchLink: { from: `${home}/matches/${matchId}`, to: `${home}/lineup/${matchId}` },
     /** Reads to the end: Next.js streams its follow-up prerender after the page. */

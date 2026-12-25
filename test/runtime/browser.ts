@@ -63,6 +63,19 @@ export async function openBrowser() {
           await tab.goto(gate.origin + url);
           await until(`${url} to load`, () => document.readyState === "complete" && !!document.querySelector("#main h1"), undefined);
         },
+        /**
+         * Opens a page in a frame that fills the window, for looking at it before it has loaded:
+         * drivers wait for a page of its own to finish. What runs in the page finds it as `frames[0]`.
+         */
+        async openInFrame(url: string) {
+          await tab.goto(gate.signIn);
+          await run((url) => {
+            const frame = document.createElement("iframe");
+            frame.style.cssText = "position:fixed; inset:0; width:100%; height:100%; border:0";
+            frame.src = url;
+            document.body.append(frame);
+          }, url);
+        },
         /** Until every request has been answered for a moment, so prefetches are in. */
         async settle() {
           // Links are prefetched once React has taken over, which a busy machine can take a while to get to.
@@ -84,6 +97,7 @@ export async function openBrowser() {
         release: gate.release,
         releaseOldest: gate.releaseOldest,
         held: gate.held,
+        posted: gate.posted,
         takePrefetched: gate.takePrefetched,
         async close() {
           await tab.close();

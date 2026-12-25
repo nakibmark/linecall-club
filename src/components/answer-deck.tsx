@@ -8,6 +8,7 @@ import { needsCaptain, spotNote, type PlayerSpot } from "@/lib/player-spot";
 import { CHOICE, Tick } from "./choice";
 import { CourtStrip } from "./court";
 import { CallBall } from "./court-ball";
+import { HoldEarlyTaps, takeEarlyTaps, tapAgain, type EarlyTap } from "./early-taps";
 import { cn } from "./kit";
 import { MiniMonth } from "./mini-month";
 
@@ -159,7 +160,11 @@ export function AnswerDeck({
   /** Where the cards were before a change, so they can glide from there. */
   const before = useRef<{ rects: Map<string, DOMRect>; toBack?: string; focus?: boolean } | null>(null);
 
+  /** What was tapped before the page was ready, until its turn comes or the player answers again. */
+  const early = useRef<EarlyTap[]>([]);
+
   function answer(id: string, to: Response, givingUp?: string) {
+    early.current = early.current.filter(([tapped]) => tapped !== id);
     const line = givingUp ? null : costs(id, to);
     if (line) {
       setLeaving(null);
@@ -290,13 +295,24 @@ export function AnswerDeck({
     // Drop ?m=&a= so loading the page again doesn't repeat the answer over a
     // later change, or bring that card back to the top.
     if (window.location.search) window.history.replaceState(null, "", window.location.pathname);
-    if (tap && tapLine) queue.ask(tap.id, tapLine);
-    else if (tap) queue.put(tap.id, tap.to, start.unsaved[tap.id]?.to ?? cards.find((c) => c.id === tap.id)?.answer ?? null);
+    if (counted) queue.put(counted.id, counted.to, start.unsaved[counted.id]?.to ?? cards.find((c) => c.id === counted.id)?.answer ?? null);
+    // Anything tapped on the page is newer than the link that opened it, and only
+    // the last tap for an event counts. One already being sent needs nothing more.
+    const taps = new Map<string, Response>(tap && tapLine ? [[tap.id, tap.to]] : []);
+    for (const [id, to] of takeEarlyTaps()) taps.set(id, to);
+    // A No to check with the player goes last, because any other answer takes its question away.
+    const asks = ([id, to]: EarlyTap) => Number(!!costs(id, to));
+    early.current = [...taps].filter(([id, to]) => byId.has(id) && queue.get().unsaved[id]?.to !== to).sort((a, b) => asks(a) - asks(b));
     // A browser puts back the scroll position of a tab it reloads. A Home
     // Screen app that starts again opens at the top.
     const items = cardsIn(list.current);
     const at = items.find((el) => el.dataset.card === start.at);
     if (at && at !== items[0] && window.scrollY === 0) at.scrollIntoView();
+  });
+
+  // The buttons work now, so tap them again, stopping whenever there's a question to answer first.
+  useEffect(() => {
+    while (early.current.length && !queue.get().asking) tapAgain(early.current.shift()!);
   });
 
   // Never fetch or reset anything on return; only finish sending answers.
@@ -378,9 +394,10 @@ export function AnswerDeck({
         onKeep={queue.keep}
       />
     ) : (
-      <div data-answers role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={still} className={ANSWERS}>
+      <div data-answers={c.id} role="group" aria-label={`Answer for ${c.date}, ${c.name}`} inert={still} className={ANSWERS}>
         {CHOICES.map(([value, label, mark]) => (
-          <button key={value} type="button" aria-pressed={answerOf(c) === value} onClick={() => answer(c.id, value)} className={cn(size, CHOICE)}>
+          // An early tap changes aria-pressed before React gets here.
+          <button key={value} type="button" value={value} aria-pressed={answerOf(c) === value} suppressHydrationWarning onClick={() => answer(c.id, value)} className={cn(size, CHOICE)}>
             {tick && mark && <Tick mark={mark} />} {label}
           </button>
         ))}
@@ -398,6 +415,7 @@ export function AnswerDeck({
 
   return (
     <>
+      <HoldEarlyTaps />
       <section aria-labelledby="ask-h" className="space-y-4 [@media(max-height:500px)]:space-y-2">
         <div className="space-y-1.5">
           <h1 id="ask-h" className="font-display text-[2rem] leading-tight font-medium tracking-[-0.015em]">
