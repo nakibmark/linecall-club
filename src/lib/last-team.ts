@@ -2,10 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { z } from "zod";
-import { getDb } from "@/db";
-import { getCurrentUser, LAST_TEAM_COOKIE } from "./auth";
-import { isCaptainOf } from "./guards";
-import { getTeam } from "./team-data";
+import { captainOf, LAST_TEAM_COOKIE } from "./auth";
 
 /** Browsers cap a cookie's life at 400 days. Opening a team starts it again. */
 const MAX_AGE = 400 * 86400;
@@ -15,11 +12,8 @@ const MAX_AGE = 400 * 86400;
  * it. The cookie is only a preference, so what it names is checked every time.
  */
 export const getLastTeam = cache(async () => {
-  const user = await getCurrentUser();
-  if (!user) return null;
   const id = z.uuid().safeParse((await cookies()).get(LAST_TEAM_COOKIE)?.value);
-  if (!id.success || !(await isCaptainOf(await getDb(), id.data, user.id))) return null;
-  return getTeam(id.data);
+  return id.success ? ((await captainOf(id.data))?.team ?? null) : null;
 });
 
 /** Where a signed-in person starts: their last team, or the list of teams. */
@@ -30,9 +24,8 @@ export async function startPath() {
 
 /** Notes the team as the last one opened. False if the signed-in person doesn't captain it. */
 export async function rememberTeam(teamId: string) {
-  const user = await getCurrentUser();
   const id = z.uuid().safeParse(teamId);
-  if (!user || !id.success || !(await isCaptainOf(await getDb(), id.data, user.id))) return false;
+  if (!id.success || !(await captainOf(id.data))) return false;
   (await cookies()).set(LAST_TEAM_COOKIE, id.data, {
     httpOnly: true,
     sameSite: "lax",

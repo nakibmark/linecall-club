@@ -28,13 +28,15 @@ import {
 } from "@/lib/eligibility";
 import { evaluateRatingForStage } from "@/lib/championship-rules";
 import { type Candidate, suggestLineup, validateLineup } from "@/lib/lineup";
-import { loadMatchContext, publishLineup } from "@/lib/lineup-service";
-import { availableSubs, recordResponse } from "@/lib/availability";
+import { loadMatchContext, publishLineup, saveLineup } from "@/lib/lineup-service";
+import { recordResponse } from "@/lib/availability";
+import { availableSubs } from "@/lib/match-context";
 import { saveLineResults } from "@/lib/results";
 import { teamStats } from "@/lib/stats";
 import { saveMember } from "@/lib/people";
 import { updateEvent } from "@/lib/schedule";
 import { rosterFlags } from "@/lib/roster";
+import { loadSeason } from "@/lib/season";
 import { getFormat } from "@/lib/usta";
 import { ymd } from "@/lib/time";
 
@@ -346,6 +348,14 @@ describe("database integration & cross-team authorization", () => {
   let a: Awaited<ReturnType<typeof seedNct>>;
   let b: Awaited<ReturnType<typeof seedNct>>;
 
+  const championshipReport = async (t: typeof team.$inferSelect, now: Date) =>
+    teamChampionshipEligibility(
+      t,
+      await db.select({ person, membership }).from(membership).innerJoin(person, eq(person.id, membership.personId)).where(eq(membership.teamId, t.id)),
+      await loadSeason(db, t.id),
+      now,
+    );
+
   beforeEach(async () => {
     db = (await createTestDb()) as DB;
     a = await seedNct(db);
@@ -438,7 +448,7 @@ describe("database integration & cross-team authorization", () => {
 
     const afterM2 = new Date(m2.startsAt.getTime() + 2 * DAY);
     const [freshTeam] = await db.select().from(team).where(eq(team.id, a.team.id));
-    const report = await teamChampionshipEligibility(db, freshTeam, afterM2);
+    const report = await championshipReport(freshTeam, afterM2);
 
     // p0 (3.0C): 1 played + 1 default received = 2 -> Eligible for Districts & Sectionals, needs 1 for Nationals.
     const e0 = report.players.get(p0.id)!;
@@ -466,7 +476,7 @@ describe("database integration & cross-team authorization", () => {
     expect(e3.districts.status).toBe("ineligible");
 
     // Stats: retired match counts in player W/L record, defaults are skipped.
-    const stats = await teamStats(db, a.team.id, fmt);
+    const stats = teamStats(await loadSeason(db, a.team.id), fmt);
     expect(stats.players.get(p2.id)?.doubles).toEqual({ w: 1, l: 1 });
     expect(stats.players.get(p0.id)?.singles).toEqual({ w: 1, l: 0 }); // default win skipped from W/L
     expect(stats.players.get(p1.id)).toBeUndefined(); // both lines were defaults
@@ -568,9 +578,13 @@ describe("database integration & cross-team authorization", () => {
         await recordResponse(db, { matchId: m.id, personId: p.id, response: "yes", source: "captain" });
       }
     }
-    const ids = async (m: typeof local) => (await availableSubs(db, m)).map((p) => p.id).sort();
+    const ids = async (m: typeof local) => availableSubs((await loadMatchContext(db, m.id))!).map((p) => p.personId).sort();
     expect(await ids(district)).toEqual([ok.id]);
     expect(await ids(local)).toEqual([ok.id, under.id].sort());
+    // Somebody already in the lineup can't sub for it.
+    await saveLineup(db, local.id, { "S1-1": under.id });
+    expect(await ids(local)).toEqual([ok.id]);
+    await saveLineup(db, local.id, {});
 
     // A bumped player may still sub locally on an Early Start team, but not at Districts.
     await db
@@ -591,7 +605,7 @@ describe("database integration & cross-team authorization", () => {
       .update(membership)
       .set({ ustaExpires: ymd(new Date(lastLocal.getTime() + 10 * DAY), a.team.timezone) })
       .where(and(eq(membership.teamId, a.team.id), eq(membership.personId, a.players[0].id)));
-    const report = await teamChampionshipEligibility(db, a.team, new Date(a.matches[0].startsAt.getTime() - DAY));
+    const report = await championshipReport(a.team, new Date(a.matches[0].startsAt.getTime() - DAY));
     expect(report.seasonEnd).toBe(ymd(districtStart, a.team.timezone));
     expect(report.players.get(a.players[0].id)!.districts.reasons.some((r) => /before the season ends/.test(r))).toBe(true);
   });
@@ -604,9 +618,9 @@ describe("database integration & cross-team authorization", () => {
     expect((await publishLineup(db, m.id, { "S1-1": p.id }, { acceptOpenings: true, now: new Date(m.startsAt.getTime() - DAY) })).ok).toBe(true);
     // What the previous release writes while this one is rolling out.
     await db.insert(lineResult).values({ matchId: m.id, line: "S1", outcome: "won", byDefault: true });
-    const report = await teamChampionshipEligibility(db, a.team, new Date(m.startsAt.getTime() + DAY));
+    const report = await championshipReport(a.team, new Date(m.startsAt.getTime() + DAY));
     expect(report.players.get(p.id)!.districts.counts).toMatchObject({ played: 0, defaultsReceived: 1 });
-    expect((await teamStats(db, a.team.id, fmt)).players.get(p.id)).toBeUndefined();
+    expect(teamStats(await loadSeason(db, a.team.id), fmt).players.get(p.id)).toBeUndefined();
   });
 
   it("backfills old default-or-retirement results by whether any tennis was scored", async () => {

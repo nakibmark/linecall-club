@@ -5,7 +5,7 @@ import { seedNct } from "@/db/seed-data";
 import { loginToken, match, membership, person, session, team } from "@/db/schema";
 import { captainOrRedirect, confirmSupabaseLogin, consumeLoginToken, getCurrentUser, requireCaptain } from "@/lib/auth";
 import { hashToken } from "@/lib/tokens";
-import { canEditContact, hasPlaceholderName, importRoster } from "@/lib/people";
+import { canEditContact, hasPlaceholderName, importRoster, rosterTeams } from "@/lib/people";
 import { personOnTeam } from "@/lib/guards";
 import { addPlayerAction, addRosterAction, addScheduleAction, createEventAction, createTeamAction, loadSampleTeamAction, runSchedulerAction, saveMyNameAction, simulateSmsAction, updateMemberAction } from "@/app/actions";
 import { GET as exportRoster } from "@/app/teams/[teamId]/roster/export/route";
@@ -28,6 +28,10 @@ vi.mock("@/lib/supabase/server", () => ({
     },
   }),
 }));
+
+/** What the roster page asks before it offers contact fields. */
+const canEdit = async (teamId: string, p: typeof person.$inferSelect) =>
+  canEditContact(p, (await rosterTeams(db, teamId)).get(p.id) ?? [], teamId);
 
 beforeEach(async () => {
   db = await createTestDb();
@@ -146,11 +150,11 @@ describe("roster contacts", () => {
   it("preserves contact details even for forged edits, inactive second memberships and repeat imports", async () => {
     const { team: a, players: [p] } = await seedNct(db);
     const { team: b } = await seedNct(db, { players: [], captainEmail: "b@example.com", captainPhone: "+18605550198" });
-    expect(await canEditContact(db, a.id, p)).toBe(true);
+    expect(await canEdit(a.id, p)).toBe(true);
     await expect(edit(b.id, p.id)).rejects.toThrow(/captains/);
     await importRoster(db, b.id, [p]);
     await db.update(membership).set({ active: false }).where(eq(membership.teamId, b.id));
-    expect(await canEditContact(db, a.id, p)).toBe(false);
+    expect(await canEdit(a.id, p)).toBe(false);
     await edit(a.id, p.id);
     expect(await get(p.id)).toMatchObject({ phone: p.phone, email: p.email, channel: p.channel });
     expect((await personOnTeam(db, a.id, p.id)).statusNote).toBe("Available");

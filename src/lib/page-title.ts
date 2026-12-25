@@ -1,9 +1,6 @@
 import "server-only";
 import type { Metadata } from "next";
-import { getDb } from "@/db";
-import { getCurrentUser } from "./auth";
-import { isCaptainOf } from "./guards";
-import { getTeam } from "./team-data";
+import { captainOf } from "./auth";
 
 /**
  * "Roster · Ace Angels · Line Call Club", so tabs, history and screen readers
@@ -12,8 +9,8 @@ import { getTeam } from "./team-data";
  */
 export async function teamPageTitle(params: Promise<{ teamId: string }>, page: string | (() => Promise<string | null>)): Promise<Metadata> {
   const { teamId } = await params;
-  const user = await getCurrentUser();
-  if (!user || !(await isCaptainOf(await getDb(), teamId, user.id))) return {};
-  const [t, name] = await Promise.all([getTeam(teamId), typeof page === "string" ? page : page()]);
-  return { title: [name, t?.name, "Line Call Club"].filter(Boolean).join(" · ") };
+  const mine = await captainOf(teamId);
+  if (!mine) return {};
+  const name = typeof page === "string" ? page : await page();
+  return { title: [name, mine.team.name, "Line Call Club"].filter(Boolean).join(" · ") };
 }

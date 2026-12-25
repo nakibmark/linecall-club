@@ -8,7 +8,8 @@ import { addMonths, endOfMonth, endOfWeek, format, isSameMonth, startOfMonth, st
 import { TZDate } from "@date-fns/tz";
 import { CalendarDays, ChevronLeft, ChevronRight, List, SlidersHorizontal } from "lucide-react";
 import type { EventKind, Match } from "@/db/schema";
-import { getEventData, getEvents, getRoster, getTeam, getTeamStats } from "@/lib/team-data";
+import { getAnswers, getRoster, getSeason, getTeam } from "@/lib/team-data";
+import { teamStats } from "@/lib/stats";
 import { inTz, scheduleWindowWarning, timeRange, toLocalInput } from "@/lib/time";
 import { eventName, formatPrice, KIND_LABEL } from "@/lib/events";
 import { eventVersion } from "@/lib/schedule";
@@ -52,16 +53,21 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
   const captain = await captainOrRedirect(teamId);
   const sp = await searchParams;
   const now = new Date();
-  const [t, members, events, stats, links] = await Promise.all([
-    getTeam(teamId), getRoster(teamId), getEvents(teamId), getTeamStats(teamId),
-    subscriptions(await getDb(), { captainId: captain.id, teamId }),
+  const view = sp.view === "calendar" ? "calendar" : "list";
+  const db = await getDb();
+  const [t, members, season, data, links] = await Promise.all([
+    getTeam(teamId), getRoster(teamId), getSeason(teamId),
+    // The calendar shows names and times only, so it doesn't need the answers.
+    view === "list" ? getAnswers(teamId) : { answers: [], asks: [] },
+    subscriptions(db, { captainId: captain.id, teamId }),
   ]);
   if (!t) notFound();
+  const { events } = season;
   const tz = t.timezone;
   const fmt = getFormat(t.formatKey);
+  const stats = teamStats(season, fmt);
   const rosterIds = members.filter((m) => m.membership.active).map((m) => m.person.id);
   const kind = FILTERS.find((f) => f.key === sp.kind)?.key ?? "all";
-  const view = sp.view === "calendar" ? "calendar" : "list";
   // A calendar month includes past matches, even when there are upcoming ones.
   const defaultWhen = view === "calendar" ? "all" : "upcoming";
   const when = sp.when === "past" || sp.when === "all" || sp.when === "upcoming" ? sp.when : defaultWhen;
@@ -82,12 +88,10 @@ export default async function SchedulePage({ params, searchParams }: PageProps<"
         (when === "all" || (when === "upcoming" ? e.startsAt > now || (e.endsAt && e.endsAt > now) : e.startsAt <= now))),
   );
   if (view === "list" && when === "past") filtered.reverse();
-  // The calendar shows names and times only, so it doesn't need the answers.
-  const data = await getEventData(view === "calendar" ? [] : filtered.map((e) => e.id));
   const answers = Map.groupBy(data.answers, (a) => a.matchId);
   const asked = new Set(data.asks.map((a) => a.matchId));
-  const lineups = new Map(data.lineups.map((l) => [l.matchId, l]));
-  const filled = Map.groupBy(data.slots.filter((slot) => slot.confirmation !== "declined"), (s) => s.lineupId);
+  const lineups = new Map(season.lineups.map((l) => [l.matchId, l]));
+  const filled = Map.groupBy(season.slots.filter((slot) => slot.confirmation !== "declined"), (s) => s.lineupId);
   const base = `/teams/${teamId}/schedule`;
   const href = (o: Record<string, string | undefined>) => {
     const u = new URLSearchParams();

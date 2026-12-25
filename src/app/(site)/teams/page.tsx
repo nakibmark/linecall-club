@@ -3,8 +3,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { and, asc, eq, gt, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { match, membership, team } from "@/db/schema";
-import { userOrRedirect } from "@/lib/auth";
+import { match } from "@/db/schema";
+import { getSignedIn, userOrRedirect } from "@/lib/auth";
 import { passkeyConfig } from "@/lib/auth-config";
 import { PasskeySettings } from "@/components/passkeys";
 import { ActionForm, SubmitButton } from "@/components/forms";
@@ -47,12 +47,7 @@ async function TeamsContent() {
   const passkeys = passkeyConfig();
 
   const db = await getDb();
-  const teams = await db
-    .select({ team, role: membership.role })
-    .from(membership)
-    .innerJoin(team, eq(team.id, membership.teamId))
-    .where(and(eq(membership.personId, user.id), eq(membership.active, true)))
-    .orderBy(asc(team.name));
+  const teams = (await getSignedIn())?.teams ?? [];
   const ids = teams.map((t) => t.team.id);
   const nextUp = ids.length
     ? await db

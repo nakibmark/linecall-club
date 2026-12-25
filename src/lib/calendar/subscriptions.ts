@@ -14,19 +14,31 @@ type Owner = { personId: string; teamId: string; scopes: CalendarScope[] };
 const playerScopes: CalendarScope[] = ["player-team", "personal"];
 const captainScopes: CalendarScope[] = ["team", "matches", "other", "all-teams"];
 
-// Never infer player privileges from the current browser session, or vice versa.
-async function owner(db: DB, actor: CalendarActor, now: Date): Promise<Owner | null> {
+/**
+ * Whose feeds the actor is after, and the check that they may still have them.
+ * Never infer player privileges from the current browser session, or vice versa.
+ */
+async function claim(db: DB, actor: CalendarActor, now: Date): Promise<{ user: Owner; allowed: () => Promise<boolean> } | null> {
   if ("invitation" in actor) {
     const t = await resolveToken(db, actor.invitation, now);
     if (!t || t.kind !== "availability" || t.broadcastId || !t.calendarAccessHash ||
         t.calendarAccessHash !== hashToken(actor.invitation)) return null;
-    const [active] = await db.select({ id: membership.id }).from(membership).where(and(
-      eq(membership.teamId, t.teamId), eq(membership.personId, t.personId), eq(membership.active, true),
-    ));
-    return active ? { personId: t.personId, teamId: t.teamId, scopes: playerScopes } : null;
+    return {
+      user: { personId: t.personId, teamId: t.teamId, scopes: playerScopes },
+      allowed: async () => (await db.select({ id: membership.id }).from(membership).where(and(
+        eq(membership.teamId, t.teamId), eq(membership.personId, t.personId), eq(membership.active, true),
+      ))).length > 0,
+    };
   }
-  if (!(await isCaptainOf(db, actor.teamId, actor.captainId))) return null;
-  return { personId: actor.captainId, teamId: actor.teamId, scopes: captainScopes };
+  return {
+    user: { personId: actor.captainId, teamId: actor.teamId, scopes: captainScopes },
+    allowed: () => isCaptainOf(db, actor.teamId, actor.captainId),
+  };
+}
+
+async function owner(db: DB, actor: CalendarActor, now: Date): Promise<Owner | null> {
+  const claimed = await claim(db, actor, now);
+  return claimed && (await claimed.allowed()) ? claimed.user : null;
 }
 
 function ownedBy(user: Owner) {
@@ -39,10 +51,14 @@ function ownedBy(user: Owner) {
 export type SubscriptionInfo = Pick<typeof feed.$inferSelect, "id" | "scope" | "expiresAt">;
 
 export async function subscriptions(db: DB, actor: CalendarActor, now = new Date()) {
-  const user = await owner(db, actor, now);
-  if (!user) return null;
-  return db.select({ id: feed.id, scope: feed.scope, expiresAt: feed.expiresAt })
-    .from(feed).where(and(ownedBy(user), gt(feed.expiresAt, now)));
+  const claimed = await claim(db, actor, now);
+  if (!claimed) return null;
+  const [allowed, rows] = await Promise.all([
+    claimed.allowed(),
+    db.select({ id: feed.id, scope: feed.scope, expiresAt: feed.expiresAt })
+      .from(feed).where(and(ownedBy(claimed.user), gt(feed.expiresAt, now))),
+  ]);
+  return allowed ? rows : null;
 }
 
 export async function createSubscription(db: DB, actor: CalendarActor, scope: CalendarScope, now = new Date()) {

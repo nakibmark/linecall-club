@@ -2,14 +2,14 @@ import "server-only";
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, sql, type SQL } from "drizzle-orm";
 import { getDb } from "@/db";
-import { loginToken, person, session } from "@/db/schema";
+import { loginToken, membership, person, session, team } from "@/db/schema";
 import { hashToken, newToken } from "./tokens";
 import { appUrl } from "./messaging/notify";
 import { sendEmail } from "./messaging/providers";
 import { delivery } from "@/db/schema";
-import { isCaptainOf } from "./guards";
+import { captainRole } from "./guards";
 import { outboxAllowedFor } from "./outbox-access";
 import { isDemoLoginEmail, normalizeEmail, showLocalLoginLink, signInAllowed, supabaseAuthConfig } from "./auth-config";
 import { linkAuthUser } from "./auth-link";
@@ -22,47 +22,78 @@ export const LAST_TEAM_COOKIE = "last_team";
 const SESSION_DAYS = 60;
 
 /**
- * The signed-in person, or null.
+ * One person and the teams they're active on, by name. Every signed-in page
+ * needs to know who it is and what they captain before it reads anything
+ * else, so both come in one query.
+ */
+async function personWithTeams(who: SQL) {
+  const db = await getDb();
+  const rows = await db
+    .select({ person, role: membership.role, team })
+    .from(person)
+    .leftJoin(membership, and(eq(membership.personId, person.id), eq(membership.active, true)))
+    .leftJoin(team, eq(team.id, membership.teamId))
+    .where(who)
+    .orderBy(asc(team.name));
+  if (!rows.length) return null;
+  return { person: rows[0].person, teams: rows.flatMap(({ role, team }) => (role && team ? [{ role, team }] : [])) };
+}
+
+/**
+ * The signed-in person with their teams, or null.
  *
  * Supabase Auth: the access token in the session cookie is verified with
  * getClaims() (never getSession(), whose user object is unverified), then
  * mapped to a person by auth user id, linking by verified email on first
  * sign-in. Legacy: the cc_session cookie.
  */
-export const getCurrentUser = cache(async () => {
+export const getSignedIn = cache(async () => {
   const cfg = supabaseAuthConfig();
   if (cfg) {
     const supabase = await supabaseForRequest(cfg);
     const { data, error } = await supabase.auth.getClaims();
     const claims = error ? null : data?.claims;
-    if (!claims?.sub) return demoCurrentUser();
+    if (!claims?.sub) return demoSession();
     const email = typeof claims.email === "string" ? claims.email : null;
     if (!signInAllowed(email)) return null;
-    return linkAuthUser(await getDb(), claims.sub, email);
+    const linked = await personWithTeams(eq(person.authUserId, claims.sub));
+    if (linked) return linked;
+    const p = await linkAuthUser(await getDb(), claims.sub, email);
+    return p && personWithTeams(eq(person.id, p.id));
   }
-  const p = await legacyCurrentUser();
-  return p?.demo || signInAllowed(p?.email) ? p : null;
+  const me = await legacySession();
+  return me?.person.demo || signInAllowed(me?.person.email) ? me : null;
 });
 
-async function legacyCurrentUser() {
+/** The signed-in person, or null. */
+export async function getCurrentUser() {
+  return (await getSignedIn())?.person ?? null;
+}
+
+/** The signed-in person and this team, if they're one of its captains. */
+export async function captainOf(teamId: string) {
+  const me = await getSignedIn();
+  const mine = me?.teams.find((x) => x.team.id === teamId);
+  return me && mine && captainRole(mine.role) ? { user: me.person, team: mine.team } : null;
+}
+
+async function legacySession() {
   const raw = (await cookies()).get(COOKIE)?.value;
   if (!raw) return null;
   const db = await getDb();
-  const [row] = await db
-    .select({ person })
-    .from(session)
-    .innerJoin(person, eq(person.id, session.personId))
-    .where(and(eq(session.tokenHash, hashToken(raw)), gt(session.expiresAt, new Date())));
-  return row?.person ?? null;
+  return personWithTeams(eq(
+    person.id,
+    db.select({ id: session.personId }).from(session).where(and(eq(session.tokenHash, hashToken(raw)), gt(session.expiresAt, new Date()))),
+  ));
 }
 
 /**
  * With Supabase Auth on, real people sign in only through Supabase. The
  * cc_session cookie still carries demo sessions, and only for demo people.
  */
-async function demoCurrentUser() {
-  const p = await legacyCurrentUser();
-  return p?.demo ? p : null;
+async function demoSession() {
+  const me = await legacySession();
+  return me?.person.demo ? me : null;
 }
 
 const DEMO_SESSION_DAYS = 7;
@@ -93,9 +124,10 @@ export async function requireUser() {
 
 /** Throws unless the signed-in user captains (or co-captains) the team. */
 export async function requireCaptain(teamId: string) {
-  const u = await requireUser();
-  if (!(await isCaptainOf(await getDb(), teamId, u.id))) throw new Error("Only the team's captains can do that.");
-  return u;
+  const mine = await captainOf(teamId);
+  if (mine) return mine.user;
+  await requireUser();
+  throw new Error("Only the team's captains can do that.");
 }
 
 /** Throws unless the signed-in user may use the Outbox tools (see outbox-access). */
@@ -316,7 +348,8 @@ export async function userOrRedirect() {
  * request.
  */
 export const captainOrRedirect = cache(async (teamId: string) => {
-  const u = await userOrRedirect();
-  if (!(await isCaptainOf(await getDb(), teamId, u.id))) notFound();
-  return u;
+  const mine = await captainOf(teamId);
+  if (mine) return mine.user;
+  await userOrRedirect();
+  notFound();
 });

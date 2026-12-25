@@ -1,8 +1,6 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import type { DB } from "@/db";
-import { readAll } from "@/db/read-all";
 import {
-  availability,
   lineResult,
   lineup,
   lineupDraft,
@@ -15,80 +13,18 @@ import {
   type Match,
   type Team,
 } from "@/db/schema";
-import { type Candidate, type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup } from "./lineup";
-import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
+import { type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup } from "./lineup";
+import { loadMatchContext, type MatchContext } from "./match-context";
 import { getFormat } from "./usta";
 import { issueTokens, responseUrl, settingsOf } from "./availability";
 import { NotOnTeamError } from "./guards";
 import { claimable } from "./messaging/claim";
 import { appUrl, notifyAll, type Notice } from "./messaging/notify";
 import { hashToken } from "./tokens";
-import { channelsFor, deliveryMode } from "./messaging/channels";
 import type { Outcome } from "./messaging/outcomes";
 import { shortWhen, ymd } from "./time";
-import type { PlayStyle } from "./play-style";
 
-/** Matches each player has played (in a published lineup, not declined, excluding defaults given) before `before`. */
-export async function matchesPlayed(db: DB, teamId: string, before: Date) {
-  const { byPerson } = await loadMatchAppearances(db, teamId, { before });
-  const counts = new Map<string, number>();
-  for (const [personId, apps] of byPerson) {
-    const ids = new Set(apps.filter((a) => a.outcome !== "default_given").map((a) => a.matchId));
-    if (ids.size) counts.set(personId, ids.size);
-  }
-  return counts;
-}
-
-export async function loadMatchContext(db: DB, matchId: string) {
-  const [m] = await db.select().from(match).where(eq(match.id, matchId));
-  if (!m) return null;
-  const [[t], roster, answers, { byPerson }, [l]] = await readAll(db, [
-    () => db.select().from(team).where(eq(team.id, m.teamId)),
-    () => db
-      .select({ person, membership })
-      .from(membership)
-      .innerJoin(person, eq(person.id, membership.personId))
-      .where(and(eq(membership.teamId, m.teamId), eq(membership.active, true)))
-      .orderBy(asc(person.name)),
-    () => db.select().from(availability).where(eq(availability.matchId, m.id)),
-    () => loadMatchAppearances(db, m.teamId, { before: m.startsAt, excludeMatchId: m.id }),
-    () => db.select().from(lineup).where(eq(lineup.matchId, m.id)),
-  ]);
-  const rules = resolveChampionshipRules(t);
-  const answerBy = new Map(answers.map((a) => [a.personId, a]));
-  const stageRule = m.stage !== "local" ? stageRuleFor(rules, m.stage) : null;
-  const candidates: (Candidate & PlayStyle & { reachable: boolean; utr: number | null; note: string | null; answeredAt: Date | null; source: string | null })[] =
-    roster.map(({ person: p, membership: ms }) => {
-      const apps = byPerson.get(p.id) ?? [];
-      const playedIds = new Set(apps.filter((a) => a.outcome !== "default_given").map((a) => a.matchId));
-      const stageCounts = stageRule ? countQualifyingMatches(apps, p.ratingType, stageRule) : null;
-      return {
-        personId: p.id,
-        name: p.name,
-        reachable: channelsFor(p, deliveryMode(p.demo || t.demo)).length > 0,
-        ntrp: p.ntrp,
-        ratingType: p.ratingType,
-        utr: p.utr,
-        prefers: ms.prefers,
-        hand: p.hand,
-        courtSide: p.courtSide,
-        answer: answerBy.get(p.id)?.response ?? null,
-        note: answerBy.get(p.id)?.note ?? null,
-        answeredAt: answerBy.get(p.id)?.respondedAt ?? null,
-        source: answerBy.get(p.id)?.source ?? null,
-        matchesPlayed: playedIds.size,
-        ustaExpires: ms.ustaExpires,
-        onTennisLink: ms.onTennisLink,
-        eligibilityStatus: ms.eligibilityStatus,
-        stageQualifying: stageCounts?.qualifying,
-        stageRequired: stageCounts?.required,
-      };
-    });
-  const slotRows = l ? await db.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id)) : [];
-  const slots: Slots = {};
-  for (const s of slotRows) slots[`${s.line}-${s.position}`] = s.personId;
-  return { match: m, team: t, format: getFormat(t.formatKey), rules, candidates, lineup: l ?? null, slotRows, slots };
-}
+export { loadMatchContext };
 
 function parseSlotKey(key: string) {
   const [line, pos] = key.split("-");
@@ -112,7 +48,6 @@ export class LineupConflictError extends Error {
 }
 
 type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
-type MatchContext = NonNullable<Awaited<ReturnType<typeof loadMatchContext>>>;
 
 /** A lineup revision alone can't detect roster changes, a player giving up
  * their spot, or a rescheduled match while the review is on screen. */
@@ -125,9 +60,31 @@ export function lineupReviewKey(ctx: MatchContext) {
 
 export const STALE_REVIEW_ERROR = "The match, players or their answers changed. Check the updated review before publishing.";
 
-function checkedSlots(ctx: MatchContext, slots: Slots) {
-  const keys = new Set(slotKeys(ctx.format));
-  const roster = new Set(ctx.candidates.map((c) => c.personId));
+/** Lock the match, so all edits, publishes and confirmations for it happen one at a time. */
+async function lockMatch(tx: Tx, matchId: string) {
+  const [m] = await tx
+    .select({ id: match.id, teamId: match.teamId, kind: match.kind, formatKey: team.formatKey })
+    .from(match)
+    .innerJoin(team, eq(team.id, match.teamId))
+    .where(eq(match.id, matchId))
+    .for("update", { of: match });
+  return m;
+}
+
+/** What a lineup edit is checked against and changes. Much less than the whole match context. */
+type LineupEdit = Pick<MatchContext, "format" | "lineup" | "slotRows"> & { rosterIds: string[] };
+
+async function activeRosterIds(tx: Tx, teamId: string) {
+  const rows = await tx
+    .select({ id: membership.personId })
+    .from(membership)
+    .where(and(eq(membership.teamId, teamId), eq(membership.active, true)));
+  return rows.map((r) => r.id);
+}
+
+function checkedSlots({ format, rosterIds }: Pick<LineupEdit, "format" | "rosterIds">, slots: Slots) {
+  const keys = new Set(slotKeys(format));
+  const roster = new Set(rosterIds);
   const clean = Object.entries(slots).filter((e): e is [string, string] => !!e[1]);
   if (clean.some(([key, id]) => !keys.has(key) || !roster.has(id))) {
     throw new LineupConflictError("A spot or player isn’t on this team’s lineup anymore. Check your choices before saving.");
@@ -135,15 +92,14 @@ function checkedSlots(ctx: MatchContext, slots: Slots) {
   return Object.fromEntries(clean);
 }
 
-async function writeLineupSlots(tx: Tx, ctx: MatchContext, slots: Slots, now: Date) {
-  const valid = new Set(slotKeys(ctx.format));
-  const rosterIds = new Set(ctx.candidates.map((c) => c.personId));
-  const existing = new Map(ctx.slotRows.map((s) => [`${s.line}-${s.position}`, s]));
-  const before = new Map(ctx.slotRows.map((s) => [s.personId, s]));
+async function writeLineupSlots(tx: Tx, matchId: string, edit: LineupEdit, slots: Slots, now: Date) {
+  const roster = new Set(edit.rosterIds);
+  const existing = new Map(edit.slotRows.map((s) => [`${s.line}-${s.position}`, s]));
+  const before = new Map(edit.slotRows.map((s) => [s.personId, s]));
 
-  let l = ctx.lineup;
+  let l = edit.lineup;
   if (!l) {
-    [l] = await tx.insert(lineup).values({ matchId: ctx.match.id, revision: 1, updatedAt: now }).returning();
+    [l] = await tx.insert(lineup).values({ matchId, revision: 1, updatedAt: now }).returning();
   } else {
     [l] = await tx
       .update(lineup)
@@ -151,33 +107,35 @@ async function writeLineupSlots(tx: Tx, ctx: MatchContext, slots: Slots, now: Da
       .where(eq(lineup.id, l.id))
       .returning();
   }
-  const inserts: { key: string; personId: string }[] = [];
-  for (const key of valid) {
+  const askAgain: string[] = [];
+  const emptied: string[] = [];
+  const filled: (typeof lineupSlot.$inferInsert)[] = [];
+  for (const key of slotKeys(edit.format)) {
     const pid = slots[key];
     const cur = existing.get(key);
-    const wanted = pid && rosterIds.has(pid) ? pid : undefined;
+    const wanted = pid && roster.has(pid) ? pid : undefined;
     if (cur && cur.personId === wanted) {
       // They gave this spot up and the captain is keeping them in it anyway, so
       // they can play after all: ask them to confirm again. (Publishing with a
       // player whose answer is No is refused before this.)
-      if (cur.confirmation === "declined") {
-        await tx.update(lineupSlot).set({ confirmation: "pending", notifiedVersion: null }).where(eq(lineupSlot.id, cur.id));
-      }
+      if (cur.confirmation === "declined") askAgain.push(cur.id);
       continue;
     }
-    if (cur) await tx.delete(lineupSlot).where(eq(lineupSlot.id, cur.id));
-    if (wanted) inserts.push({ key, personId: wanted });
+    if (cur) emptied.push(cur.id);
+    if (wanted) {
+      filled.push({
+        lineupId: l.id,
+        ...parseSlotKey(key),
+        personId: wanted,
+        // Keep a confirmation when someone moves lines; new players start pending.
+        confirmation: before.get(wanted)?.confirmation === "confirmed" ? "confirmed" : "pending",
+      });
+    }
   }
-  for (const { key, personId } of inserts) {
-    const prev = before.get(personId);
-    await tx.insert(lineupSlot).values({
-      lineupId: l.id,
-      ...parseSlotKey(key),
-      personId,
-      // Keep a confirmation when someone moves lines; new players start pending.
-      confirmation: prev?.confirmation === "confirmed" ? "confirmed" : "pending",
-    });
-  }
+  if (askAgain.length) await tx.update(lineupSlot).set({ confirmation: "pending", notifiedVersion: null }).where(inArray(lineupSlot.id, askAgain));
+  // Emptied first: a spot can only hold one player at a time.
+  if (emptied.length) await tx.delete(lineupSlot).where(inArray(lineupSlot.id, emptied));
+  if (filled.length) await tx.insert(lineupSlot).values(filled);
   return l;
 }
 
@@ -201,12 +159,7 @@ export async function saveLineup(
 ) {
   const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
-    // Serialize all edits, publishes and confirmations for this match.
-    const [m] = await tx
-      .select({ id: match.id, teamId: match.teamId, kind: match.kind })
-      .from(match)
-      .where(eq(match.id, matchId))
-      .for("update");
+    const m = await lockMatch(tx, matchId);
     if (!m) throw new Error("Match not found");
     if (opts.teamId && m.teamId !== opts.teamId) throw new NotOnTeamError("That match isn't on this team.");
     if (m.kind !== "match") throw new Error("Lineups are only for matches.");
@@ -217,14 +170,20 @@ export async function saveLineup(
       .limit(1);
     if (resRow) throw new Error(LINEUP_RESULTS_LOCKED);
 
-    const ctx = (await loadMatchContext(tx, matchId))!;
-    const currentRevision = ctx.lineup?.revision ?? 0;
+    const rosterIds = await activeRosterIds(tx, m.teamId);
+    const rows = await tx
+      .select({ lineup, slot: lineupSlot })
+      .from(lineup)
+      .leftJoin(lineupSlot, eq(lineupSlot.lineupId, lineup.id))
+      .where(eq(lineup.matchId, matchId));
+    const edit = { format: getFormat(m.formatKey), rosterIds, lineup: rows[0]?.lineup ?? null, slotRows: rows.flatMap((r) => r.slot ?? []) };
+    const currentRevision = edit.lineup?.revision ?? 0;
     if (opts.expectedRevision !== undefined && currentRevision !== opts.expectedRevision) {
       throw new LineupConflictError(STALE_LINEUP_ERROR);
     }
-    if (ctx.lineup?.publishedAt && !opts.publishing) throw new Error(PUBLISHED_LINEUP_LOCKED);
+    if (edit.lineup?.publishedAt && !opts.publishing) throw new Error(PUBLISHED_LINEUP_LOCKED);
 
-    return writeLineupSlots(tx, ctx, checkedSlots(ctx, slots), now);
+    return writeLineupSlots(tx, matchId, edit, checkedSlots(edit, slots), now);
   });
 }
 
@@ -242,13 +201,9 @@ export async function saveLineupDraft(
 ) {
   const now = opts.now ?? new Date();
   return db.transaction(async (tx) => {
-    const [m] = await tx
-      .select({ id: match.id, kind: match.kind })
-      .from(match)
-      .where(and(eq(match.id, matchId), eq(match.teamId, teamId)))
-      .for("update");
-    if (!m || m.kind !== "match") throw new NotOnTeamError("That match isn't on this team.");
-    const clean = checkedSlots((await loadMatchContext(tx, matchId))!, slots);
+    const m = await lockMatch(tx, matchId);
+    if (!m || m.teamId !== teamId || m.kind !== "match") throw new NotOnTeamError("That match isn't on this team.");
+    const clean = checkedSlots({ format: getFormat(m.formatKey), rosterIds: await activeRosterIds(tx, teamId) }, slots);
     if (draftId === null) {
       const [draft] = await tx.insert(lineupDraft).values({ matchId, name: opts.name || "Untitled draft", slots: clean }).returning();
       return draft;
@@ -323,11 +278,7 @@ export async function publishLineup(
   // Commit the player list and notice queue together. Never hold the
   // transaction open while waiting for a provider.
   const committed = await db.transaction(async (tx) => {
-    const [m] = await tx
-      .select({ id: match.id, teamId: match.teamId, kind: match.kind })
-      .from(match)
-      .where(eq(match.id, matchId))
-      .for("update");
+    const m = await lockMatch(tx, matchId);
     if (!m) throw new Error("Match not found");
     if (opts.teamId && m.teamId !== opts.teamId) throw new NotOnTeamError("That match isn't on this team.");
     if (m.kind !== "match") {
@@ -382,7 +333,7 @@ export async function publishLineup(
         errors: [{ message: `Still open: ${openingsText(openings)}. Fill them, or choose to publish them as defaults.` }],
       };
     }
-    const l = await writeLineupSlots(tx, current, slots, now);
+    const l = await writeLineupSlots(tx, matchId, { ...current, rosterIds: current.candidates.map((c) => c.personId) }, slots, now);
     const next = l.version + 1;
     const rows = await tx.select().from(lineupSlot).where(eq(lineupSlot.lineupId, l.id));
     const audience = publishAudience({
@@ -414,16 +365,29 @@ export async function publishLineup(
   return { ok: true as const, version: committed.version, revision: committed.revision, ...result, warnings: committed.warnings };
 }
 
-/** Notice outcomes for the lineup's current published version. */
-export async function lineupNoticeStatus(db: DB, matchId: string) {
-  const [l] = await db.select().from(lineup).where(eq(lineup.matchId, matchId));
-  if (!l?.publishedAt) return null;
+/** Notice outcomes for the lineup's current published version, if this team has such a match. */
+export async function lineupNoticeStatus(db: DB, teamId: string, matchId: string) {
   const rows = await db
-    .select({ status: lineupNotice.status, name: person.name })
-    .from(lineupNotice)
-    .innerJoin(person, eq(person.id, lineupNotice.personId))
-    .where(and(eq(lineupNotice.lineupId, l.id), eq(lineupNotice.version, l.version)));
-  return { version: l.version, rows };
+    .select({ version: lineup.version, status: lineupNotice.status, name: person.name })
+    .from(lineup)
+    .innerJoin(match, eq(match.id, lineup.matchId))
+    .leftJoin(lineupNotice, and(eq(lineupNotice.lineupId, lineup.id), eq(lineupNotice.version, lineup.version)))
+    .leftJoin(person, eq(person.id, lineupNotice.personId))
+    .where(and(eq(lineup.matchId, matchId), eq(match.teamId, teamId), isNotNull(lineup.publishedAt)))
+    .orderBy(asc(person.name));
+  if (!rows.length) return null;
+  return { version: rows[0].version, rows: rows.flatMap(({ status, name }) => (status && name ? [{ status, name }] : [])) };
+}
+
+/** The match's what-if drafts, oldest change first, if it's this team's. */
+export async function lineupDrafts(db: DB, teamId: string, matchId: string) {
+  const rows = await db
+    .select({ draft: lineupDraft })
+    .from(lineupDraft)
+    .innerJoin(match, eq(match.id, lineupDraft.matchId))
+    .where(and(eq(lineupDraft.matchId, matchId), eq(match.teamId, teamId)))
+    .orderBy(asc(lineupDraft.updatedAt));
+  return rows.map((r) => r.draft);
 }
 
 export async function retryLineupNotices(db: DB, teamId: string, matchId: string, version: number, now = new Date()) {

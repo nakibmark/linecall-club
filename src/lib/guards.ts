@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { DB } from "@/db";
-import { match, membership } from "@/db/schema";
+import { match, membership, type Membership } from "@/db/schema";
 
 /**
  * Cross-team guards. A captain's teamId check only proves they run that team;
@@ -23,10 +23,15 @@ export async function personOnTeam(db: DB, teamId: string, personId: string) {
   return ms;
 }
 
+/** Whether an active member with this role runs the team. */
+export function captainRole(role: Membership["role"]) {
+  return role === "captain" || role === "co-captain";
+}
+
 export async function isCaptainOf(db: DB, teamId: string, personId: string) {
   const [ms] = await db
     .select({ role: membership.role, active: membership.active })
     .from(membership)
     .where(and(eq(membership.teamId, teamId), eq(membership.personId, personId)));
-  return !!ms && ms.active && (ms.role === "captain" || ms.role === "co-captain");
+  return !!ms && ms.active && captainRole(ms.role);
 }

@@ -1,17 +1,21 @@
 import "server-only";
 import { cache } from "react";
-import { and, asc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gt, gte, inArray } from "drizzle-orm";
 import { getDb } from "@/db";
-import { availability, availabilityRequest, lineup, lineupSlot, match, membership, person, team } from "@/db/schema";
-import { teamStats } from "./stats";
-import { getFormat } from "./usta";
+import { availability, availabilityRequest, lineup, lineupSlot, match, membership, person } from "@/db/schema";
+import { captainOf } from "./auth";
+import { loadSeason } from "./season";
 
-/** Deduped per request (React `cache`), so the team layout and its pages share one query. */
-export const getTeam = cache(async (teamId: string) => {
-  const db = await getDb();
-  const [t] = await db.select().from(team).where(eq(team.id, teamId));
-  return t ?? null;
-});
+/**
+ * These are deduped per request (React `cache`), so a page's parts can each
+ * ask for what they need. A `"use cache: private"` page has a scope of its
+ * own, though: it shares nothing with the layout and the title around it.
+ */
+
+/** The team, for its captains only. It comes with their sign-in, so once a page has checked access it costs nothing. */
+export async function getTeam(teamId: string) {
+  return (await captainOf(teamId))?.team ?? null;
+}
 
 export const getRoster = cache(async (teamId: string) => {
   const db = await getDb();
@@ -23,11 +27,8 @@ export const getRoster = cache(async (teamId: string) => {
     .orderBy(asc(person.name));
 });
 
-/** Season results. The layout's season record and most pages both need them. */
-export const getTeamStats = cache(async (teamId: string) => {
-  const t = await getTeam(teamId);
-  return teamStats(await getDb(), teamId, getFormat(t?.formatKey ?? ""));
-});
+/** The team's events with their lineups and results. See season.ts. */
+export const getSeason = cache(async (teamId: string) => loadSeason(await getDb(), teamId));
 
 /** Upcoming (and last week's) matches with every answer, ask and lineup status. */
 export async function getSeasonGrid(teamId: string, now = new Date()) {
@@ -50,23 +51,23 @@ export async function getSeasonGrid(teamId: string, now = new Date()) {
   return { matches, answers, asks, lineups, slots };
 }
 
-/** All of a team's events (matches, practices, clinics, socials), oldest first. */
-export async function getEvents(teamId: string) {
+/** All of a team's events (matches, practices, clinics, socials), oldest first, for pages that don't need the whole season. */
+export const getEvents = cache(async (teamId: string) => {
   const db = await getDb();
   return db.select().from(match).where(eq(match.teamId, teamId)).orderBy(asc(match.startsAt));
-}
+});
 
-/** Answers, asks and lineups for the given events. */
-export async function getEventData(eventIds: string[]) {
+/**
+ * Who has answered and who was asked, for all of a team's events or only the
+ * ones that start after `after`. Found through the team, so it can load
+ * beside the events instead of waiting for their ids.
+ */
+export async function getAnswers(teamId: string, after?: Date) {
   const db = await getDb();
-  if (!eventIds.length) return { answers: [], asks: [], lineups: [], slots: [] };
-  const [answers, asks, lineups] = await Promise.all([
-    db.select().from(availability).where(inArray(availability.matchId, eventIds)),
-    db.select().from(availabilityRequest).where(inArray(availabilityRequest.matchId, eventIds)),
-    db.select().from(lineup).where(inArray(lineup.matchId, eventIds)),
+  const wanted = and(eq(match.teamId, teamId), after && gt(match.startsAt, after));
+  const [answers, asks] = await Promise.all([
+    db.select(getTableColumns(availability)).from(availability).innerJoin(match, eq(match.id, availability.matchId)).where(wanted),
+    db.select(getTableColumns(availabilityRequest)).from(availabilityRequest).innerJoin(match, eq(match.id, availabilityRequest.matchId)).where(wanted),
   ]);
-  const slots = lineups.length
-    ? await db.select().from(lineupSlot).where(inArray(lineupSlot.lineupId, lineups.map((l) => l.id)))
-    : [];
-  return { answers, asks, lineups, slots };
+  return { answers, asks };
 }

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import {
   availability,
@@ -15,6 +15,7 @@ import {
   responseToken,
   team,
   type Match,
+  type Membership,
   type Person,
   type Response,
   type Source,
@@ -30,9 +31,8 @@ import type { Outcome } from "./messaging/outcomes";
 import { needsCaptain, spotNote, type PlayerSpot } from "./player-spot";
 import { parseSmsReply, type Reply } from "./parse";
 import { hashToken, newToken } from "./tokens";
-import { countQualifyingMatches, loadMatchAppearances, resolveChampionshipRules, stageRuleFor } from "./eligibility";
-import { isCandidateEligible } from "./lineup";
-import { inTz, shortWhen, ymd } from "./time";
+import { availableSubs, loadMatchContext } from "./match-context";
+import { inTz, shortWhen } from "./time";
 import { getFormat, totalSlots } from "./usta";
 import { eventLine } from "./events";
 import { NotOnTeamError } from "./guards";
@@ -110,22 +110,40 @@ type ResponseInput = {
 };
 
 /** Now, or just after this player's last history entry: two changes in the same millisecond still need an order. */
-async function nextEntryTime(tx: Tx, matchId: string, personId: string) {
-  const [last] = await tx
-    .select({ at: availabilityEvent.createdAt })
-    .from(availabilityEvent)
-    .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)))
-    .orderBy(desc(availabilityEvent.createdAt))
-    .limit(1);
-  return new Date(Math.max(Date.now(), last ? last.at.getTime() + 1 : 0));
+function nextEntryTime(last: Date | null | undefined) {
+  return new Date(Math.max(Date.now(), last ? last.getTime() + 1 : 0));
 }
 
+/**
+ * This player's answer for the match, when their history last changed, and
+ * their place in its lineup. Read it once the match is locked: a query that
+ * waits for the lock still sees the other tables as they were before.
+ */
+async function playerState(tx: Tx, matchId: string, personId: string) {
+  const lastEntry = tx
+    .select({ at: max(availabilityEvent.createdAt) })
+    .from(availabilityEvent)
+    .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)));
+  const [row] = await tx
+    .select({
+      answer: availability,
+      lastEntryAt: sql<Date | null>`(${lastEntry})`.mapWith(availabilityEvent.createdAt),
+      slot: lineupSlot,
+      publishedAt: lineup.publishedAt,
+    })
+    .from(match)
+    .leftJoin(availability, and(eq(availability.matchId, match.id), eq(availability.personId, personId)))
+    .leftJoin(lineup, eq(lineup.matchId, match.id))
+    .leftJoin(lineupSlot, and(eq(lineupSlot.lineupId, lineup.id), eq(lineupSlot.personId, personId)))
+    .where(eq(match.id, matchId))
+    .limit(1);
+  return row;
+}
+
+type PlayerState = Awaited<ReturnType<typeof playerState>>;
+
 /** Write the current availability row and its append-only history inside a caller's transaction. */
-async function writeResponse(tx: Tx, input: ResponseInput, gaveUpConfirmation?: "confirmed" | "pending") {
-  const [prev] = await tx
-    .select()
-    .from(availability)
-    .where(and(eq(availability.matchId, input.matchId), eq(availability.personId, input.personId)));
+async function writeResponse(tx: Tx, input: ResponseInput, { answer: prev, lastEntryAt }: PlayerState, gaveUpConfirmation?: "confirmed" | "pending") {
   const note = input.note ?? null;
   const respondedAt = new Date();
   if (prev && prev.response === input.response && note === (prev.note ?? null)) {
@@ -154,7 +172,7 @@ async function writeResponse(tx: Tx, input: ResponseInput, gaveUpConfirmation?: 
       previousAt: prev?.respondedAt ?? null,
       gaveUpConfirmation,
       source: input.source,
-      createdAt: await nextEntryTime(tx, input.matchId, input.personId),
+      createdAt: nextEntryTime(lastEntryAt),
     })
     .returning({ id: availabilityEvent.id });
   return { changed: true as const, previous: prev?.response ?? null, eventId: event.id };
@@ -184,11 +202,11 @@ export async function recordResponse(db: DB, { askBeforeDropout, giveUpLine, ...
     const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, input.matchId)).for("update");
     if (!m) throw new Error("Match not found");
 
-    const slot = input.response === "no" ? await publishedSlot(tx, input.matchId, input.personId) : null;
-    const giving = slot && slot.confirmation !== "declined" ? slot : null;
+    const state = await playerState(tx, input.matchId, input.personId);
+    const giving = input.response === "no" && state.publishedAt && state.slot?.confirmation !== "declined" ? state.slot : null;
     if (giving && (askBeforeDropout || giveUpLine !== undefined) && giving.line !== giveUpLine) throw new SpotAtStakeError(giving.line);
 
-    const change = await writeResponse(tx, input, giving?.confirmation === "declined" ? undefined : giving?.confirmation);
+    const change = await writeResponse(tx, input, state, giving?.confirmation === "declined" ? undefined : giving?.confirmation);
     if (!change.changed) return { changed: false as const, dropoutLine: null };
     if (giving) {
       await tx.update(lineupSlot).set({ confirmation: "declined" }).where(eq(lineupSlot.id, giving.id));
@@ -229,7 +247,7 @@ export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string)
     // Same lock as every other write about this match.
     await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
     const [latest] = await tx
-      .select({ id: availabilityEvent.id })
+      .select({ id: availabilityEvent.id, at: availabilityEvent.createdAt })
       .from(availabilityEvent)
       .where(and(eq(availabilityEvent.matchId, matchId), eq(availabilityEvent.personId, personId)))
       .orderBy(desc(availabilityEvent.createdAt))
@@ -264,7 +282,7 @@ export async function undoCaptainAnswer(db: DB, teamId: string, eventId: string)
       previousSource: current.source,
       previousAt: current.respondedAt,
       source: "captain",
-      createdAt: await nextEntryTime(tx, matchId, personId),
+      createdAt: nextEntryTime(latest.at),
     });
     const back = event.gaveUpConfirmation && slot?.confirmation === "declined" ? slot : null;
     if (back) await tx.update(lineupSlot).set({ confirmation: event.gaveUpConfirmation! }).where(eq(lineupSlot.id, back.id));
@@ -324,9 +342,11 @@ export async function answerFromLink(
   db: DB,
   input: { token: string; matchId: string; response: Response; note?: string | null; askBeforeDropout?: boolean; giveUpLine?: string },
 ): Promise<{ spot: PlayerSpot | null }> {
-  const tok = await resolveToken(db, input.token);
+  const [tok, [m]] = await Promise.all([
+    resolveToken(db, input.token),
+    db.select().from(match).where(eq(match.id, input.matchId)),
+  ]);
   if (!tok) throw new AnswerRefusedError("This link has expired. Ask your captain for a new one.");
-  const [m] = await db.select().from(match).where(eq(match.id, input.matchId));
   if (!m || m.teamId !== tok.teamId) throw new AnswerRefusedError("That match isn't on this team.");
   if (m.status === "cancelled") throw new AnswerRefusedError("This event was cancelled.");
   if (tok.kind === "lineup") {
@@ -339,18 +359,21 @@ export async function answerFromLink(
     // Broadcast links only grant reading and answering that broadcast (ADR 0006).
     throw new AnswerRefusedError("This link can't record availability.");
   }
-  await db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id));
-  if (tok.kind !== "availability") return { spot: null };
-  return { spot: (await playerSpots(db, tok.personId, [m.id])).get(m.id) ?? null };
+  const [spots] = await Promise.all([
+    playerSpots(db, tok.personId, tok.kind === "availability" ? [m.id] : []),
+    db.update(responseToken).set({ lastUsedAt: new Date() }).where(eq(responseToken.id, tok.id)),
+  ]);
+  return { spot: spots.get(m.id) ?? null };
 }
 
 export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: string, line: string) {
-  const [m] = await db.select().from(match).where(eq(match.id, matchId));
-  if (!m) return;
-  const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
-  const [p] = await db.select().from(person).where(eq(person.id, personId));
-  if (!t || !p) return;
-  const subs = await availableSubs(db, m);
+  const [ctx, [p]] = await Promise.all([
+    loadMatchContext(db, matchId),
+    db.select().from(person).where(eq(person.id, personId)),
+  ]);
+  if (!ctx || !p) return;
+  const { match: m, team: t } = ctx;
+  const subs = availableSubs(ctx);
   const when = shortWhen(m.startsAt, t.timezone);
   const subText = subs.length ? `Available subs: ${subs.map((s) => s.name).join(", ")}.` : "No eligible unused players have said yes.";
   const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
@@ -362,11 +385,12 @@ export async function alertCaptainsOfDropout(db: DB, matchId: string, personId: 
 }
 
 export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId: string, line: string) {
-  const [m] = await db.select().from(match).where(eq(match.id, matchId));
-  if (!m) return;
-  const [t] = await db.select().from(team).where(eq(team.id, m.teamId));
-  const [p] = await db.select().from(person).where(eq(person.id, personId));
-  if (!t || !p) return;
+  const [[found], [p]] = await Promise.all([
+    db.select({ match, team }).from(match).innerJoin(team, eq(team.id, match.teamId)).where(eq(match.id, matchId)),
+    db.select().from(person).where(eq(person.id, personId)),
+  ]);
+  if (!found || !p) return;
+  const { match: m, team: t } = found;
   const when = shortWhen(m.startsAt, t.timezone);
   const link = `${appUrl()}/teams/${t.id}/lineup/${m.id}`;
   await alertCaptains(db, t.id, {
@@ -379,49 +403,6 @@ export async function alertCaptainsOfReconfirm(db: DB, matchId: string, personId
 async function alertCaptains(db: DB, teamId: string, msg: { sms: string; subject: string; email: string }) {
   const captains = await captainsOf(db, teamId);
   await notifyAll(db, teamId, captains.map((person) => ({ person, msg: { kind: "captain-alert", ...msg } })));
-}
-
-/** Players who said yes/maybe, aren't in this match's lineup and could be put in it under its eligibility rules. */
-export async function availableSubs(db: DB, m: Match) {
-  const [rows, playing, [t], appearances] = await Promise.all([
-    db
-      .select({ person, membership, answer: availability.response })
-      .from(availability)
-      .innerJoin(person, eq(person.id, availability.personId))
-      .innerJoin(membership, and(eq(membership.personId, person.id), eq(membership.teamId, m.teamId)))
-      .where(and(eq(availability.matchId, m.id), inArray(availability.response, ["yes", "maybe"]), eq(membership.active, true))),
-    db
-      .select({ personId: lineupSlot.personId })
-      .from(lineupSlot)
-      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-      .where(eq(lineup.matchId, m.id)),
-    db.select().from(team).where(eq(team.id, m.teamId)),
-    // Only championship matches have a match minimum to check.
-    m.stage !== "local" ? loadMatchAppearances(db, m.teamId, { before: m.startsAt, excludeMatchId: m.id }) : null,
-  ]);
-  const inLineup = new Set(playing.map((r) => r.personId));
-  const rules = resolveChampionshipRules(t);
-  const stageRule = m.stage !== "local" ? stageRuleFor(rules, m.stage) : null;
-  const matchDate = ymd(m.startsAt, t.timezone);
-  const eligible = ({ person: p, membership: ms }: (typeof rows)[number]) => {
-    const counts = stageRule ? countQualifyingMatches(appearances?.byPerson.get(p.id) ?? [], p.ratingType, stageRule) : null;
-    return isCandidateEligible(
-      {
-        ntrp: p.ntrp,
-        ratingType: p.ratingType,
-        eligibilityStatus: ms.eligibilityStatus,
-        onTennisLink: ms.onTennisLink,
-        ustaExpires: ms.ustaExpires,
-        stageQualifying: counts?.qualifying,
-        stageRequired: counts?.required,
-      },
-      { teamLevel: t.level, matchDate, matchStage: m.stage, championshipRules: rules },
-    );
-  };
-  return rows
-    .filter((r) => !inLineup.has(r.person.id) && eligible(r))
-    .sort((a, b) => (a.answer === b.answer ? a.person.name.localeCompare(b.person.name) : a.answer === "yes" ? -1 : 1))
-    .map((r) => r.person);
 }
 
 export async function captainsOf(db: DB, teamId: string) {
@@ -1013,25 +994,22 @@ export async function setSlotConfirmation(
     const [m] = await tx.select({ id: match.id }).from(match).where(eq(match.id, matchId)).for("update");
     if (!m) return null;
 
-    const [row] = await tx
-      .select({ slot: lineupSlot, lineup })
-      .from(lineupSlot)
-      .innerJoin(lineup, eq(lineup.id, lineupSlot.lineupId))
-      .where(and(eq(lineup.matchId, matchId), eq(lineupSlot.personId, personId)));
-    if (!row) return null;
+    const state = await playerState(tx, matchId, personId);
+    const { slot, publishedAt } = state;
+    if (!slot) return null;
 
     let alert: "dropout" | "reconfirm" | null = null;
-    if (row.slot.confirmation !== confirmation) {
-      await tx.update(lineupSlot).set({ confirmation }).where(eq(lineupSlot.id, row.slot.id));
+    if (slot.confirmation !== confirmation) {
+      await tx.update(lineupSlot).set({ confirmation }).where(eq(lineupSlot.id, slot.id));
       await writeResponse(tx, {
         matchId,
         personId,
         response: confirmation === "declined" ? "no" : "yes",
         source,
-      });
-      if (row.lineup.publishedAt) {
+      }, state);
+      if (publishedAt) {
         if (confirmation === "declined") alert = "dropout";
-        else if (row.slot.confirmation === "declined" && confirmation === "confirmed") alert = "reconfirm";
+        else if (slot.confirmation === "declined" && confirmation === "confirmed") alert = "reconfirm";
       }
     } else {
       // The captain may have recorded this same answer. A player explicitly
@@ -1041,7 +1019,7 @@ export async function setSlotConfirmation(
         eq(availability.response, confirmation === "declined" ? "no" : "yes"), eq(availability.source, "captain"),
       ));
     }
-    return { line: row.slot.line, alert };
+    return { line: slot.line, alert };
   });
   if (!result) return null;
   if (result.alert === "dropout") {
@@ -1067,20 +1045,23 @@ type Named = { id: string; name: string };
  * reminder. `ifNeeded` and unanswered players are kept apart because asking
  * the first group again is the captain's choice.
  */
-export async function requestPlan(db: DB, teamId: string, matchId: string, now = new Date()) {
-  const [[t], [m], answers, asks, members] = await Promise.all([
-    db.select().from(team).where(eq(team.id, teamId)),
-    db.select().from(match).where(and(eq(match.id, matchId), eq(match.teamId, teamId))),
-    db.select().from(availability).where(eq(availability.matchId, matchId)),
-    db.select().from(availabilityRequest).where(eq(availabilityRequest.matchId, matchId)),
-    activeMembers(db, teamId),
-  ]);
-  if (!t || !m || m.startsAt <= now || m.status !== "scheduled") return null;
+export function requestPlan(
+  { team: t, match: m, members, answers, asks }: {
+    team: Team;
+    match: Match;
+    members: { person: Person; membership: Membership }[];
+    answers: Pick<typeof availability.$inferSelect, "matchId" | "personId" | "response">[];
+    asks: Pick<typeof availabilityRequest.$inferSelect, "matchId" | "personId" | "sentAt" | "lastRemindedAt">[];
+  },
+  now = new Date(),
+) {
+  if (m.startsAt <= now || m.status !== "scheduled") return null;
   const plan = { first: [] as Named[], again: [] as Named[], ifNeeded: [] as (Named & { asked: boolean })[], justAsked: [] as string[], unreachable: [] as Named[] };
-  for (const { person: p } of members) {
-    const a = answers.find((x) => x.personId === p.id);
+  for (const { person: p, membership: ms } of members) {
+    if (!ms.active) continue;
+    const a = answers.find((x) => x.matchId === m.id && x.personId === p.id);
     if (a && a.response !== "maybe") continue;
-    const req = asks.find((x) => x.personId === p.id);
+    const req = asks.find((x) => x.matchId === m.id && x.personId === p.id);
     if (!canReach(t, p)) {
       if (!a) plan.unreachable.push({ id: p.id, name: p.name });
     } else if (req && (req.lastRemindedAt ?? req.sentAt).getTime() > now.getTime() - REMIND_NOW_COOLDOWN_MS) {
