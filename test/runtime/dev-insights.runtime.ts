@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { openBrowser } from "./browser";
 import { serveSeason } from "./season";
 
 /**
@@ -36,4 +37,30 @@ it("has nothing to say about any page", async () => {
   const progress = /^ ?[○✓] Compil(ing|ed) .*$/;
   const rest = last.replace(SLOW_DISK, "").split("\n").filter((line) => line.trim() && !requests.test(line) && !progress.test(line));
   expect(rest.join("\n")).toBe("");
+});
+
+it("has nothing to say about an answer tapped before React takes over", async () => {
+  const { app, pages } = season;
+  const before = app.log().length;
+  const browser = await openBrowser();
+  const player = await browser.window(app.url, "", { width: 390, height: 844 });
+  try {
+    player.hold("script");
+    await player.openInFrame(pages.open[1]);
+    await player.until("the answers to appear while scripts are held", () => !!frames[0].document.querySelector("#deck > [data-front=true] [data-answers] button"), undefined);
+    expect(player.held()).toBeGreaterThan(0);
+    await player.run(() => {
+      const page = frames[0] as typeof globalThis & Window & { said: string[] };
+      page.said = [];
+      for (const level of ["error", "warn"] as const) page.console[level] = (...args) => void page.said.push(args.map(String).join(" "));
+      page.document.querySelector<HTMLButtonElement>("#deck > [data-front=true] [data-answers] button")!.click();
+    }, undefined);
+    player.release();
+    await player.until("the answer to be saved", () => frames[0].document.body.innerText.includes("✓ Saved Yes"), undefined);
+    expect(await player.run(() => (frames[0] as unknown as { said: string[] }).said, undefined)).toEqual([]);
+    expect(app.log().slice(before)).not.toMatch(/warn|error|hydrat|⚠|⨯/i);
+  } finally {
+    await player.close();
+    await browser.close();
+  }
 });
