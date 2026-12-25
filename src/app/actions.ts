@@ -63,6 +63,7 @@ import { deliverySummary, sendSummary } from "@/lib/messaging/outcomes";
 import { suggestLineup, type Slots } from "@/lib/lineup";
 import {
   answerBroadcast,
+  BroadcastAnswerError,
   deleteBroadcast,
   markBroadcastOpened,
   pingNonResponders,
@@ -920,6 +921,19 @@ export async function broadcastAnswerAction(fd: FormData) {
   const db = await getDb();
   await answerBroadcast(db, token, str(fd, "answer"));
   revalidatePath(`/r/${token}`);
+}
+
+export async function surveyAnswerAction(_: FormState, fd: FormData): Promise<FormState> {
+  const token = str(fd, "token");
+  const db = await getDb();
+  try {
+    await answerBroadcast(db, token, str(fd, "answer"));
+  } catch (e) {
+    if (e instanceof BroadcastAnswerError) return { error: e.message.replace(/\.$/, "") };
+    throw e;
+  }
+  revalidatePath(`/r/${token}`);
+  return {};
 }
 
 // --- Demo ---------------------------------------------------------------------

@@ -47,7 +47,7 @@ export function LineupReview({
   const warnings = issues.filter((i) => i.level === "warning");
   const empty = !live && !openings.players;
   const names = (ids: string[]) => ids.map(nameOf);
-  const messages = Object.values(audience).flat();
+  const messages = [...audience.assignment, ...audience.removal, ...audience.info];
   const unreachable = messages.filter((id) => !reachable(id));
   const assignment = audience.assignment.filter(reachable);
   const removal = audience.removal.filter(reachable);
@@ -134,6 +134,7 @@ export function LineupReview({
                   {assignment.length > 0 && <ReviewLine title="Get their line and partner to confirm" names={names(assignment)} />}
                   {removal.length > 0 && <ReviewLine title="Told they’re out of the lineup" names={names(removal)} />}
                   {info.length > 0 && <ReviewLine title="Told they’re sitting this one out" names={names(info)} />}
+                  {audience.leftOut.length > 0 && <ReviewLine title="Not messaged because they said No" names={names(audience.leftOut)} />}
                   {unreachable.length > 0 && <ReviewLine title="No way to reach" names={names(unreachable)} />}
                 </dl>
               ) : (

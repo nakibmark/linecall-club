@@ -13,7 +13,7 @@ import {
   type Match,
   type Team,
 } from "@/db/schema";
-import { type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup } from "./lineup";
+import { type Slots, lineupOpenings, publishAudience, slotKeys, validateLineup, wantsLineupNews } from "./lineup";
 import { loadMatchContext, type MatchContext } from "./match-context";
 import { getFormat } from "./usta";
 import { issueTokens, responseUrl, settingsOf } from "./availability";
@@ -256,10 +256,11 @@ export function openingsText({ open }: Pick<ReturnType<typeof lineupOpenings>, "
 /**
  * Publish: bump the version and notify only players whose spot is new or
  * changed since they were last told, plus anyone taken off the lineup.
- * On the first publish, the rest of the team gets the lineup for information.
+ * On the first publish, the rest of the team gets the lineup for information,
+ * except players who said No (see publishAudience).
  *
- * A first publish with nobody in it is always refused: it could only tell the
- * whole team they're sitting out. Open positions are refused unless the
+ * A first publish with nobody in it is always refused: it could only tell
+ * people they're sitting out. Open positions are refused unless the
  * caller passes `acceptOpenings` (see ADR 0005).
  */
 export async function publishLineup(
@@ -341,7 +342,7 @@ export async function publishLineup(
       firstPublish: !wasPublished,
       saved: savedSlots(current.slotRows),
       slots: Object.fromEntries(rows.map((r) => [`${r.line}-${r.position}`, r.personId])),
-      rosterIds: current.candidates.map((c) => c.personId),
+      roster: current.candidates,
     });
     const kinds = new Map<string, typeof lineupNotice.$inferInsert.kind>();
     for (const kind of ["assignment", "removal", "info"] as const) for (const id of audience[kind]) kinds.set(id, kind);
@@ -435,12 +436,14 @@ async function sendLineupNotices(db: DB, matchId: string, version: number, mode:
   const mine = new Set(claims.map((c) => c.id));
   const claimed = pending.filter((n) => mine.has(n.id));
 
-  // Leave out notices that no longer apply: the player left the team, or an
-  // assignment they already know about or have given up.
+  // Leave out notices that no longer apply: the player left the team, an
+  // assignment they already know about or have given up, or a lineup without
+  // them when they've said No since (say, before a failed one is resent).
   const current = claimed.flatMap((notice) => {
     const p = people.get(notice.personId);
     const row = notice.kind === "assignment" ? slotRows.find((slot) => slot.personId === notice.personId) : undefined;
     if (!p || (notice.kind === "assignment" && (!row || row.notifiedVersion != null || row.confirmation === "declined"))) return [];
+    if (notice.kind === "info" && !candidates.some((c) => c.personId === p.id && wantsLineupNews(c))) return [];
     return [{ notice, p, row }];
   });
   const assigned = current.filter((c) => c.row);

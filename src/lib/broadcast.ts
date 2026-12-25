@@ -132,6 +132,18 @@ async function upcomingEvents(db: DB, t: Team, now: Date) {
   return rows.map((m) => `${shortWhen(m.startsAt, t.timezone)} ${eventLine(m)}${m.venue ? ` @ ${m.venue}` : ""}`);
 }
 
+/**
+ * What a survey email's button calls its choice in the link. It's made from
+ * the choice's words, so a link can only ever mean the words the player read,
+ * however long they are and wherever they are in the list.
+ */
+export const choiceKey = (choice: string) => hashToken(choice).slice(0, 12);
+
+/** The survey's own choice that a link names, if it still has it. */
+export function choiceFor(b: Pick<Broadcast, "kind" | "options">, key: string) {
+  return b.kind === "survey" ? b.options?.find((o) => choiceKey(o) === key) : undefined;
+}
+
 function compose(b: Broadcast, t: Team, p: Person, url: string, comingUp: string[]) {
   const first = p.name.split(" ")[0];
   const action =
@@ -144,8 +156,9 @@ function compose(b: Broadcast, t: Team, p: Person, url: string, comingUp: string
       `Hi ${first},`,
       b.body.trim(),
       ...(comingUp.length ? [{ heading: "Coming up", items: comingUp }] : []),
-      ...(b.kind === "survey" ? [{ heading: b.title, items: b.options ?? [] }] : []),
-      { buttons: [{ label: action, href: url, primary: true }] },
+      b.kind === "survey"
+        ? { heading: b.title, buttons: (b.options ?? []).map((o) => ({ label: o, href: `${url}?a=${choiceKey(o)}` })) }
+        : { buttons: [{ label: action, href: url, primary: true }] },
     ]),
   };
 }
@@ -382,17 +395,21 @@ export async function markBroadcastOpened(db: DB, token: string, now = new Date(
   return true;
 }
 
+export class BroadcastAnswerError extends Error {}
+
 /** Survey choice, or "ack" for an announcement/newsletter. */
 export async function answerBroadcast(db: DB, token: string, answer: string, now = new Date()) {
   const tok = await resolveToken(db, token, now);
-  if (!tok || tok.kind !== "broadcast" || !tok.broadcastId) throw new Error("This link has expired.");
+  if (!tok || tok.kind !== "broadcast" || !tok.broadcastId) throw new BroadcastAnswerError("This link has expired.");
   const [b] = await db.select().from(broadcast).where(eq(broadcast.id, tok.broadcastId));
-  if (b.kind === "survey" && !(b.options ?? []).includes(answer)) throw new Error("Pick one of the choices.");
-  if (b.kind !== "survey" && answer !== "ack") throw new Error("Bad answer");
+  if (!b) throw new BroadcastAnswerError("This link has expired.");
+  if (b.kind === "survey" && !(b.options ?? []).includes(answer)) throw new BroadcastAnswerError("Pick one of the choices.");
+  if (b.kind !== "survey" && answer !== "ack") throw new BroadcastAnswerError("Bad answer");
   await db
     .update(broadcastRecipient)
     .set({ answer, answeredAt: now, openedAt: sql`coalesce(${broadcastRecipient.openedAt}, ${now})` })
     .where(and(eq(broadcastRecipient.broadcastId, b.id), eq(broadcastRecipient.personId, tok.personId)));
+  await db.update(responseToken).set({ lastUsedAt: now }).where(eq(responseToken.id, tok.id));
   return b;
 }
 

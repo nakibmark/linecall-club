@@ -494,7 +494,7 @@ export function LineupBuilder(p: Props) {
           issues={issues}
           openings={lineupOpenings(p.format, slots)}
           reachable={(id) => !!byId.get(id)?.reachable}
-          audience={publishAudience({ firstPublish: !live, saved: p.saved, slots, rosterIds: p.players.map((c) => c.personId) })}
+          audience={publishAudience({ firstPublish: !live, saved: p.saved, slots, roster: p.players })}
           version={(p.published?.version ?? 0) + 1}
           live={live}
           pending={pending}
