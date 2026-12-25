@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18">
+  <g transform="skewX(-10) translate(1.6 0)">
+    <path d="M2.8 2.6 V14.6 H14.6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="square"/>
+    <path d="M14.2 5.5 A3.9 3.9 0 1 0 14.2 11.1" fill="none" stroke="currentColor" stroke-width="2.15"/>
+    <circle cx="11.8" cy="8.3" r="1.8" fill="currentColor"/>
+  </g>
+</svg>

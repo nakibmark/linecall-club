@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="188mm" height="236mm" viewBox="0 0 188 236">
+  <title>Line Call Club — Banked L stencil</title>
+  <rect width="188" height="236" fill="white"/>
+  <g fill="#151515" font-family="Helvetica, Arial, sans-serif">
+    <text x="6" y="12" font-weight="bold" font-size="8" font-style="italic" letter-spacing="-.45">Line Call Club</text>
+    <text x="182" y="12" font-weight="bold" font-size="6" text-anchor="end">Nº 03</text>
+    <path stroke="#151515" stroke-width=".5" d="M6 17H182M6 203H182"/>
+    <path stroke="#151515" stroke-width=".3" d="M94 20V28M94 192V200M4 110H12M176 110H184"/>
+    <g transform="translate(14 30) scale(1.25)">
+  <path d="M23 12H41L26 69Q18 101 52 101H119L114 118H49Q-3 118 9 68Z"/>
+  <path d="M51 12H69L54 71Q53 75 58 75H126L121 92H55Q30 92 36 69Z"/>
+  <circle cx="95" cy="39" r="26"/>
+    </g>
+    <text x="6" y="214" font-size="5.2" font-weight="bold">Banked L</text>
+    <text x="6" y="221" font-size="3.8">Print at 100% and check the scale. Cut out the three black shapes.</text>
+    <text x="6" y="228" font-size="3.8">Align the four ticks with the center of the string bed.</text>
+    <path stroke="#151515" fill="none" stroke-width=".35" d="M132 218V224M132 221H182M182 218V224"/>
+    <text x="157" y="228" font-size="3.8" text-anchor="middle">50 mm</text>
+  </g>
+</svg>

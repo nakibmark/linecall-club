@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" color="#161616">
+  <g transform="rotate(-16 64 64)">
+    <path d="M18 62 H110 M68 62 V110" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="square"/>
+    <circle cx="46" cy="40" r="15" fill="currentColor"/>
+  </g>
+</svg>

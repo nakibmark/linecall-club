@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Line Call Club — String test</title>
+<style>
+*{box-sizing:border-box}body{max-width:900px;margin:auto;color:var(--foreground,#221e1b);font:14px/1.3 var(--font-sans,system-ui)}main{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+section{position:relative;background:#ece6d8;color:#181919;border-radius:var(--radius,12px);overflow:hidden;display:grid;grid-template-columns:34% 66%;align-items:center}
+h2{font-size:clamp(14px,2.2vw,20px);line-height:1.05;letter-spacing:-.05em;margin:0}
+small{display:block;letter-spacing:.02em;font:11px var(--font-mono,monospace);margin-bottom:6px;color:#8b462d}
+article{padding:0 0 0 15%;z-index:1}
+svg{display:block;width:100%}
+article svg{width:80%;margin:22% 0}
+footer{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:14px}
+label{display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer}
+input{accent-color:#c1391d;margin:0;width:16px;height:16px}
+@media(max-width:600px){main{grid-template-columns:1fr}section{grid-template-columns:39% 61%}h2{font-size:18px}article svg{width:70%}footer{gap:9px}label{font-size:12px}}
+</style>
+<footer><label><input type="checkbox" id="shift">Shift half a string</label><label><input type="checkbox" id="dense">18 × 20</label><label><input type="checkbox" id="ink">Black ink</label></footer>
+<main></main>
+<script>
+const cuts=["  <path d=\"M8 12H17V70A41 41 0 0 0 58 111H120V120H58A50 50 0 0 1 8 70Z\"/>\n  <path d=\"M22 12H31V70A27 27 0 0 0 58 97H120V106H58A36 36 0 0 1 22 70Z\"/>\n  <path d=\"M36 12H45V70A13 13 0 0 0 58 83H120V92H58A22 22 0 0 1 36 70Z\"/>\n  <path d=\"M52 48A31 31 0 0 1 86 13C76 36 63 29 52 48ZM53 55C68 31 82 42 91 14A31 31 0 0 1 114 40C97 60 84 48 74 74A31 31 0 0 1 53 55ZM114 47A31 31 0 0 1 79 75C88 54 100 65 114 47Z\"/>","  <path d=\"M23 12H41L26 69Q18 101 52 101H119L114 118H49Q-3 118 9 68Z\"/>\n  <path d=\"M51 12H69L54 71Q53 75 58 75H126L121 92H55Q30 92 36 69Z\"/>\n  <circle cx=\"95\" cy=\"39\" r=\"26\"/>","<path d=\"M26 24 V96 H98\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"12\" stroke-linecap=\"square\" stroke-linejoin=\"miter\" transform=\"translate(64 64) scale(0.92) translate(-64 -64) skewX(-10) translate(12 0)\"/><path d=\"M96 42 A26 26 0 1 0 96 78\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"11.5\" stroke-linecap=\"butt\" transform=\"translate(64 64) scale(0.92) translate(-64 -64) skewX(-10) translate(12 0)\"/><circle cx=\"83\" cy=\"60\" r=\"11\" fill=\"currentColor\" transform=\"translate(64 64) scale(0.92) translate(-64 -64) skewX(-10) translate(12 0)\"/>","<path d=\"M18 62 H110 M68 62 V110\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"11\" stroke-linecap=\"square\" transform=\"rotate(-16 64 64)\"/><circle cx=\"46\" cy=\"40\" r=\"15\" fill=\"currentColor\" transform=\"rotate(-16 64 64)\"/>"]
+const names=['Club stripes','Banked L','Flying LC','Service T']
+const hoop='M135 14C201 14 250 72 250 154C250 231 199 294 135 294S20 231 20 154C20 72 69 14 135 14Z'
+function render(){
+const dense=document.getElementById('dense').checked, shifted=document.getElementById('shift').checked;
+const color=document.getElementById('ink').checked?'#171311':'#b2250a'
+const m=dense?18:16,c=dense?20:19,dx=210/(m-1),dy=258/(c-1);
+let strings='';
+for(let i=0;i<m;i++)strings+='M'+(30+dx*i)+' 5V305'
+for(let i=0;i<c;i++)strings+='M10 '+(25+dy*i)+'H260'
+document.querySelector('main').innerHTML=cuts.map((cut,i)=>{
+const outline=(w,col)=>'<path d="'+hoop+'" fill="none" stroke="'+col+'" stroke-width="'+w+'"/>'
+return '<section><article><small>0'+(i+1)+'</small><h2>'+names[i]+'</h2>'+
+'<svg viewBox="0 0 128 128" aria-hidden="true">'+cut+'</svg>'+
+'<small>' +m+' × '+c+'</small></article>'+
+'<svg viewBox="0 -2 270 344" role="img" aria-label="'+names[i]+' on simulated racket strings">'+
+'<defs><clipPath id="face'+i+'"><path d="'+hoop+'"/></clipPath><mask id="mask'+i+'" maskUnits="userSpaceOnUse" x="-32" y="-32" width="192" height="192"><g fill="white" transform="'+(['','','translate(64 64) scale(1.36) translate(-64 -64)','translate(64 64) scale(1.12) translate(-64 -64)'][i])+'">'+cut.replaceAll('currentColor','white')+'</g></mask></defs>'+
+'<path d="M71 271Q114 307 114 348H156Q156 306 199 271" fill="#c49357" stroke="#533621" stroke-width="3"/>'+
+'<path d="M100 287Q122 306 122 348H148Q148 306 170 287" fill="#75391e"/>'+
+'<path d="M120 299H150L144 348H126Z" fill="#e6b478"/>'+
+'<path d="M109 319Q135 333 161 319L158 328Q135 341 112 328Z" fill="#161b21"/>'+
+'<path d="M112 331Q135 343 158 331L157 335Q135 347 113 335Z" fill="#bf3016"/>'+
+'<g clip-path="url(#face'+i+')"><path d="'+strings+'" stroke="#c9b993" stroke-width="2.15"/><path d="'+strings+'" stroke="#fff8e7" stroke-width="1.18"/>'+
+'<g transform="translate('+(45+(shifted?dx/2:0))+' '+(64+(shifted?dy/2:0))+') scale(1.40625)"><g mask="url(#mask'+i+')"><g transform="scale(.71111111) translate('+(-45-(shifted?dx/2:0))+' '+(-64-(shifted?dy/2:0))+')"><path d="'+strings+'" stroke="'+color+'" stroke-width="2.16"/></g></g></g></g>'+
+outline(17,'#4d2e19')+outline(15,'#d0a05f')+outline(12,'#754120')+outline(10,'#f3d599')+outline(7,'#422c1c')+outline(5,'#a65b2e')+outline(2,'#db9d60')+
+'<path d="'+hoop+'" fill="none" stroke="#482816" stroke-dasharray="2 11" stroke-width="3"/></svg></section>'
+}).join('')
+}
+document.querySelector('footer').onchange=render;render()
+</script></html>

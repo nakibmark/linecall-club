@@ -6,6 +6,7 @@ Instructions for coding agents (and humans) working in this repository. Read thi
 - [docs/domain-model.md](docs/domain-model.md): domain terms, entities, invariants.
 - [docs/decisions/](docs/decisions/): architecture decision records (ADRs). Check them before changing anything they cover.
 - [docs/design.md](docs/design.md): the visual language ("Quiet"). Read it before changing UI.
+- [The shirt you keep](docs/brand/README.md): the creative brief for Line Call Club. Read it before work on identity, customer-facing copy, illustration, or product design. Look at the linked studies, too. The brief explains how to carry the club's character into Quiet.
 
 ## What this is
 
