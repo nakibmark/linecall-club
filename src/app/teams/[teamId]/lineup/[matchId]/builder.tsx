@@ -214,7 +214,7 @@ export function LineupBuilder(p: Props) {
       <p aria-live="polite" className="sr-only">{announce}</p>
 
       {/* Above the courts on a wide screen, within thumb's reach on a phone. */}
-      <div data-builder-bar className="sticky z-10 flex flex-wrap items-center gap-2 border-line bg-background/95 py-2 backdrop-blur max-lg:bottom-0 max-lg:order-last max-lg:-mx-4 max-lg:border-t max-lg:px-4 max-lg:pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:max-lg:-mx-6 sm:max-lg:px-6 lg:top-0 lg:border-b">
+      <div data-builder-bar className="sticky z-10 flex flex-wrap items-center gap-2 border-line bg-background/95 py-2 backdrop-blur max-lg:bottom-0 max-lg:order-last max-lg:mr-[calc(-1*var(--pad-r))] max-lg:ml-[calc(-1*var(--pad-l))] max-lg:border-t max-lg:pr-(--pad-r) max-lg:pb-[max(0.5rem,env(safe-area-inset-bottom))] max-lg:pl-(--pad-l) lg:top-0 lg:border-b">
         <div role="status" className="min-w-0 flex-1 text-sm max-sm:basis-full">
           {result?.error && !reviewing ? (
             <span className="text-no">{result.error}</span>

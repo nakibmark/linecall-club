@@ -12,7 +12,7 @@ let home: string;
 
 beforeAll(async () => {
   browser = await openBrowser();
-  season = await serveSeason("start");
+  season = await serveSeason("start", { theme: "clay" });
   home = season.pages.team[0];
   phone = await browser.window(season.app.url, season.demoCookie, { width: 390, height: 844 });
   desktop = await browser.window(season.app.url, season.demoCookie, { width: 1280, height: 900 });
@@ -163,4 +163,51 @@ it("keeps what someone types before the page is ready", async () => {
       ?.querySelector('a[href*="edit="]')?.getAttribute("href")?.split("#")[0], undefined);
   expect(await typeEarly(String(draft), "#b-body")).toMatchObject({ early: true, text: "We play indoors today" });
   expect(await typeEarly(`${home}/roster`, "#notes")).toMatchObject({ early: true, text: expect.stringMatching(/ today$/), says: expect.stringContaining("Not saved yet") });
+});
+
+it("extends the court and builder bar to both edges in landscape while keeping their content inside the safe area", async () => {
+  const landscape = await browser.window(season.app.url, season.demoCookie, { width: 852, height: 393 });
+  await landscape.open(home);
+  const overview = await landscape.until("the court hero", () => {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')?.content ?? "";
+    const main = document.querySelector<HTMLElement>("#main");
+    const hero = document.querySelector<HTMLElement>("[data-court-hero]");
+    const heading = hero?.querySelector("h1");
+    if (!main || !hero || !heading) return;
+    // Simulate an iPhone landscape safe-area inset on both edges.
+    main.style.setProperty("--pad-l", "calc(1.5rem + 59px)");
+    main.style.setProperty("--pad-r", "calc(1.5rem + 59px)");
+    const width = document.documentElement.clientWidth;
+    const rect = hero.getBoundingClientRect();
+    const h = heading.getBoundingClientRect();
+    return {
+      viewportFit: meta.includes("viewport-fit=cover"),
+      left: Math.round(rect.left),
+      right: Math.round(rect.right - width),
+      headingLeft: Math.round(h.left),
+      overflow: document.documentElement.scrollWidth - width,
+    };
+  }, undefined);
+  expect(overview).toEqual({ viewportFit: true, left: 0, right: 0, headingLeft: 83, overflow: 0 });
+
+  await landscape.open(`${home}/lineup/${season.laterMatch.id}`);
+  const bar = await landscape.until("the builder bar", () => {
+    const main = document.querySelector<HTMLElement>("#main");
+    const el = document.querySelector<HTMLElement>("[data-builder-bar]");
+    const status = el?.querySelector<HTMLElement>('[role="status"]');
+    if (!main || !el || !status) return;
+    main.style.setProperty("--pad-l", "calc(1.5rem + 59px)");
+    main.style.setProperty("--pad-r", "calc(1.5rem + 59px)");
+    const width = document.documentElement.clientWidth;
+    const rect = el.getBoundingClientRect();
+    const s = status.getBoundingClientRect();
+    return {
+      left: Math.round(rect.left),
+      right: Math.round(rect.right - width),
+      statusLeft: Math.round(s.left),
+      overflow: document.documentElement.scrollWidth - width,
+    };
+  }, undefined);
+  expect(bar).toEqual({ left: 0, right: 0, statusLeft: 83, overflow: 0 });
+  await landscape.close();
 });
