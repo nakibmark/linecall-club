@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -125,6 +126,16 @@ describe("a player's Home Screen app", () => {
     const res = await manifest(token);
     expect(await res.json()).toMatchObject({ id: `/r/${token}`, start_url: `/r/${token}`, display: "standalone" });
     expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+  it("has the same icons as the captains' app, at the sizes they say", async () => {
+    const site = JSON.parse(readFileSync("public/manifest.webmanifest", "utf8"));
+    const { icons } = await (await manifest(`${"a".repeat(22)}.${"B".repeat(22)}`)).json();
+    expect(icons).toEqual(site.icons);
+    expect(icons.some((icon: { purpose?: string }) => icon.purpose === "maskable")).toBe(true);
+    for (const { src, sizes } of icons) {
+      const png = readFileSync(`public${src}`);
+      expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, src).toBe(sizes);
+    }
   });
   it("only accepts something shaped like a link token", async () => {
     for (const token of ["x", "../teams", `${"a".repeat(22)}?a=yes`]) expect((await manifest(token)).status).toBe(404);

@@ -1,3 +1,4 @@
+import { APP_ICONS } from "@/lib/app-icons";
 import { PLAYER_PATH } from "@/lib/player-link";
 
 /**
@@ -18,7 +19,7 @@ export async function GET(_req: Request, ctx: RouteContext<"/r/[token]/manifest.
       display: "standalone",
       background_color: "#ffffff",
       theme_color: "#ffffff",
-      icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
+      icons: APP_ICONS,
     },
     { headers: { "Content-Type": "application/manifest+json", "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" } },
   );

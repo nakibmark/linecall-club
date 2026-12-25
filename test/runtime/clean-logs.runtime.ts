@@ -89,6 +89,27 @@ it("prints nothing for downloads, feeds and missing pages", async () => {
   expect((await open("/no-such-page")).status).toBe(404);
 });
 
+it("has an icon for the tab and the Home Screen on a captain's and a player's page", async () => {
+  const { app, files, pages, open } = season;
+  const loads = async (src: string) => {
+    const res = await fetch(new URL(src, app.url));
+    expect(res.status, src).toBe(200);
+    expect(res.headers.get("content-type"), src).toMatch(/^image\//);
+  };
+  for (const page of ["/", pages.open[1]]) {
+    const { body } = await open(page);
+    for (const rel of ["icon", "apple-touch-icon"]) {
+      const href = body.match(new RegExp(`<link rel="${rel}" href="([^"]+)"`))?.[1];
+      expect(href, `${rel} on ${page}`).toBeTruthy();
+      await loads(href!);
+    }
+  }
+  for (const manifest of ["/manifest.webmanifest", files.manifest]) {
+    const { icons } = JSON.parse((await open(manifest)).body);
+    for (const { src } of icons) await loads(src);
+  }
+});
+
 it("sends old match links to the lineup", async () => {
   const { app, oldMatchLink } = season;
   const res = await fetch(`${app.url}${oldMatchLink.from}?from=email`, { redirect: "manual" });
