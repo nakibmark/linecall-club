@@ -89,11 +89,12 @@ Only report that a build, type check or test passed if you ran it and it passed.
 - Tests come with the change. Never weaken or delete a test to make code pass. Use real Postgres (PGlite or a database) for anything involving constraints or transactions.
 
 **Compute**
+- On macOS, run throwaway benchmarks with `npm run housekeeping:experiment -- /absolute/path/to/command`. Its working directory and TMPDIR are disposable. Save results elsewhere before exit. Never use live data. Avoid copying dependency trees. Register test processes with the runtime keeper and clean up experiments on failure as well as success. Report leftovers. See [local housekeeping](docs/decisions/0016-mac-housekeeping.md).
 - Several agents share this machine and a small pool of CI runners. While you work, run only the tests for what you changed: `npx vitest run test/roster-table.test.ts`, `npm run test:runtime -- roster-edits`. Run each full suite once, when the change is finished, and again only if the code changes after that.
 - Run one heavy command (build, full suite, browser suite) at a time, and look for someone else's with `pgrep -fl vitest` first. Browser suites take about 40% longer when two sessions overlap.
 - Push when the local checks pass, with review fixes together in one push. Every push starts eight Linux jobs and a Mac, and GitHub often has no Mac to give.
 - Don't wait with `sleep`. Run the command in the background and carry on, or end your turn until it reports.
-- Before you finish, stop the servers and browsers you started, by process id. Once a branch is merged, remove its worktree with `git worktree remove` (each is over 1 GB).
+- Before you finish, stop the servers and browsers you started, by process id. Once a branch is merged, verify the worktree is idle, clean and contains no unique commits or valuable ignored files before removing it with `git worktree remove` (each is over 1 GB).
 
 **Process**
 - Routine, reversible choices: pick a sensible default and say what you picked.

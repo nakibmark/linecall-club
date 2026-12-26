@@ -5,6 +5,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "housekeeping:install": "/usr/bin/python3 -I -B scripts/housekeeping.py install",
+    "housekeeping:status": "/usr/bin/python3 -I -B scripts/housekeeping.py status",
+    "housekeeping:clean": "/usr/bin/python3 -I -B scripts/housekeeping.py clean",
+    "housekeeping:experiment": "/usr/bin/python3 -I -B scripts/housekeeping.py experiment",
+
     "build": "next build",
     "start": "next start",
     "lint": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
