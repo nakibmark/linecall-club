@@ -34,6 +34,7 @@ it.each([
   ["different PID", "", automated, { "safari:processID": 123 }, automated],
   ["reused PID", "", automated, capabilities, automated.replace("19:13", "19:15")],
   ["other driver", "", automated, capabilities, automated + "\n" + driver],
+  ["driver without a path", "", automated, capabilities, automated + "\n" + driver.replace("/usr/bin/", "")],
   ["already gone", "", automated, capabilities, ""],
 ] as const)("leaves Safari alone when %s", async (_, before, during, caps, after) => {
   let output: string = before;

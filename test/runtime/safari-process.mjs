@@ -37,7 +37,7 @@ export async function stopSafari(dir, list = processes, signal = process.kill) {
   if (!automation.test(original) || pid <= 1) return;
   const sameApp = output => output.split("\n").some(line => line.trim() === original);
   const current = list();
-  if (!sameApp(current) || /^ *\d+\s+.{24}\s+\/\S*\/safaridriver(?: |$)/m.test(current)) return;
+  if (!sameApp(current) || /^ *\d+\s+.{24}\s+(?:\/\S*\/)?safaridriver(?: |$)/m.test(current)) return;
   try {
     signal(pid, "SIGTERM");
   } catch (error) {
