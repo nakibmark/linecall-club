@@ -92,6 +92,8 @@ jobs:
           echo "TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
       - if: matrix.build
         run: npm run build
+      - if: matrix.name == 'Lint'
+        run: python3 -I -B test/housekeeping_test.py
       - run: ${{ matrix.run }}
 
   # Builds what was merged, and keeps the caches that pull requests start from.
