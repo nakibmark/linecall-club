@@ -51,4 +51,4 @@ jobs:
         with:
           path: .next/cache
           key: ${{ steps.build-cache.outputs.cache-primary-key }}
-      - run: npm run test:safari
+      - run: LINECALL_SAFARI_DESKTOP=1 npm run test:safari

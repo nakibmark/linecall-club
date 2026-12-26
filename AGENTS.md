@@ -38,7 +38,7 @@ npm install
 npm run dev        # embedded PGlite in .data/ when DATABASE_URL is unset
 npm test           # Vitest
 npm run test:runtime  # after `npm run build`: opens every page on the production and dev servers, fails on anything they log, and switches tabs and watches things move in Firefox (which it needs installed)
-npm run test:safari   # the same browser checks in Safari (once: `safaridriver --enable`, then restart Safari)
+npm run test:safari   # dedicated desktop only, see CONTRIBUTING.md
 npm run test:chrome   # and in Chrome
 npm run lint
 npx tsc --noEmit   # type check
@@ -76,6 +76,7 @@ Only report that a build, type check or test passed if you ran it and it passed.
 
 **Browsers**
 - Firefox comes first: build and look at UI in it, then check Safari (what every iPhone uses), then Chrome. Something that only works or is only smooth in Chrome isn't done. Run the browser checks in all three for changes to navigation, forms or anything that moves.
+- Safari takes over the desktop. Never run it on the MacBook unless the user explicitly requests that machine. For navigation, forms or motion, automatically delegate Safari checks through T3 to the linked Mac mini following [the handoff instructions](CONTRIBUTING.md#safari-on-a-dedicated-desktop). Include uncommitted changes and verify the tree. On the mini run there directly, never delegate back. If unavailable, report the gap and use hosted Safari CI. Do not fall back to the laptop. Skip Safari for unrelated changes unless requested.
 - Move things only with `transform`, `translate`, `rotate`, `scale` and `opacity`, as CSS or `element.animate()`: those keep going in every browser while the page is busy. Not with `requestAnimationFrame`, custom properties or `linear()` easing, which Safari runs on the page's own thread. Put anything else that has to change at the same time, like `z-index`, in an animation of its own. `test/runtime/motion.runtime.ts` checks this.
 - Large turned or blurred boxes are slow to draw in Firefox when something moves with them. Draw at an angle inside an unturned box instead (see `.court-side`).
 
