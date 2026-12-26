@@ -15,7 +15,7 @@ export function startKeeper() {
   const dir = mkdtempSync(path.join(os.tmpdir(), "linecall-run-"));
   mkdirSync(path.join(dir, "running"));
   // In a process group of its own, so Ctrl-C and time limits don't take it down with the run.
-  const keeper = spawn(process.execPath, [path.join(import.meta.dirname, "keeper-process.mjs"), dir], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+  const keeper = spawn(process.execPath, [path.join(import.meta.dirname, "keeper-process.mjs"), dir], { detached: true, stdio: ["pipe", "ignore", "inherit"] });
   const exited = new Promise<void>((resolve) => keeper.once("exit", () => resolve()));
   return {
     dir,
