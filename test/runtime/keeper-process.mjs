@@ -7,6 +7,7 @@
 // gone, even after `kill -9`.
 import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { stopSafari } from "./safari-process.mjs";
 
 const dir = process.argv[2];
 
@@ -39,5 +40,9 @@ process.stdin.resume().on("close", async () => {
   stopAll("SIGTERM");
   for (const end = Date.now() + 5000; running().length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
   stopAll("SIGKILL");
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  try {
+    await stopSafari(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });

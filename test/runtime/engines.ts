@@ -4,6 +4,7 @@ import { createServer, type AddressInfo } from "node:net";
 import path from "node:path";
 import { inject } from "vitest";
 import { keep } from "./keeper";
+import { observeSafari } from "./safari-process.mjs";
 import { requireSafariDesktop } from "./safari-host";
 
 /**
@@ -206,9 +207,12 @@ async function safari(): Promise<Engine> {
   }
 
   let id: unknown;
+  const recordSafari = observeSafari(inject("runDir"));
   for (const end = Date.now() + 50_000; !id; ) {
     try {
-      id = (await call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "safari" } } })).sessionId;
+      const created = await call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "safari" } } });
+      id = created.sessionId;
+      recordSafari(created.capabilities);
     } catch (e) {
       // The driver isn't up yet, or another run has Safari.
       const wait = e instanceof Error && (e.message === "fetch failed" || e.message.includes("already paired"));
