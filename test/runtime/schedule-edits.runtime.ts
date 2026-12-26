@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Window } from "./browser";
-import { field, heading, home, mine, says, season, shareTeam, tab, tap, theirs, theySave, type } from "./captains";
+import { browser, field, heading, home, mine, says, season, shareTeam, tab, tap, theirs, theySave, type } from "./captains";
 
 /** Events that two captains change, when one has them open from before. */
 shareTeam();
@@ -40,42 +40,41 @@ describe("editing an event two captains have open", () => {
   const CONFLICT = "Someone else changed this event while you were editing it";
 
   it("shows the fields for a type picked before the page was ready", async () => {
-    await mine.open(edit);
-    // Still a match, so another type has other fields.
-    await field(mine, "[name=opponent]");
-    const after = await mine.run(async (url) => {
-      const frame = document.createElement("iframe");
-      // In view, because Safari won't draw a frame that isn't, and React waits for that.
-      frame.style.cssText = "position: fixed; inset: 0; z-index: 99; width: 100%; height: 100%; background: Canvas";
-      frame.src = url;
-      document.body.append(frame);
-      const find = (field: string) => [...(frame.contentDocument?.querySelectorAll<HTMLInputElement>(field) ?? [])].find((el) => el.closest("form")?.checkVisibility());
-      const until = async (done: () => unknown) => {
-        for (const end = performance.now() + 10_000; !done() && performance.now() < end; ) {
-          // Sooner than a timer, to be there before React.
-          await new Promise((r) => {
-            const { port1, port2 } = new MessageChannel();
-            port1.onmessage = r;
-            port2.postMessage(0);
-          });
-        }
-      };
-      const ready = (el?: Element) => !!el && Object.keys(el).some((key) => key.startsWith("__react"));
-      await until(() => find("[name=kind][value=social]"));
-      const early = !ready(find("[name=kind][value=social]"));
-      find("[name=kind][value=social]")!.click();
-      await until(() => ready(find("[name=kind][value=social]")));
-      await new Promise((r) => setTimeout(r, 500));
-      const result = {
-        early,
-        type: find("[name=kind]:checked")?.value,
-        title: find("[name=title]")?.checkVisibility(),
-        opponent: find("[name=opponent]")?.checkVisibility(),
-      };
-      frame.remove();
-      return result;
-    }, edit);
-    expect(after).toEqual({ early: true, type: "social", title: true, opponent: false });
+    // A fresh window has its own origin, so cached scripts can't bypass the gate.
+    const page = await browser.window(season.app.url, season.demoCookie);
+    page.hold("script");
+    try {
+      await page.openInFrame(edit);
+      const editor = (pick = false) => page.run(({ id, pick }) => {
+        const doc = frames[0].document;
+        const row = doc.getElementById(`e-${id}`);
+        const social = row?.querySelector<HTMLInputElement>("[name=kind][value=social]");
+        const form = social?.form;
+        if (!social || !form?.checkVisibility()) return { url: doc.location.pathname, state: doc.readyState, found: !!social };
+
+        const hydrated = Object.keys(social).some((key) => key.startsWith("__react"));
+        if (pick && !hydrated) social.click();
+        return {
+          hydrated,
+          type: form.querySelector<HTMLInputElement>("[name=kind]:checked")?.value,
+          title: form.querySelector("[name=title]")?.checkVisibility(),
+          opponent: form.querySelector("[name=opponent]")?.checkVisibility(),
+        };
+      }, { id: season.laterMatch.id, pick });
+
+      const match = { hydrated: false, type: "match", title: false, opponent: true };
+      await expect.poll(() => editor(), { timeout: 10_000 }).toEqual(match);
+      expect(page.held()).toBeGreaterThan(0);
+      expect(await editor(true)).toEqual({ ...match, type: "social" });
+
+      page.release();
+      await expect.poll(() => editor(), { timeout: 10_000 }).toEqual({
+        hydrated: true, type: "social", title: true, opponent: false,
+      });
+    } finally {
+      page.release();
+      await page.close();
+    }
   });
 
   it("shows their change on coming back, and saves on top of it", async () => {
