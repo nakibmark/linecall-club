@@ -4,6 +4,7 @@ import { createServer, type AddressInfo } from "node:net";
 import path from "node:path";
 import { inject } from "vitest";
 import { keep } from "./keeper";
+import { requireSafariDesktop } from "./safari-host";
 
 /**
  * The three browsers people open the app with, each driven by what it comes
@@ -181,6 +182,7 @@ async function chrome(): Promise<Engine> {
  * are on screen, and only one run at a time can have it.
  */
 async function safari(): Promise<Engine> {
+  requireSafariDesktop();
   if (process.platform !== "darwin") throw new Error("Safari only runs on a Mac.");
   const probe = createServer();
   await new Promise<void>((resolve) => probe.listen(0, "localhost", resolve));
